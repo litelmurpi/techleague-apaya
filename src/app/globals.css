@@ -1,26 +1,99 @@
 @import "tailwindcss";
+/* generated 1:1 port ships its own scoped utilities in nalarx-sections.css */
+@source not "../components/landing/ProductShowcaseSections.tsx";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --hq-bg: #f7f7f5;
+  --hq-surface: #ffffff;
+  --hq-soft: #ebebe8;
+  --hq-soft-2: #e2e3df;
+  --hq-ink: #111211;
+  --hq-mute: #5c5f5b;
+  --hq-faint: #70736e;
+  --hq-line: rgba(17, 18, 17, 0.1);
+  --hq-night: #0c0d0d;
+  --hq-night-soft: #151716;
+  --hq-accent: #e4572e;
+  --hq-agent: #2a6ee0;
+  --hq-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* next/font sets --font-inter / --font-instrument-serif / --font-jetbrains-mono on <html> */
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-instrument-serif);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--hq-bg);
+  --color-foreground: var(--hq-ink);
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-instrument-serif);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--hq-bg);
+  color: var(--hq-ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  overflow-x: clip;
+}
+
+::selection {
+  background-color: var(--hq-accent);
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--hq-agent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Remove native disclosure marker globally per UI preference */
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker,
+details > summary::marker {
+  display: none;
+  content: "";
+}
+
+.hq-serif {
+  font-family: var(--font-serif), Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.024em;
+}
+
+.hq-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural transition for state switches */
+@keyframes hq-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hq-enter {
+  animation: hq-enter 0.32s var(--hq-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .hq-enter {
+    animation: none;
+  }
 }

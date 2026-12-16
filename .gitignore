@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local-only (agent instructions & private docs, never commit)
+AGENTS.md
+docs/local/
