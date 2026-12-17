@@ -1,0 +1,838 @@
+"use client";
+
+// Chat HQ: a full-screen agent workspace (rail, thread list, thread pane) over the real
+// workspace store. Threads are the routing targets; every reply comes from runHq /
+// runPlanFromChat, and draft actions reuse DraftCard (the same actions as Persetujuan).
+import Link from "next/link";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ArrowLeft,
+  ArrowUp,
+  BellDot,
+  Calculator,
+  Check,
+  CircleAlert,
+  ClipboardCheck,
+  FolderOpen,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Lock,
+  Megaphone,
+  MessagesSquare,
+  Minus,
+  Package,
+  Paintbrush,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  TrendingUp,
+  TriangleAlert,
+  Workflow,
+  X,
+} from "lucide-react";
+import { formatPct, formatQty, formatRupiah } from "@/lib/umkm-engine";
+import {
+  quickPrompts,
+  runHq,
+  runPlanFromChat,
+  type AgentKey,
+  type Card,
+  type ChatMessage,
+  type Route,
+  type Workspace,
+} from "@/lib/workspace-model";
+import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
+import { DraftCard } from "./draft-card";
+import { PosterSvg } from "./poster";
+import { NoticeBar } from "./shell";
+import { ThemeToggle } from "./theme-toggle";
+import { Btn, Meter, StatusBadge, cx, numCls, tdCls, thCls, useWorkspace } from "./ui";
+import { AGENT_NAME, STEP_STATUS, THREADS, dayStamp, draftsForCard, pendingDraftCount, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ThreadDef } from "./hq-chat-model";
+import "./hq-chat.css";
+
+const STEP_MS = 420;
+const AGENT_ICON: Record<AgentKey, typeof Workflow> = { HQ: Workflow, FINANCE: Calculator, OPS: Package, CREATIVE: Paintbrush };
+
+function Avatar({ agent, size = 36 }: { agent: AgentKey; size?: number }) {
+  const Icon = AGENT_ICON[agent];
+  return (
+    <span className="hqc-av" data-agent={agent} style={{ width: size, height: size }} aria-hidden="true">
+      <Icon size={Math.round(size * 0.5)} strokeWidth={2} />
+    </span>
+  );
+}
+
+/** A reply being revealed step by step. Nothing is committed to the store until it finishes. */
+type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: () => void; restore: string | null };
+/** A run stopped before it finished: shown locally, never written to the workspace. */
+type Stopped = { id: string; route: Route; userText: string; at: number; steps: ChatMessage["steps"]; shown: number };
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const on = () => setReduced(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return reduced;
+}
+
+type Compute = (w: Workspace, role: "OWNER" | "STAFF", now: number) => Workspace;
+
+/** Computes the reply on the current state for preview; the same pure transition is committed later. */
+function prepareRun(route: Route, userText: string, compute: Compute, restore: string | null): Run | null {
+  const now = Date.now();
+  const before = activeWorkspace(getState());
+  const after = compute(before, getState().role, now);
+  if (after === before) return null;
+  return { route, userText, at: now, preview: after.chat.slice(before.chat.length), shown: 0, restore, commit: () => actions.apply((w, rl, t) => compute(w, rl, t)) };
+}
+
+export function ChatWorkspace() {
+  const { ws, role } = useWorkspace();
+  const reduced = usePrefersReducedMotion();
+  const uid = useId();
+  const [route, setRoute] = useState<Route>("HQ");
+  const [pane, setPane] = useState<"list" | "thread">("thread");
+  const [query, setQuery] = useState("");
+  const [onlyAction, setOnlyAction] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(true);
+  const [texts, setTexts] = useState<Partial<Record<Route, string>>>({});
+  const [run, setRun] = useState<Run | null>(null);
+  const [stopped, setStopped] = useState<Stopped[]>([]);
+  const [openSteps, setOpenSteps] = useState<Set<string>>(new Set());
+  const [announce, setAnnounce] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const resetRef = useRef<HTMLDialogElement>(null);
+  const [now] = useState(() => Date.now());
+
+  const thread = THREADS.find((t) => t.route === route)!;
+  const text = texts[route] ?? "";
+  const setText = (v: string) => setTexts((m) => ({ ...m, [route]: v }));
+  const running = !!run;
+  const runningHere = run?.route === route;
+  const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
+
+  // Reveal the run's steps, then commit it to the store (reduced motion: at once).
+  useEffect(() => {
+    if (!run) return;
+    const done = run.shown > steps.length;
+    const t = window.setTimeout(
+      () => {
+        if (done || reduced) {
+          run.commit();
+          setRun(null);
+          setAnnounce("Balasan agen selesai.");
+        } else setRun((r) => (r ? { ...r, shown: r.shown + 1 } : r));
+      },
+      done || reduced ? 0 : STEP_MS,
+    );
+    return () => window.clearTimeout(t);
+  }, [run, steps.length, reduced]);
+
+  // Leaving the page mid-run discards the run, like Stop and reload: nothing is saved.
+
+  function start(r: Route, userText: string, compute: Compute, restore: string | null) {
+    if (running) return;
+    const next = prepareRun(r, userText, compute, restore);
+    if (!next) return;
+    setRun(next);
+    setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === r)!.agent]} sedang bekerja.`);
+  }
+
+  function send(raw: string) {
+    const p = raw.trim();
+    if (!p || p.length > 500 || running) return;
+    start(route, p, (w, rl, now) => runHq(w, p, route, { role: rl, now }), raw);
+    setText("");
+  }
+
+  function choosePrice(card: Extract<Card, { type: "pricing" }>, priceIdr: number) {
+    if (running || card.budgetIdr === undefined) return;
+    const userText = `Pakai harga ${formatRupiah(priceIdr)} untuk ${card.targetQty} ${card.offerName}.`;
+    start("HQ", userText, (w, rl, now) => runPlanFromChat(w, { offerId: card.offerId, targetQty: card.targetQty, priceIdr, budgetIdr: card.budgetIdr ?? null }, userText, { role: rl, now }), null);
+  }
+
+  function stop(e: React.MouseEvent) {
+    // The send button takes this one's place in the same commit; cancel the click so it cannot submit.
+    e.preventDefault();
+    if (!run) return;
+    const agent = run.preview.find((m) => m.role === "agent");
+    setStopped((s) => [...s, { id: `stop-${run.at}`, route: run.route, userText: run.preview.find((m) => m.role === "user")?.text ?? run.userText, at: run.at, steps: agent?.steps, shown: Math.min(run.shown, agent?.steps?.length ?? 0) }]);
+    if (run.restore && !texts[run.route]) setTexts((m) => ({ ...m, [run.route]: run.restore! }));
+    setRun(null);
+    setAnnounce("Dihentikan. Tidak ada perubahan yang disimpan.");
+    input.current?.focus();
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      send(text);
+    }
+  }
+
+  function openThread(r: Route) {
+    setRoute(r);
+    setPane("thread");
+  }
+
+  // Messages of this thread: saved ones, locally stopped runs, then the run in progress.
+  type Item = { kind: "msg"; m: ChatMessage } | { kind: "stopped"; s: Stopped } | { kind: "run" };
+  const itemAt = (it: Item) => (it.kind === "msg" ? it.m.at : it.kind === "stopped" ? it.s.at : (run?.at ?? 0));
+  const items: Item[] = [
+    ...threadMessages(ws, route).map((m): Item => ({ kind: "msg", m })),
+    ...stopped.filter((s) => s.route === route).map((s): Item => ({ kind: "stopped", s })),
+  ].sort((a, b) => itemAt(a) - itemAt(b));
+  if (runningHere) items.push({ kind: "run" });
+
+  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}`;
+  const lastRoute = useRef(route);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const jump = lastRoute.current !== route || reduced;
+    lastRoute.current = route;
+    el.scrollTo({ top: el.scrollHeight, behavior: jump ? "auto" : "smooth" });
+  }, [lastKey, route, reduced, pane]);
+
+  const visible = searchThreads(ws, query, onlyAction);
+  const actionCount = THREADS.filter((t) => threadNeedsAction(ws, t.route)).length;
+  const pending = pendingDraftCount(ws);
+  const chips = quickPrompts(ws);
+
+  function listKeys(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const els = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("[data-thread]") ?? []);
+    const i = els.indexOf(document.activeElement as HTMLButtonElement);
+    const next = els[e.key === "ArrowDown" ? Math.min(i + 1, els.length - 1) : i - 1];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    } else if (e.key === "ArrowUp" && i === 0) {
+      e.preventDefault();
+      document.getElementById(`${uid}-search`)?.focus();
+    }
+  }
+
+  function searchKeys(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape" && query) {
+      e.preventDefault();
+      setQuery("");
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      list.current?.querySelector<HTMLButtonElement>("[data-thread]")?.focus();
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing && visible[0]) {
+      e.preventDefault();
+      openThread(visible[0].route);
+    }
+  }
+
+  const toggleStep = (k: string) =>
+    setOpenSteps((o) => {
+      const n = new Set(o);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+
+  return (
+    <div className="hqc d-app" data-pane={pane}>
+      <nav className="hqc-rail" aria-label="Navigasi Chat HQ">
+        <Link href="/dashboard" className="hqc-rail-btn">
+          <LayoutDashboard size={19} aria-hidden="true" />
+          <span>Ringkasan</span>
+        </Link>
+        <button type="button" className="hqc-rail-btn" aria-current="page" onClick={() => setPane("list")}>
+          <MessagesSquare size={19} aria-hidden="true" />
+          <span>Chat</span>
+        </button>
+        <Link href="/dashboard/approvals" className="hqc-rail-btn">
+          <ClipboardCheck size={19} aria-hidden="true" />
+          <span>Antrean</span>
+          {pending ? (
+            <b className="hqc-badge" aria-label={`${pending} draf perlu tindakan`}>
+              {pending}
+            </b>
+          ) : null}
+        </Link>
+        <span className="hqc-rail-gap" />
+        <ThemeToggle className="hqc-rail-btn" showLabel />
+        <button type="button" className="hqc-rail-btn" onClick={() => resetRef.current?.showModal()}>
+          <RotateCcw size={18} aria-hidden="true" />
+          <span>Reset</span>
+        </button>
+      </nav>
+
+      <aside className="hqc-side" aria-label="Daftar percakapan">
+        <div className="hqc-side-top">
+          <div className="hqc-search">
+            <Search size={16} aria-hidden="true" />
+            <label htmlFor={`${uid}-search`} className="sr-only">
+              Cari percakapan
+            </label>
+            <input id={`${uid}-search`} type="search" placeholder="Cari percakapan" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={searchKeys} autoComplete="off" />
+          </div>
+        </div>
+        <div className="hqc-tabs" role="group" aria-label="Saring percakapan">
+          <button type="button" aria-pressed={!onlyAction} onClick={() => setOnlyAction(false)}>
+            <MessagesSquare size={14} aria-hidden="true" /> Semua
+          </button>
+          <button type="button" aria-pressed={onlyAction} onClick={() => setOnlyAction(true)}>
+            <BellDot size={14} aria-hidden="true" /> Perlu tindakan
+            {actionCount ? <b className="hqc-count">{actionCount}</b> : null}
+          </button>
+        </div>
+        <div className="hqc-list" ref={list} onKeyDown={listKeys}>
+          {visible.length === 0 ? (
+            <div className="hqc-empty-list">
+              <p>{query ? `Tidak ada percakapan untuk “${query}”.` : "Tidak ada yang perlu ditindak."}</p>
+              <button
+                type="button"
+                className="hqc-btn"
+                onClick={() => {
+                  setQuery("");
+                  setOnlyAction(false);
+                }}
+              >
+                Tampilkan semua
+              </button>
+            </div>
+          ) : (
+            <div className="hqc-group">
+              <button type="button" className="hqc-group-head" aria-expanded={groupOpen || !!query} onClick={() => setGroupOpen((v) => !v)}>
+                <FolderOpen size={15} aria-hidden="true" />
+                <span>{ws.name}</span>
+                {groupOpen || query ? <Minus size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+              </button>
+              {groupOpen || query ? (
+                <ul>
+                  {visible.map((t) => (
+                    <ThreadItem key={t.route} t={t} ws={ws} now={now} current={t.route === route} running={run?.route === t.route} onOpen={() => openThread(t.route)} />
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <section className="hqc-main" aria-label={`Percakapan ${thread.title}`}>
+        <header className="hqc-head">
+          <button type="button" className="hqc-icon-btn hqc-back" aria-label="Kembali ke daftar percakapan" onClick={() => setPane("list")}>
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+          <Avatar agent={thread.agent} size={28} />
+          <p className="hqc-head-title">
+            <b>{thread.title}</b>
+            <span className="hqc-role">{thread.role}</span>
+          </p>
+          <span className="hqc-tag">Data contoh</span>
+          <span className={cx("hqc-tag", role === "OWNER" ? "is-owner" : "is-staff")}>
+            {role === "OWNER" ? <ShieldCheck size={13} aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
+            {role === "OWNER" ? "Pemilik" : "Staf"}
+          </span>
+        </header>
+        <NoticeBar />
+
+        <div className="hqc-thread" ref={scroller}>
+          {items.length === 0 ? (
+            <div className="hqc-empty">
+              <Avatar agent={thread.agent} size={44} />
+              <p className="hqc-empty-title">{route === "HQ" ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
+              {chips.length ? (
+                <div className="hqc-suggest" role="group" aria-label="Contoh permintaan">
+                  {chips.map((c) => (
+                    <button key={c.id} type="button" className="hqc-chip" disabled={running} onClick={() => send(c.prompt)}>
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <Link href="/dashboard/data" className="hqc-link">
+                  Tambahkan produk dan komponen di Data Usaha
+                </Link>
+              )}
+            </div>
+          ) : (
+            items.map((it, i) => {
+              const prev = items[i - 1];
+              const stamp = dayStamp(itemAt(it), now);
+              const showStamp = !prev || dayStamp(itemAt(prev), now) !== stamp;
+              return (
+                <Fragment key={it.kind === "msg" ? it.m.id : it.kind === "stopped" ? it.s.id : "run"}>
+                  {showStamp ? <p className="hqc-time">{stamp}</p> : null}
+                  {it.kind === "msg" ? (
+                    it.m.role === "user" ? (
+                      <OwnerBubble text={it.m.text} />
+                    ) : (
+                      <AgentReply m={it.m} open={openSteps} toggle={toggleStep} onChoose={choosePrice} disabled={running} />
+                    )
+                  ) : it.kind === "stopped" ? (
+                    <>
+                      <OwnerBubble text={it.s.userText} />
+                      <div className="hqc-msg is-agent">
+                        {it.s.steps?.length ? <Steps id={it.s.id} steps={it.s.steps} shown={it.s.shown} stopped open={openSteps} toggle={toggleStep} /> : null}
+                        <p className="hqc-bubble is-cancelled">Dihentikan. Tidak ada rencana, draf PO atau poster yang disimpan dari permintaan ini.</p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {run!.preview.filter((m) => m.role === "user").map((m) => (
+                        <OwnerBubble key={m.id} text={m.text} live />
+                      ))}
+                      <div className="hqc-msg is-agent is-live">
+                        {steps.length ? <Steps id="run" steps={steps} shown={run!.shown} running open={openSteps} toggle={toggleStep} /> : null}
+                        <p className="hqc-typing" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </Fragment>
+              );
+            })
+          )}
+        </div>
+
+        <form
+          className="hqc-composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(text);
+          }}
+        >
+          <label htmlFor={`${uid}-input`} className="sr-only">
+            Pesan untuk {thread.title}
+          </label>
+          <textarea
+            id={`${uid}-input`}
+            ref={input}
+            rows={1}
+            value={text}
+            maxLength={500}
+            placeholder={`Kirim pesan ke ${thread.title}`}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKey}
+          />
+          {text.length > 400 ? <span className="hqc-counter">{text.length}/500</span> : null}
+          {runningHere ? (
+            <button key="stop" type="button" className="hqc-send is-stop" aria-label="Hentikan" title="Hentikan" onClick={stop}>
+              <Square size={13} fill="currentColor" aria-hidden="true" />
+            </button>
+          ) : (
+            <button key="send" type="submit" className="hqc-send" aria-label="Kirim" title={running ? "Tunggu agen lain selesai" : "Kirim"} disabled={!text.trim() || running}>
+              <ArrowUp size={17} aria-hidden="true" />
+            </button>
+          )}
+        </form>
+      </section>
+
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
+
+      <dialog ref={resetRef} className="d-dialog w-[min(420px,calc(100vw-32px))] rounded-[16px] border border-[var(--d-line)] bg-[var(--d-surface)] p-0 text-[var(--d-ink)] shadow-[0_24px_60px_rgba(0,0,0,0.2)]">
+        <form method="dialog" className="flex flex-col gap-4 p-5">
+          <h2 className="flex items-center gap-2 text-[16px] font-semibold">
+            <RotateCcw className="size-4" aria-hidden="true" />
+            Reset sesi demo
+          </h2>
+          <p className="text-[14px] text-[var(--d-mute)]">Semua rencana, draf PO, PO, poster, evaluasi dan percakapan di browser ini kembali ke data awal.</p>
+          <div className="flex justify-end gap-2">
+            <Btn type="submit" value="cancel">
+              Batal
+            </Btn>
+            <Btn
+              type="submit"
+              variant="danger"
+              icon={RotateCcw}
+              onClick={() => {
+                setRun(null);
+                setStopped([]);
+                setTexts({});
+                actions.reset();
+              }}
+            >
+              Reset sesi
+            </Btn>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  );
+}
+
+function ThreadItem({ t, ws, now, current, running, onOpen }: { t: ThreadDef; ws: Workspace; now: number; current: boolean; running: boolean; onOpen: () => void }) {
+  const last = threadMessages(ws, t.route).at(-1);
+  const act = threadNeedsAction(ws, t.route);
+  return (
+    <li>
+      <button type="button" data-thread="" className="hqc-item" aria-current={current ? "true" : undefined} onClick={onOpen}>
+        <Avatar agent={t.agent} />
+        <span className="hqc-item-main">
+          <span className="hqc-item-top">
+            <b>{t.title}</b>
+            <span className="hqc-role">{t.role}</span>
+            <time>{last ? dayStamp(last.at, now, true) : ""}</time>
+          </span>
+          <span className="hqc-item-prev">
+            {act ? <span className="hqc-flag">Tindakan</span> : null}
+            {running ? "Sedang bekerja…" : last ? last.text : "Belum ada pesan"}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
+  return (
+    <div className={cx("hqc-msg is-owner", live && "is-live")}>
+      <p className="hqc-bubble">{text}</p>
+    </div>
+  );
+}
+
+function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+  const steps = m.steps ?? [];
+  return (
+    <div className="hqc-msg is-agent">
+      {steps.length ? <Steps id={m.id} steps={steps} shown={steps.length} open={open} toggle={toggle} /> : null}
+      <p className={cx("hqc-bubble", m.status === "FAILED" && "is-failed")}>{m.text}</p>
+      {m.cards?.map((c, i) => (
+        <CardView key={i} card={c} onChoose={onChoose} disabled={disabled} />
+      ))}
+    </div>
+  );
+}
+
+function Steps({ id, steps, shown, running = false, stopped = false, open, toggle }: { id: string; steps: NonNullable<ChatMessage["steps"]>; shown: number; running?: boolean; stopped?: boolean; open: Set<string>; toggle: (k: string) => void }) {
+  const done = Math.min(shown, steps.length);
+  const list = running ? steps.slice(0, Math.min(done + 1, steps.length)) : steps;
+  return (
+    <div className={cx("hqc-steps", running && "is-live")}>
+      <p className="hqc-steps-sum">{stepSummary(steps.slice(0, running || stopped ? done : steps.length))}</p>
+      <ol>
+        {list.map((st, i) => {
+          const isRunning = running && i === done;
+          const isCancelled = stopped && i >= done;
+          const key = `${id}:${i}`;
+          const isOpen = open.has(key) && !isRunning && !isCancelled;
+          const status = isRunning ? "Berjalan" : isCancelled ? "Dibatalkan" : STEP_STATUS[st.status];
+          const tone = isRunning ? "wait" : isCancelled ? "off" : st.status;
+          const body = (
+            <>
+              <Avatar agent={st.agent} size={22} />
+              <span className="hqc-step-main">
+                <span className="hqc-step-label">
+                  {AGENT_NAME[st.agent]} · {stepLabel(st.tool)}
+                </span>
+                {isCancelled ? null : <span className="hqc-step-result">{isRunning ? "Sedang diproses" : st.summary}</span>}
+              </span>
+              <span className={`hqc-step-status is-${tone}`}>{status}</span>
+              {!isRunning && !isCancelled ? (
+                <span className="hqc-step-toggle" aria-hidden="true">
+                  {isOpen ? <Minus size={14} /> : <Plus size={14} />}
+                </span>
+              ) : null}
+            </>
+          );
+          return (
+            <li key={key} className="hqc-step">
+              {!isRunning && !isCancelled ? (
+                <button type="button" className="hqc-step-row" aria-expanded={isOpen} onClick={() => toggle(key)}>
+                  {body}
+                </button>
+              ) : (
+                <div className="hqc-step-row">{body}</div>
+              )}
+              {isOpen ? (
+                <p className="hqc-step-detail">
+                  Fungsi <code>{st.tool}</code> · {st.ms.toFixed(st.ms < 10 ? 2 : 0).replace(".", ",")} ms hitung
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function CardShell({ icon: Icon, title, tone = "default", children }: { icon: typeof Check; title: string; tone?: "default" | "danger" | "warn"; children: React.ReactNode }) {
+  return (
+    <section
+      className={cx(
+        "overflow-hidden rounded-[14px] border bg-[var(--d-surface)]",
+        tone === "danger" ? "border-[var(--d-danger-line)]" : tone === "warn" ? "border-[var(--d-warn-line)]" : "border-[var(--d-line)]"
+      )}
+    >
+      <h3 className="flex items-center gap-2 border-b border-[var(--d-line)] px-4 py-2.5 text-[13.5px] font-semibold">
+        <Icon className={cx("size-4", tone === "danger" ? "text-[var(--d-danger)]" : tone === "warn" ? "text-[var(--d-warn)]" : "text-[var(--d-mute)]")} aria-hidden="true" />
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+  const { ws } = useWorkspace();
+  switch (card.type) {
+    case "clarify":
+      return (
+        <CardShell icon={CircleAlert} title="Data yang dibutuhkan" tone="warn">
+          <ul className="flex flex-col gap-1.5 px-4 py-3 text-[14px]">
+            {card.missing.map((x) => (
+              <li key={x} className="flex items-start gap-2">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[var(--d-warn)]" aria-hidden="true" />
+                {x}
+              </li>
+            ))}
+          </ul>
+          {card.href ? (
+            <div className="border-t border-[var(--d-line)] px-4 py-2.5">
+              <Link href={card.href} className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+                {card.hrefLabel}
+              </Link>
+            </div>
+          ) : null}
+        </CardShell>
+      );
+    case "guardrail":
+      return (
+        <CardShell icon={ShieldAlert} title="Ditolak guardrail kebijakan" tone="danger">
+          <div className="flex flex-col gap-2 px-4 py-3 text-[14px]">
+            <p>{card.reason}</p>
+            <p className="font-mono text-[12.5px] text-[var(--d-mute)]">
+              Draf PO baru: 0 · PO tercatat: {ws.purchaseOrders.length} · margin min. {formatPct(ws.policy.marginThresholdPct, 0)}
+            </p>
+          </div>
+        </CardShell>
+      );
+    case "pricing": {
+      const needsNewPrompt = card.actionable && card.budgetIdr === undefined;
+      return (
+        <CardShell icon={TriangleAlert} title="Trade-off harga" tone="warn">
+          <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)] sm:grid-cols-4">
+            <Stat k="HPP/paket" v={formatRupiah(card.hppIdr)} />
+            <Stat k="Harga diuji" v={formatRupiah(card.priceIdr)} />
+            <Stat k="Margin kotor" v={formatPct(card.marginPct)} tone="danger" />
+            <Stat k="Batas bawah" v={formatRupiah(card.minPriceIdr)} />
+          </dl>
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <p className="text-[13px] text-[var(--d-mute)]">Pilih harga praktis (margin min. {formatPct(card.thresholdPct, 0)}):</p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {card.options.map((o) => (
+                <button
+                  key={o.priceIdr}
+                  type="button"
+                  disabled={!card.actionable || needsNewPrompt || disabled}
+                  onClick={() => onChoose(card, o.priceIdr)}
+                  className="flex flex-col items-start rounded-[10px] border border-[var(--d-line-strong)] px-3 py-2.5 text-left transition-colors hover:border-[var(--d-ink)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[var(--d-line-strong)] disabled:hover:bg-transparent"
+                >
+                  <span className="text-[17px] font-semibold tabular-nums">{formatRupiah(o.priceIdr)}</span>
+                  <span className="text-[13px] tabular-nums text-[var(--d-ok)]">Margin {formatPct(o.marginPct)}</span>
+                </button>
+              ))}
+            </div>
+            {!card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
+            {needsNewPrompt ? <p className="text-[12.5px] text-[var(--d-mute)]">Kirim ulang tujuan promo untuk memuat batas belanjanya.</p> : null}
+          </div>
+        </CardShell>
+      );
+    }
+    case "margin":
+      return (
+        <CardShell icon={Check} title={`HPP & margin · ${card.offerName}`}>
+          <div className="d-scroll overflow-x-auto">
+            <table className="w-full min-w-[420px] border-collapse">
+              <thead className="bg-[var(--d-canvas)]">
+                <tr>
+                  <th className={thCls}>Komponen</th>
+                  <th className={cx(thCls, "text-right")}>Takaran</th>
+                  <th className={cx(thCls, "text-right")}>Biaya</th>
+                </tr>
+              </thead>
+              <tbody>
+                {card.hppLines.map((l) => (
+                  <tr key={l.itemId} className="border-t border-[var(--d-line)]">
+                    <td className={tdCls}>{l.name}</td>
+                    <td className={cx(tdCls, numCls)}>{formatQty(l.qty, l.baseUnit)}</td>
+                    <td className={cx(tdCls, numCls)}>{formatRupiah(l.costIdr)}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-[var(--d-line-strong)] font-semibold">
+                  <td className={tdCls}>HPP/paket</td>
+                  <td className={tdCls} />
+                  <td className={cx(tdCls, numCls)}>{formatRupiah(card.margin.hppIdr)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-col gap-2 border-t border-[var(--d-line)] px-4 py-3">
+            <p className="flex items-baseline justify-between gap-3 text-[14px]">
+              <span>
+                Margin kotor pada <b className="tabular-nums">{formatRupiah(card.margin.priceIdr)}</b>
+              </span>
+              <span className="text-[18px] font-semibold tabular-nums text-[var(--d-ok)]">{formatPct(card.margin.marginPct)}</span>
+            </p>
+            <Meter value={card.margin.marginPct} max={100} tone="ok" label="Margin kotor" />
+            <p className="text-[12.5px] tabular-nums text-[var(--d-mute)]">Batas {formatPct(card.margin.thresholdPct)} · batas bawah {formatRupiah(card.margin.minPriceIdr)}</p>
+          </div>
+        </CardShell>
+      );
+    case "stock":
+      return (
+        <CardShell icon={TrendingUp} title={`Stok & supplier · ${card.targetQty} paket`}>
+          <div className="d-scroll overflow-x-auto">
+            <table className="w-full min-w-[460px] border-collapse">
+              <thead className="bg-[var(--d-canvas)]">
+                <tr>
+                  <th className={thCls}>Komponen</th>
+                  <th className={cx(thCls, "text-right")}>Butuh</th>
+                  <th className={cx(thCls, "text-right")}>Stok</th>
+                  <th className={cx(thCls, "text-right")}>Kurang</th>
+                  <th className={thCls}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {card.stock.lines.map((l) => (
+                  <tr key={l.itemId} className="border-t border-[var(--d-line)]">
+                    <td className={tdCls}>{l.name}</td>
+                    <td className={cx(tdCls, numCls)}>{formatQty(l.need, l.baseUnit)}</td>
+                    <td className={cx(tdCls, numCls)}>{l.stock === null ? "kosong" : formatQty(l.stock, l.baseUnit)}</td>
+                    <td className={cx(tdCls, numCls, l.shortage > 0 && "font-medium text-[var(--d-danger)]")}>{formatQty(l.shortage, l.baseUnit)}</td>
+                    <td className={tdCls}>
+                      <span className={cx("text-[13px] font-medium", l.sufficient ? "text-[var(--d-ok)]" : "text-[var(--d-danger)]")}>{l.sufficient ? "Cukup" : "Kurang"}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {card.stock.drafts.some((d) => d.items.length) ? (
+            <div className="d-scroll overflow-x-auto border-t border-[var(--d-line)]">
+              <table className="w-full min-w-[520px] border-collapse">
+                <thead className="bg-[var(--d-canvas)]">
+                  <tr>
+                    <th className={thCls}>Supplier</th>
+                    <th className={cx(thCls, "text-right")}>Beli</th>
+                    <th className={cx(thCls, "text-right")}>MOQ</th>
+                    <th className={cx(thCls, "text-right")}>Kirim</th>
+                    <th className={cx(thCls, "text-right")}>Total</th>
+                    <th className={thCls}>Peringkat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {card.stock.drafts.flatMap((d) =>
+                    d.items.flatMap((it) =>
+                      [it, ...it.alternatives].map((q, i) => (
+                        <tr key={`${it.itemId}-${q.quoteId}`} className="border-t border-[var(--d-line)]">
+                          <td className={tdCls}>
+                            {q.supplierName}
+                            <span className="block text-[12.5px] text-[var(--d-mute)]">{it.itemName}</span>
+                          </td>
+                          <td className={cx(tdCls, numCls)}>
+                            {q.packs} × {q.packLabel}
+                          </td>
+                          <td className={cx(tdCls, numCls)}>{q.moqPacks}</td>
+                          <td className={cx(tdCls, numCls)}>{q.leadTimeDays} hari</td>
+                          <td className={cx(tdCls, numCls, i === 0 && "font-semibold")}>{formatRupiah(q.totalIdr)}</td>
+                          <td className={tdCls}>{i === 0 ? <StatusBadge status="EXECUTED" label="Dipilih" /> : <span className="text-[13px] text-[var(--d-mute)]">Alternatif</span>}</td>
+                        </tr>
+                      ))
+                    )
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </CardShell>
+      );
+    case "poster": {
+      const poster = ws.posters.find((p) => p.id === card.posterId);
+      if (!poster) return null;
+      return (
+        <CardShell icon={ImageIcon} title="Poster promo">
+          <div className="flex flex-wrap gap-4 p-4">
+            <div className="w-[132px] shrink-0 overflow-hidden rounded-[8px] border border-[var(--d-line)] sm:w-[160px]">
+              <PosterSvg poster={poster} />
+            </div>
+            <div className="flex min-w-[96px] flex-1 flex-col items-start gap-2">
+              <StatusBadge status={poster.status} />
+              <p className="text-[15px] font-semibold">
+                {poster.offerName} · <span className="tabular-nums">{formatRupiah(poster.priceIdr)}</span>
+              </p>
+              <p className="text-[13px] text-[var(--d-mute)]">
+                {poster.businessName} · v{poster.planVersion} · {poster.targetQty} paket
+              </p>
+              <Link href="/dashboard/promo" className="mt-auto inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+                <Megaphone className="size-4" aria-hidden="true" />
+                {poster.status === "CURRENT" ? "Unduh PNG & copy WA/IG" : "Lihat riwayat poster"}
+              </Link>
+            </div>
+          </div>
+        </CardShell>
+      );
+    }
+    case "approval":
+      return (
+        <div className="flex flex-col gap-3">
+          {draftsForCard(ws, card.draftIds).map((id) => (
+            <DraftCard key={id} draftId={id} />
+          ))}
+        </div>
+      );
+    case "evaluation": {
+      const e = card.evaluation;
+      return (
+        <CardShell icon={TrendingUp} title={`Pratinjau evaluasi · ${card.offerName}${card.assumesEightyPercent ? " (simulasi / asumsi 80%)" : ""}`}>
+          <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)] sm:grid-cols-4">
+            <Stat k="Terjual" v={`${e.actualUnitsSold}/${e.targetQty}`} />
+            <Stat k="Omzet riil" v={formatRupiah(e.actualRevenueIdr)} />
+            <Stat k="Selisih omzet" v={formatRupiah(e.revenueVarianceIdr)} tone={e.revenueVarianceIdr < 0 ? "danger" : undefined} />
+            <Stat k="Laba kotor riil" v={formatRupiah(e.actualGrossProfitIdr)} />
+          </dl>
+          <ul className="flex list-disc flex-col gap-1 py-3 pl-9 pr-4 text-[14px]">
+            {card.recommendations.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <div className="border-t border-[var(--d-line)] px-4 py-2.5">
+            <Link href="/dashboard/evaluation" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+              Simpan realisasi di Evaluasi
+            </Link>
+          </div>
+        </CardShell>
+      );
+    }
+    default:
+      return (
+        <p className="flex items-center gap-2 text-[13px] text-[var(--d-mute)]">
+          <X className="size-4" aria-hidden="true" />
+          Kartu tidak dikenal
+        </p>
+      );
+  }
+}
+
+function Stat({ k, v, tone }: { k: string; v: string; tone?: "danger" }) {
+  return (
+    <div className="bg-[var(--d-surface)] px-4 py-2.5">
+      <dt className="text-[12px] text-[var(--d-mute)]">{k}</dt>
+      <dd className={cx("text-[16px] font-semibold tabular-nums", tone === "danger" && "text-[var(--d-danger)]")}>{v}</dd>
+    </div>
+  );
+}

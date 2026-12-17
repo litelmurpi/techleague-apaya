@@ -1,134 +1,66 @@
 "use client";
 
 /*
- * Three landing sections (3 pilar · tim per divisi · galeri 7 kapabilitas). Markup is generated together
- * with ./nalarx-sections.css (scoped under .nx-sec-root). Interactivity: reveal on scroll,
- * auto-advancing tabs, and the gallery rail.
+ * Three dark landing bands, interleaved with Cairn's light sections:
+ *   #perbandingan  sticky aside + three stacked sheets that replay their live windows
+ *   #divisi        four division tabs (keyboard tablist, autoplay) with a thread that plays message by message
+ *   #galeri        pinned horizontal rail of seven live product scenes (native swipe below 1024px)
+ * Styles: ./nalarx-sections.css (scoped under .ob-root). Choreography: ./showcase/scenes.ts.
  */
-/* eslint-disable @next/next/no-img-element -- one inline data-URI chart image */
 import * as React from "react";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import {
+  ArrowLeft,
+  ArrowRight,
+  AtSign,
+  BookOpen,
+  Calculator,
+  CalendarClock,
+  Check,
+  CheckCheck,
+  FileText,
+  Hash,
+  ImageIcon,
+  Inbox,
+  Lock,
+  MessageCircle,
+  Mic,
+  Package,
+  Paintbrush,
+  Percent,
+  Play,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Store,
+  Truck,
+  UserCheck,
+  Users,
+  Wallet,
+  Workflow,
+} from "lucide-react";
 import "./nalarx-sections.css";
 import { GALLERY_SCENES, pillarReplay, playThread } from "./showcase/scenes";
 import { loopWhileVisible, Stage, Stop } from "./showcase/stage-player";
 
-import { AtSign, BookOpen, Calculator, CalendarDays, ChartColumn, CircleCheck, ClipboardList, Clock, FileText, Hash, ImageIcon, Mail, MessageCircle, Package, Percent, Send, Sheet, ShoppingBag, Truck, Users } from "lucide-react";
+/* agent avatars: one role glyph per agent, tinted with that agent's colour on the dark tile */
+type AgentId = "hq" | "fin" | "ops" | "cre";
+const AGENT: Record<AgentId, { name: string; Icon: typeof Workflow; tint: string }> = {
+  hq: { name: "HQ Orchestrator", Icon: Workflow, tint: "#c4a5ff" },
+  fin: { name: "Finance Agent", Icon: Calculator, tint: "#a5b4fc" },
+  ops: { name: "Ops Agent", Icon: Package, tint: "#5eead4" },
+  cre: { name: "Creative Agent", Icon: Paintbrush, tint: "#f9a8d4" },
+};
 
-const Svg0 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-brain-circuit" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" /><path d="M9 13a4.5 4.5 0 0 0 3-4" /><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" /><path d="M3.477 10.896a4 4 0 0 1 .585-.396" /><path d="M6 18a4 4 0 0 1-1.967-.516" /><path d="M12 13h4" /><path d="M12 18h6a2 2 0 0 1 2 2v1" /><path d="M12 8h8" /><path d="M16 8V5a2 2 0 0 1 2-2" /><circle cx="16" cy="13" r=".5" /><circle cx="18" cy="3" r=".5" /><circle cx="20" cy="21" r=".5" /><circle cx="20" cy="8" r=".5" /></svg>
-);
-const Svg1 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-users" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><path d="M16 3.128a4 4 0 0 1 0 7.744" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><circle cx="9" cy="7" r="4" /></svg>
-);
-const Svg2 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-shield-check" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
-);
-const Svg3 = () => (
-  <svg viewBox="-158 -114 316 228" aria-hidden="true"><line x1="0" y1="0" x2="0" y2="-58" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="66" y2="-29" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="66" y2="29" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="0" y2="58" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-66" y2="29" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-66" y2="-29" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="35" y2="-91" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="97" y2="-66" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="132" y2="-24" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="132" y2="24" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="97" y2="66" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="35" y2="91" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-35" y2="91" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-97" y2="66" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-132" y2="24" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-132" y2="-24" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-97" y2="-66" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /><line x1="0" y1="0" x2="-35" y2="-91" opacity="1" pathLength="1" strokeDashoffset="0" strokeDasharray="1 1" style={{opacity: "1"}} /></svg>
-);
-const Svg4 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-brain-circuit" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" /><path d="M9 13a4.5 4.5 0 0 0 3-4" /><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" /><path d="M3.477 10.896a4 4 0 0 1 .585-.396" /><path d="M6 18a4 4 0 0 1-1.967-.516" /><path d="M12 13h4" /><path d="M12 18h6a2 2 0 0 1 2 2v1" /><path d="M12 8h8" /><path d="M16 8V5a2 2 0 0 1 2-2" /><circle cx="16" cy="13" r=".5" /><circle cx="18" cy="3" r=".5" /><circle cx="20" cy="21" r=".5" /><circle cx="20" cy="8" r=".5" /></svg>
-);
-const Svg5 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-network fb-i" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1" /><rect x="2" y="16" width="6" height="6" rx="1" /><rect x="9" y="2" width="6" height="6" rx="1" /><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" /><path d="M12 12V8" /></svg>
-);
-const Svg6 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-ruler fb-i" aria-hidden="true"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" /><path d="m14.5 12.5 2-2" /><path d="m11.5 9.5 2-2" /><path d="m8.5 6.5 2-2" /><path d="m17.5 15.5 2-2" /></svg>
-);
-const Svg7 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#f97316" /><path d="M25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#fbbf24" /><path className="ay-tips" display="none" d="M25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#f97316" stroke="#f97316" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg8 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#6366f1" /><path d="M25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#a78bfa" /><path className="ay-tips" display="none" d="M25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#6366f1" stroke="#6366f1" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg9 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M20 5l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#14b8a6" /><path d="M20 5l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#5eead4" /><path className="ay-tips" display="none" d="M15 0l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#14b8a6" stroke="#14b8a6" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg10 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M10 5l5 5-5 5-5-5ZM5 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM20 5l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM30 5l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM60 5l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM10 55l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM60 55l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#f59e0b" /><path d="M5 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM20 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#fcd34d" /><path className="ay-tips" display="none" d="M5 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#f59e0b" stroke="#f59e0b" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg11 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M10 5l5 5-5 5-5-5ZM5 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM60 5l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 55l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM60 55l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#ec4899" /><path d="M5 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#fb7185" /><path className="ay-tips" display="none" d="M5 0l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#ec4899" stroke="#ec4899" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg12 = () => (
-  <svg className="ay-mark" aria-hidden="true" style={{width: "100%", height: "100%"}} viewBox="-1 -1 72 72"><path d="M20 5l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM30 5l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#ec4899" /><path d="M20 5l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5Z" fill="#fb7185" /><path className="ay-tips" display="none" d="M15 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#ec4899" stroke="#ec4899" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg13 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-file-text fb-i" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
-);
-const Svg14 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-book-open fb-i" aria-hidden="true"><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></svg>
-);
-const Svg15 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-shield-check" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
-);
-const Svg16 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-eye-off" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></svg>
-);
-const Svg17 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-server fb-i" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" /></svg>
-);
-const Svg18 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-key-round fb-i" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></svg>
-);
-const Svg19 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-scroll-text fb-i" aria-hidden="true"><path d="M15 12h-5" /><path d="M15 8h-5" /><path d="M19 17V5a2 2 0 0 0-2-2H4" /><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" /></svg>
-);
-const Svg20 = () => (
-  <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="currentColor"><path d="M12 2.6a9.4 9.4 0 0 0-8.1 14.2L2.6 21.4l4.7-1.2A9.4 9.4 0 1 0 12 2.6z" /></svg>
-);
-const Svg21 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#8b5cf6" /><path d="M25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#e879f9" /><path className="ay-tips" display="none" d="M25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#8b5cf6" stroke="#8b5cf6" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg22 = () => (
-  <svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2.6a9.4 9.4 0 0 0-8.1 14.2L2.6 21.4l4.7-1.2A9.4 9.4 0 1 0 12 2.6z" /></svg>
-);
-const Svg23 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#6366f1" /><path d="M25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#a78bfa" /><path className="ay-tips" display="none" d="M25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#6366f1" stroke="#6366f1" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg24 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#f97316" /><path d="M25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#fbbf24" /><path className="ay-tips" display="none" d="M25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#f97316" stroke="#f97316" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg25 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M20 5l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#14b8a6" /><path d="M20 5l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM30 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM40 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM30 45l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM40 45l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5Z" fill="#5eead4" /><path className="ay-tips" display="none" d="M15 0l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5Z" fill="#14b8a6" stroke="#14b8a6" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg26 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M10 5l5 5-5 5-5-5ZM5 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM20 5l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM30 5l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM60 5l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM10 25l5 5-5 5-5-5ZM5 30l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM60 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM65 30l5 5-5 5-5-5ZM10 35l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM60 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM10 55l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM60 55l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#f59e0b" /><path d="M5 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM20 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM50 5l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM20 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM50 55l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#fcd34d" /><path className="ay-tips" display="none" d="M5 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#f59e0b" stroke="#f59e0b" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg27 = () => (
-  <svg className="ay-mark" aria-hidden="true" viewBox="-1 -1 72 72" style={{width: "100%", height: "100%"}}><path d="M10 5l5 5-5 5-5-5ZM5 0l5 5-5 5-5-5ZM5 10l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM30 5l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM25 10l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM35 0l5 5-5 5-5-5ZM40 5l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM45 10l5 5-5 5-5-5ZM60 5l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM65 10l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM15 20l5 5-5 5-5-5ZM20 15l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM50 15l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM55 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM25 30l5 5-5 5-5-5ZM30 25l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM35 20l5 5-5 5-5-5ZM40 25l5 5-5 5-5-5ZM45 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM15 40l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM30 35l5 5-5 5-5-5ZM35 40l5 5-5 5-5-5ZM40 35l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM55 40l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 50l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM20 45l5 5-5 5-5-5ZM25 50l5 5-5 5-5-5ZM50 45l5 5-5 5-5-5ZM45 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM65 50l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM10 55l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM30 55l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM35 60l5 5-5 5-5-5ZM40 55l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM60 55l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#ec4899" /><path d="M5 0l5 5-5 5-5-5ZM15 10l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM35 10l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 10l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM10 15l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM25 20l5 5-5 5-5-5ZM45 20l5 5-5 5-5-5ZM60 15l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM20 25l5 5-5 5-5-5ZM15 30l5 5-5 5-5-5ZM35 30l5 5-5 5-5-5ZM50 25l5 5-5 5-5-5ZM55 30l5 5-5 5-5-5ZM20 35l5 5-5 5-5-5ZM25 40l5 5-5 5-5-5ZM45 40l5 5-5 5-5-5ZM50 35l5 5-5 5-5-5ZM10 45l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM15 50l5 5-5 5-5-5ZM55 50l5 5-5 5-5-5ZM60 45l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM35 50l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#fb7185" /><path className="ay-tips" display="none" d="M5 0l5 5-5 5-5-5ZM15 0l5 5-5 5-5-5ZM25 0l5 5-5 5-5-5ZM45 0l5 5-5 5-5-5ZM55 0l5 5-5 5-5-5ZM65 0l5 5-5 5-5-5ZM5 20l5 5-5 5-5-5ZM65 20l5 5-5 5-5-5ZM5 40l5 5-5 5-5-5ZM65 40l5 5-5 5-5-5ZM5 60l5 5-5 5-5-5ZM15 60l5 5-5 5-5-5ZM25 60l5 5-5 5-5-5ZM45 60l5 5-5 5-5-5ZM55 60l5 5-5 5-5-5ZM65 60l5 5-5 5-5-5Z" fill="#ec4899" stroke="#ec4899" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-);
-const Svg28 = () => (
-  <svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 4.6 15a1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z" /></svg>
-);
-const Svg29 = () => (
-  <svg className="fd-spark" width="96" height="26" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path d="M2.0 20.1 L5.2 21.0 L8.3 23.0 L11.5 19.8 L14.7 15.8 L17.9 17.1 L21.0 19.1 L24.2 17.1 L27.4 16.1 L30.6 18.2 L33.7 16.9 L36.9 12.3 L40.1 11.8 L43.2 14.9 L46.4 14.4 L49.6 11.9 L52.8 12.8 L55.9 13.3 L59.1 9.4 L62.3 7.0 L65.4 10.0 L68.6 11.4 L71.8 8.5 L75.0 7.6 L78.1 8.9 L81.3 6.6 L84.5 3.0 L87.7 4.6 L90.8 7.7 L94.0 5.7" /><circle cx="94" cy="5.694223205768402" r="2.2" fill="currentColor" /></svg>
-);
-const Svg30 = () => (
-  <svg className="fd-spark" width="96" height="26" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path d="M2.0 21.8 L5.2 23.0 L8.3 21.9 L11.5 18.1 L14.7 18.7 L17.9 22.4 L21.0 21.3 L24.2 17.4 L27.4 17.4 L30.6 18.1 L33.7 15.1 L36.9 13.7 L40.1 17.2 L43.2 18.1 L46.4 13.8 L49.6 11.9 L52.8 13.5 L55.9 12.2 L59.1 9.6 L62.3 11.6 L65.4 14.1 L68.6 10.9 L71.8 7.0 L75.0 8.1 L78.1 8.9 L81.3 6.3 L84.5 6.2 L87.7 9.3 L90.8 7.9 L94.0 3.0" /><circle cx="94" cy="3" r="2.2" fill="currentColor" /></svg>
-);
-const Svg31 = () => (
-  <svg className="fd-spark" width="96" height="26" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path d="M2.0 21.1 L5.2 23.0 L8.3 21.2 L11.5 20.0 L14.7 22.4 L17.9 22.2 L21.0 17.5 L24.2 15.8 L27.4 18.5 L30.6 18.4 L33.7 16.0 L36.9 17.0 L40.1 18.3 L43.2 14.6 L46.4 11.2 L49.6 13.3 L52.8 15.2 L55.9 12.9 L59.1 11.9 L62.3 13.6 L65.4 11.8 L68.6 7.5 L71.8 8.0 L75.0 11.2 L78.1 10.2 L81.3 7.5 L84.5 8.3 L87.7 8.4 L90.8 4.5 L94.0 3.0" /><circle cx="94" cy="3" r="2.2" fill="currentColor" /></svg>
-);
-const Svg32 = () => (
-  <svg className="fd-spark" width="96" height="26" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path d="M2.0 3.0 L5.2 3.0 L8.3 6.5 L11.5 6.8 L14.7 5.9 L17.9 8.9 L21.0 11.3 L24.2 8.3 L27.4 6.3 L30.6 9.7 L33.7 12.0 L36.9 10.7 L40.1 11.8 L43.2 15.0 L46.4 13.7 L49.6 10.5 L52.8 12.5 L55.9 16.5 L59.1 16.1 L62.3 15.3 L65.4 18.1 L68.6 18.8 L71.8 15.4 L75.0 15.5 L78.1 20.1 L81.3 21.6 L84.5 19.7 L87.7 20.8 L90.8 23.0 L94.0 20.9" /><circle cx="94" cy="20.8727933118177" r="2.2" fill="currentColor" /></svg>
-);
-const Svg33 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" xmlnsXlink="http://www.w3.org/1999/xlink" version="1.1" baseProfile="full" width="415" height="251" style={{position: "absolute", left: "0px", top: "0px", userSelect: "none"}}><rect width="415" height="251" x="0" y="0" fill="none" /><g><path d="M54.716 225.5L401 225.5" fill="none" stroke="#3b3b3b" /><path d="M54.716 172.5L401 172.5" fill="none" stroke="#3b3b3b" /><path d="M54.716 118.5L401 118.5" fill="none" stroke="#3b3b3b" /><path d="M54.716 65.5L401 65.5" fill="none" stroke="#3b3b3b" /><path d="M54.716 12.5L401 12.5" fill="none" stroke="#3b3b3b" /><path d="M54.716 225.5L401 225.5" fill="none" stroke="#3b3b3b" strokeLinecap="round" /><text dominantBaseline="central" textAnchor="end" xmlSpace="preserve" transform="translate(46.716 225)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>Rp0</text><text dominantBaseline="central" textAnchor="end" xmlSpace="preserve" transform="translate(46.716 171.75)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>Rp230rb</text><text dominantBaseline="central" textAnchor="end" xmlSpace="preserve" transform="translate(46.716 118.5)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>Rp460rb</text><text dominantBaseline="central" textAnchor="end" xmlSpace="preserve" transform="translate(46.716 65.25)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>Rp690rb</text><text dominantBaseline="central" textAnchor="end" xmlSpace="preserve" transform="translate(46.716 12)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>Rp920rb</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(54.716 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>08.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(98.0015 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>09.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(141.287 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>10.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(184.5725 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>11.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(227.858 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>12.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(271.1435 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>13.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(314.429 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>14.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(357.7145 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>15.00</text><text dominantBaseline="central" textAnchor="middle" y="6" transform="translate(401 233)" fill="#a8a8af" style={{fontSize: "12px", fontFamily: "var(--font-nx-manrope), -apple-system, BlinkMacSystemFont, system-ui, sans-serif"}}>16.00</text><g clipPath="url(#zr0-c0)"><path d="M54.716 73.77C54.716 73.77 87.0912 64.185 98.0015 64.185C108.734 64.185 130.7282 69.51 141.287 69.51C152.371 69.51 173.4625 54.6 184.5725 54.6C195.1053 54.6 217.248 57.795 227.858 57.795C238.8907 57.795 260.1367 45.015 271.1435 45.015C281.7794 45.015 303.7079 50.34 314.429 50.34C325.3507 50.34 346.9367 43.0073 357.7145 40.329C368.5795 37.629 401 28.827 401 28.827L401 225L357.7145 225L314.429 225L271.1435 225L227.858 225L184.5725 225L141.287 225L98.0015 225L54.716 225Z" fill="#88a8c9" fillOpacity="0.08" /><path d="M54.716 73.77C54.716 73.77 87.0912 64.185 98.0015 64.185C108.734 64.185 130.7282 69.51 141.287 69.51C152.371 69.51 173.4625 54.6 184.5725 54.6C195.1053 54.6 217.248 57.795 227.858 57.795C238.8907 57.795 260.1367 45.015 271.1435 45.015C281.7794 45.015 303.7079 50.34 314.429 50.34C325.3507 50.34 346.9367 43.0073 357.7145 40.329C368.5795 37.629 401 28.827 401 28.827" fill="none" stroke="#88a8c9" strokeWidth="2" strokeLinejoin="bevel" /></g><g clipPath="url(#zr0-c1)"><path d="M54.716 87.615C54.716 87.615 87.1542 82.29 98.0015 82.29C108.7969 82.29 130.5804 85.485 141.287 85.485C152.2231 85.485 173.6363 77.5144 184.5725 75.9C195.2791 74.3194 217.0625 73.7674 227.858 72.705C238.7053 71.6374 260.288 68.3148 271.1435 67.38C281.9308 66.4511 303.6594 66.3099 314.429 65.25C325.3021 64.1799 346.8754 60.3268 357.7145 58.86C368.5182 57.398 401 53.535 401 53.535" fill="none" stroke="#98989f" strokeWidth="1.5" strokeDasharray="4,4" strokeLinejoin="bevel" /></g><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,54.716,73.77)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,98.0015,64.185)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,141.287,69.51)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,184.5725,54.6)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,227.858,57.795)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,271.1435,45.015)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,314.429,50.34)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,357.7145,40.329)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /><path d="M1 0A1 1 0 1 1 1 -0.0001" transform="matrix(0,0,0,0,401,28.827)" fill="#fff" stroke="#88a8c9" strokeWidth="0" /></g><defs><clipPath id="zr0-c0"><path d="M53 11l350 0l0 215l-350 0Z" fill="#000" /></clipPath><clipPath id="zr0-c1"><path d="M53 11.25l349 0l0 214.5l-349 0Z" fill="#000" /></clipPath></defs></svg>
-);
-const Svg34 = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" xmlnsXlink="http://www.w3.org/1999/xlink" version="1.1" baseProfile="full" width="197" height="165" style={{position: "absolute", left: "0px", top: "0px", userSelect: "none"}}><rect width="197" height="165" x="0" y="0" fill="none" /><g><path d="M99.8822 3.3121L99.4359 28.8832Z" fill="#88a8c9" /><path d="M99.8822 3.3121L99.4359 28.8832Z" fill="#90cace" /><path d="M99.8822 3.3121L99.4359 28.8832Z" fill="#cbabff" /><path d="M99.8822 3.3121L99.4359 28.8832Z" fill="#648100" /></g></svg>
-);
-const Svg35 = () => (
-  <svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2.6a9.4 9.4 0 0 0-8.1 14.2L2.6 21.4l4.7-1.2A9.4 9.4 0 1 0 12 2.6z" /></svg>
-);
-const Svg36 = () => (
-  <svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true"><path d="M12 2.6a9.4 9.4 0 0 0-8.1 14.2L2.6 21.4l4.7-1.2A9.4 9.4 0 1 0 12 2.6z" /></svg>
-);
-const Svg37 = () => (
-  <svg data-slot="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2.6a9.4 9.4 0 0 0-8.1 14.2L2.6 21.4l4.7-1.2A9.4 9.4 0 1 0 12 2.6z" /></svg>
-);
+function Av({ a, size = 36 }: { a: AgentId; size?: number }) {
+  const { Icon, tint } = AGENT[a];
+  return (
+    <span className="ob-av" style={{ width: size, height: size, color: tint }} aria-hidden="true">
+      <Icon size={Math.round(size * 0.56)} strokeWidth={size < 26 ? 2.25 : 2} />
+    </span>
+  );
+}
 
 const GAL_N = 7;
 
@@ -146,7 +78,39 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-/* reveal ([data-rv]) and staged visuals ([data-on]) when they enter the viewport */
+/* while a dark band sits under the sticky site header, mark <html> so the header switches to its dark colours */
+const darkUnderNav = new Set<Element>();
+function useNavOverDark(rootRef: React.RefObject<HTMLElement | null>) {
+  React.useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    let io: IntersectionObserver | null = null;
+    const sync = () => document.documentElement.toggleAttribute("data-ob-dark", darkUnderNav.size > 0);
+    const watch = () => {
+      io?.disconnect();
+      // only the top 68px strip (the header) counts as the observed area
+      io = new IntersectionObserver(
+        ([e]) => {
+          if (e.isIntersecting) darkUnderNav.add(el);
+          else darkUnderNav.delete(el);
+          sync();
+        },
+        { rootMargin: `0px 0px -${Math.max(0, window.innerHeight - 68)}px 0px` },
+      );
+      io.observe(el);
+    };
+    watch();
+    window.addEventListener("resize", watch);
+    return () => {
+      window.removeEventListener("resize", watch);
+      io?.disconnect();
+      darkUnderNav.delete(el);
+      sync();
+    };
+  }, [rootRef]);
+}
+
+/* reveal ([data-on]) blocks once they enter the viewport */
 function useReveal(rootRef: React.RefObject<HTMLElement | null>) {
   React.useEffect(() => {
     const root = rootRef.current;
@@ -155,125 +119,398 @@ function useReveal(rootRef: React.RefObject<HTMLElement | null>) {
       (entries) => {
         for (const e of entries) {
           if (!e.isIntersecting) continue;
-          const el = e.target as HTMLElement;
-          if (el.dataset.rv === "0") el.dataset.rv = "1";
-          if (el.dataset.on === "false") el.dataset.on = "true";
-          io.unobserve(el);
+          (e.target as HTMLElement).dataset.on = "true";
+          io.unobserve(e.target);
         }
       },
       { threshold: 0.2 },
     );
-    root.querySelectorAll<HTMLElement>('[data-rv="0"],[data-on="false"]').forEach((el) => io.observe(el));
+    root.querySelectorAll<HTMLElement>('[data-on="false"]').forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, [rootRef]);
 }
 
-/* every section is its own dark band, so the page can interleave them with Cairn's light sections */
-function DarkFrame({ rootRef, children }: { rootRef: React.RefObject<HTMLDivElement | null>; children: React.ReactNode }) {
+/* ======================================================================================
+   section 1 (#perbandingan): sticky aside, three stacked sheets with live windows
+   ====================================================================================== */
+
+const SHEETS = [
+  {
+    tone: "blue",
+    Icon: BookOpen,
+    nav: "Memori usaha",
+    title: "Hafal angka Anda",
+    body: "Katalog, resep, stok, dan HPP tersimpan di satu tempat. Setiap jawaban berangkat dari angka yang sama.",
+  },
+  {
+    tone: "green",
+    Icon: Users,
+    nav: "Tim agen divisi",
+    title: "Tim yang lapor sendiri",
+    body: "Finance, Ops, dan Creative membagi kerja: cek margin, cek stok, siapkan draf PO dan poster.",
+  },
+  {
+    tone: "coral",
+    Icon: ShieldCheck,
+    nav: "Persetujuan pemilik",
+    title: "Anda yang memutuskan",
+    body: "Agen hanya menyusun draf. PO terbit setelah OWNER setuju, dan setiap persetujuan tercatat.",
+  },
+] as const;
+
+function MemoryWindow() {
+  const rows = [
+    { Icon: BookOpen, k: "Katalog paket", v: "Paket Wisuda" },
+    { Icon: Package, k: "Stok Susu Oat", v: "5 L" },
+    { Icon: Calculator, k: "HPP master", v: "Rp12.500" },
+    { Icon: Percent, k: "Batas margin", v: "35%" },
+    { Icon: Wallet, k: "Batas belanja", v: "Rp300.000" },
+  ];
   return (
-    <div className="nx-sec-root" ref={rootRef}>
-      <div className="bb-root ea-pal">
-        <div className="bb">
-          <div className="ih-frame ih-page" data-mode="dark">
-            <div className="ih-view">
-              <div className="ih-rails">{children}</div>
+    <div className="ob-lite" data-on="false">
+      <div className="ob-lite-head">
+        <Store size={15} aria-hidden="true" />
+        <span>Kedai Kopi Senja</span>
+        <em>Data contoh</em>
+      </div>
+      <ul className="ob-lite-rows">
+        {rows.map(({ Icon, k, v }, i) => (
+          <li key={k} style={{ "--k": i } as React.CSSProperties}>
+            <Icon size={16} aria-hidden="true" />
+            <span>{k}</span>
+            <b>{v}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function TeamWindow() {
+  const posts: Array<{ a: AgentId; time: string; t: string }> = [
+    { a: "fin", time: "07:00", t: "Rp18.000 ditahan, margin 30,56% di bawah 35%." },
+    { a: "ops", time: "07:02", t: "Susu Oat kurang 10 L. Draf PO FreshDairy siap." },
+    { a: "cre", time: "07:05", t: "Poster Rp22.000 siap ditinjau." },
+  ];
+  return (
+    <div className="ob-lite" data-on="false">
+      <div className="ob-lite-head">
+        <Hash size={15} aria-hidden="true" />
+        <span>promo-wisuda</span>
+      </div>
+      <ul className="ob-lite-posts">
+        {posts.map((p, i) => (
+          <li key={p.a} style={{ "--k": i } as React.CSSProperties}>
+            <Av a={p.a} size={30} />
+            <div>
+              <p>
+                <b>{AGENT[p.a].name}</b> <time>{p.time}</time>
+              </p>
+              <p>{p.t}</p>
             </div>
-          </div>
-        </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ApprovalWindow() {
+  const roles = [
+    { Icon: UserCheck, k: "OWNER", v: "Setujui, tolak, atau revisi", ok: true },
+    { Icon: Lock, k: "STAFF", v: "Lihat stok, tanpa hak setuju", ok: false },
+    { Icon: FileText, k: "Agen AI", v: "Hanya menyusun draf", ok: false },
+  ];
+  return (
+    <div className="ob-lite" data-on="false">
+      <div className="ob-lite-head">
+        <Truck size={15} aria-hidden="true" />
+        <span>Draf PO FreshDairy</span>
+        <b className="ob-lite-amt">Rp240.000</b>
+      </div>
+      <ul className="ob-lite-rows">
+        {roles.map(({ Icon, k, v, ok }, i) => (
+          <li key={k} style={{ "--k": i } as React.CSSProperties}>
+            <Icon size={16} aria-hidden="true" />
+            <span>
+              <b>{k}</b> {v}
+            </span>
+            {ok ? <Check size={16} aria-label="Boleh" /> : <Lock size={14} aria-label="Tidak boleh" />}
+          </li>
+        ))}
+      </ul>
+      <div className="ob-lite-foot" style={{ "--k": 3 } as React.CSSProperties}>
+        <span className="ob-approve" aria-hidden="true">
+          <span>Setujui</span>
+          <span>
+            <Check size={14} /> Disetujui pemilik
+          </span>
+        </span>
+        <span className="ob-lite-note">Tercatat di audit</span>
       </div>
     </div>
   );
 }
 
-/* section 1 (#perbandingan): brain hub, pillar replay, sticky folder cards */
+const SHEET_WINDOWS = [MemoryWindow, TeamWindow, ApprovalWindow];
+
 export function ShowcaseComparisonSection() {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const reduced = usePrefersReducedMotion();
   useReveal(rootRef);
-  /* section 1: the sticky head height feeds --pl-hh */
-  const plRef = React.useRef<HTMLElement | null>(null);
-  const [plHh, setPlHh] = React.useState("252px");
+  useNavOverDark(rootRef);
+  const [active, setActive] = React.useState(0);
+  const marks = React.useRef<Array<HTMLSpanElement | null>>([]);
+
+  /* the nav follows whichever sheet has slid at least halfway over the previous one */
   React.useEffect(() => {
-    const head = plRef.current?.querySelector<HTMLElement>(".pl-head");
-    if (!head) return;
-    const ro = new ResizeObserver(() => setPlHh(`${Math.round(head.offsetHeight)}px`));
-    ro.observe(head);
-    return () => ro.disconnect();
+    // each trigger stays active from its sheet's arrival to the page end, so the count of active ones is the index
+    const triggers: Array<ScrollTrigger | null> = [];
+    const sync = () => setActive(triggers.filter((t) => t?.isActive).length);
+    marks.current.forEach((el, i) => {
+      const sheet = el?.nextElementSibling as HTMLElement | null;
+      if (!el || !sheet || i === 0) return;
+      triggers.push(
+        ScrollTrigger.create({
+          trigger: el,
+          start: () => `top ${(parseFloat(getComputedStyle(sheet).top) || 0) + sheet.offsetHeight * 0.5}px`,
+          end: "max",
+          invalidateOnRefresh: true,
+          onToggle: sync,
+        }),
+      );
+    });
+    return () => triggers.forEach((t) => t?.kill());
   }, []);
-  // --pd-h fills the space under the head, so a new head height moves every trigger below this section
-  React.useEffect(() => {
-    ScrollTrigger.refresh();
-  }, [plHh]);
 
-  /* section 1: the brain hub fans its sources out once */
-  React.useEffect(() => {
-    const hub = rootRef.current?.querySelector<HTMLElement>(".ps-brain");
-    if (!hub || reduced) return;
-    const tiles = Array.from(hub.querySelectorAll<HTMLElement>(".ps-system"));
-    const lines = Array.from(hub.querySelectorAll<SVGLineElement>("line"));
-    const finals = tiles.map((t) => t.style.transform);
-    tiles.forEach((t) => (t.style.opacity = "0"));
-    lines.forEach((l) => l.setAttribute("stroke-dasharray", "0 1"));
-    let done = false;
-    const io = new IntersectionObserver(
-      ([e]) => {
-        if (!e.isIntersecting || done) return;
-        done = true;
-        const ease = "cubic-bezier(.34,1.3,.64,1)";
-        tiles.forEach((t, i) => {
-          t.style.opacity = "1";
-          t.animate([{ opacity: 0, transform: "scale(0.4)" }, { opacity: 1, transform: finals[i] }], {
-            duration: 800,
-            delay: i * 24,
-            easing: ease,
-            fill: "backwards",
-          });
-        });
-        lines.forEach((l, i) => {
-          l.animate([{ strokeDasharray: "0 1" }, { strokeDasharray: "1 1" }], {
-            duration: 700,
-            delay: i * 24,
-            easing: "cubic-bezier(.16,1,.3,1)",
-            fill: "forwards",
-          });
-        });
-        io.disconnect();
-      },
-      { threshold: 0.3 },
-    );
-    io.observe(hub);
-    return () => {
-      io.disconnect();
-      tiles.forEach((t) => (t.style.opacity = "1"));
-      lines.forEach((l) => l.setAttribute("stroke-dasharray", "1 1"));
-    };
-  }, [reduced]);
-
-  /* section 1: each pinned card replays its cascade (posts, access log, 4 steps) while on screen */
+  /* each sheet replays its cascade while it is on screen */
   React.useEffect(() => {
     if (reduced) return;
-    const cards = Array.from(plRef.current?.querySelectorAll<HTMLElement>(".pd-card") ?? []);
+    const cards = Array.from(rootRef.current?.querySelectorAll<HTMLElement>(".ob-sheet") ?? []);
     const stops = cards.map((c) => loopWhileVisible(c, pillarReplay, { threshold: 0.5, gap: 0 }));
     return () => stops.forEach((s) => s());
   }, [reduced]);
 
+  const goSheet = (i: number) => {
+    const el = marks.current[i];
+    if (!el) return;
+    const sheet = el.nextElementSibling as HTMLElement | null;
+    const top = sheet ? parseFloat(getComputedStyle(sheet).top) || 0 : 0;
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - top, behavior: reduced ? "auto" : "smooth" });
+    setActive(i);
+  };
+
   return (
-    <DarkFrame rootRef={rootRef}>
-      <div className="ih-pb">
-        <section className="pl" id="perbandingan" ref={plRef} style={{"--pl-hh": plHh} as React.CSSProperties}><div className="pl-pin"><div className="pl-head"><h2 className="pl-h"><span className="pl-lead">Mengapa AI Headquarters lebih siap dari</span>{" "}<span className="pl-ai"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true"><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(0 12 12)" /><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(60 12 12)" /><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(120 12 12)" /><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(180 12 12)" /><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(240 12 12)" /><rect x="9.2" y="2.6" width="5.6" height="10.4" rx="2.8" transform="rotate(300 12 12)" /></svg></span>ChatGPT,</span>{" "}<span className="pl-ai"><span><svg viewBox="0 0 24 24" fill="none" stroke="#d97757" strokeWidth={2.1} strokeLinecap="round" aria-hidden="true"><path d="M12 12 L12 2.4" transform="rotate(0 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(30 12 12)" /><path d="M12 12 L12 2.4" transform="rotate(60 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(90 12 12)" /><path d="M12 12 L12 2.4" transform="rotate(120 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(150 12 12)" /><path d="M12 12 L12 2.4" transform="rotate(180 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(210 12 12)" /><path d="M12 12 L12 2.4" transform="rotate(240 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(270 12 12)" /><path d="M12 12 L12 2.4" transform="rotate(300 12 12)" /><path d="M12 12 L12 4.2" transform="rotate(330 12 12)" /></svg></span>Claude,</span>{" atau "}<span className="pl-ai"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#8e75c2" d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5C11.3 16.9 7.1 12.7 1.5 12 7.1 11.3 11.3 7.1 12 1.5z" /></svg></span>Gemini biasa.</span></h2><p className="pl-sub">{"Dengan "}<span><a className="pl-pill" href="#pl-brain"><Svg0 />Memori Usaha</a></span><span>{", "}<a className="pl-pill" href="#pl-workers"><Svg1 />Tim Agen Divisi</a></span><span>{" dan "}<a className="pl-pill" href="#pl-vault"><Svg2 />{"Gerbang HITL & Audit"}</a></span>, AI Headquarters sudah memahami data dan aturan persetujuan usaha Anda.</p></div><ol className="pd" id="arsitektur"><li id="pl-brain" className="pd-card" style={{"--i": "0", "--tone": "#5a74b8"} as React.CSSProperties}><div className="pd-in"><span className="pd-tab"><Svg0 />Memori</span><div className="pd-body"><div className="pd-stage" aria-hidden="true"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "16px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 25% 103%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 46%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 55% 46% at 75% 88%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 46%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 38% 55% at 40% -5%, #244ecd, transparent), #0e2fc3", inset: "0"}} /><div className="ps" data-armed="true"><div className="ps-brain"><Svg3 /><span className="ps-system" style={{opacity: "1", transform: "translateY(-58px)"}}><BookOpen color="#0a6ed1" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(66px) translateY(-29px)"}}><ClipboardList color="#ff7a59" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(66px) translateY(29px)"}}><MessageCircle color="#25d366" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateY(58px)"}}><Sheet color="#0f9d58" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-66px) translateY(29px)"}}><Calculator color="#714b67" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-66px) translateY(-29px)"}}><ShoppingBag color="#ee4d2d" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(35px) translateY(-91px)"}}><CalendarDays color="#4285f4" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(97px) translateY(-66px)"}}><Mail color="#ea4335" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(132px) translateY(-24px)"}}><Hash color="#4a154b" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(132px) translateY(24px)"}}><ChartColumn color="#f9ab00" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(97px) translateY(66px)"}}><ImageIcon color="#a259ff" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(35px) translateY(91px)"}}><Users color="#00897b" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-35px) translateY(91px)"}}><Clock color="#006bff" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-97px) translateY(66px)"}}><Percent color="#f06a6a" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-132px) translateY(24px)"}}><FileText color="#0052cc" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-132px) translateY(-24px)"}}><Send color="#229ed9" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-97px) translateY(-66px)"}}><Package color="#fcb400" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-system" style={{opacity: "1", transform: "translateX(-35px) translateY(-91px)"}}><Truck color="#7b68ee" strokeWidth={2.2} aria-hidden="true" /></span><span className="ps-hub"><Svg4 />Memori Usaha</span></div></div></div><div className="pd-txt"><h3 className="pd-name">Memori Usaha</h3><p className="pd-line">Satu gambaran utuh usaha Anda</p><p className="pd-copy">Katalog paket, resep/SKU, HPP master, stok, dan penawaran multi-supplier tersimpan di satu tempat, lengkap dengan batas margin dan belanja. Setiap jawaban berangkat dari angka yang sama.</p><div className="pd-flow" data-armed="true" data-on="false"><p className="pd-flow-h">Cara kerjanya</p><ol className="fb"><li style={{"--k": "0"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">{"Isi katalog & resep/SKU"}</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-plug fb-i" aria-hidden="true"><path d="M12 22v-5" /><path d="M15 8V2" /><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" /><path d="M9 8V2" /></svg></li><li style={{"--k": "1"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">{"Catat stok & multi-supplier"}</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-workflow fb-i" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" /></svg></li><li style={{"--k": "2"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">Hitung HPP master</span><Svg5 /></li><li style={{"--k": "3"} as React.CSSProperties} data-last="true"><span className="fb-c"><span className="fb-live" /></span><span className="fb-t">{"Tetapkan batas margin & belanja"}</span><Svg6 /></li></ol></div></div></div></div></li><li id="pl-workers" className="pd-card" style={{"--i": "1", "--tone": "#4f8f74"} as React.CSSProperties}><div className="pd-in"><span className="pd-tab"><Svg1 />Tim Agen</span><div className="pd-body"><div className="pd-stage" aria-hidden="true"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "16px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 36% 103%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 35%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 55% 46% at 64% 88%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 35%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 38% 55% at 51% -5%, #5ec7c4, transparent), #00bebb", inset: "0"}} /><div className="ps" data-armed="true"><div className="ps-workers" data-on="false"><div className="ps-post" style={{"--i": "0"} as React.CSSProperties}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "30px", height: "30px"}}><Svg7 /></span><span><b>Finance Agent · 07:00</b>Rp18.000 ditahan, margin 30,56% di bawah 35%.</span></div><div className="ps-post" style={{"--i": "1"} as React.CSSProperties}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "30px", height: "30px"}}><Svg8 /></span><span><b>Ops Agent · 07:02</b>Susu Oat kurang 10 L. Draf PO FreshDairy siap.</span></div><div className="ps-post" style={{"--i": "2"} as React.CSSProperties}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "30px", height: "30px"}}><Svg9 /></span><span><b>Creative Agent · 07:05</b>Poster PNG Rp22.000 siap ditinjau.</span></div><div className="ps-post more" style={{"--i": "3"} as React.CSSProperties}><span className="ps-more-av" aria-hidden="true"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "22px", height: "22px"}}><Svg10 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "22px", height: "22px"}}><Svg11 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "none", width: "22px", height: "22px"}}><Svg12 /></span></span>HQ Orchestrator mengatur alurnya</div></div></div></div><div className="pd-txt"><h3 className="pd-name">Tim Agen Divisi</h3><p className="pd-line">Agen yang benar-benar bekerja</p><p className="pd-copy">Finance Agent (07:00), Ops Agent (07:02), dan Creative Agent (07:05) bekerja di ruang kerja UMKM Anda: menghitung margin, mengecek stok, menyiapkan draf PO dan poster.</p><div className="pd-flow" data-armed="true" data-on="false"><p className="pd-flow-h">Cara kerjanya</p><ol className="fb"><li style={{"--k": "0"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">Tulis tujuan promo</span><Svg13 /></li><li style={{"--k": "1"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">Terapkan guardrail</span><Svg14 /></li><li style={{"--k": "2"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">Bagi tugas ke divisi</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-message-circle fb-i" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" /></svg></li><li style={{"--k": "3"} as React.CSSProperties} data-last="true"><span className="fb-c"><span className="fb-live" /></span><span className="fb-t">Pemilik menyetujui</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-user-check fb-i" aria-hidden="true"><path d="m16 11 2 2 4-4" /><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg></li></ol></div></div></div></div></li><li id="pl-vault" className="pd-card" style={{"--i": "2", "--tone": "#c4645a"} as React.CSSProperties}><div className="pd-in"><span className="pd-tab"><Svg2 />HITL</span><div className="pd-body"><div className="pd-stage" aria-hidden="true"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "16px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 11% 103%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 24%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 55% 46% at 89% 88%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 24%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 38% 55% at 26% -5%, #b63933, transparent), #85030b", inset: "0"}} /><div className="ps" data-armed="true"><div className="ps-vault" data-on="false"><div className="ps-log"><p className="ps-log-h">Aturan akses<span className="ps-log-badge"><Svg15 />0 PO tanpa OK pemilik</span></p><div className="ps-log-row" style={{"--i": "0"} as React.CSSProperties}><span className="ps-log-t"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-map-pin" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg></span><span className="ps-log-v">OWNER</span><span className="ps-log-w">Setujui, tolak, atau revisi PO</span><span className="ps-log-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></div><div className="ps-log-row" style={{"--i": "1"} as React.CSSProperties}><span className="ps-log-t"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-lock" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg></span><span className="ps-log-v">STAFF</span><span className="ps-log-w">Lihat stok, tanpa hak approve</span><span className="ps-log-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></div><div className="ps-log-row" style={{"--i": "2"} as React.CSSProperties}><span className="ps-log-t"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-user-check" aria-hidden="true"><path d="m16 11 2 2 4-4" /><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg></span><span className="ps-log-v">Agen AI</span><span className="ps-log-w">Hanya menyiapkan draf PO</span><span className="ps-log-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></div><div className="ps-log-row last" style={{"--i": "3"} as React.CSSProperties}><span className="ps-log-t"><Svg16 /></span><span className="ps-log-v">Data STALE</span><span className="ps-log-w">Ditolak (HTTP 409)</span><span className="ps-log-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-lock" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg></span></div></div></div></div></div><div className="pd-txt"><h3 className="pd-name">Gerbang HITL</h3><p className="pd-line">Tak ada PO tanpa persetujuan Anda</p><p className="pd-copy">Hanya OWNER yang dapat menyetujui draf PO. Setiap persetujuan dicek ulang dengan idempotency_key dan hash data, lalu dicatat di audit_events.</p><div className="pd-flow" data-armed="true" data-on="false"><p className="pd-flow-h">Cara kerjanya</p><ol className="fb"><li style={{"--k": "0"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">{"Peran OWNER & STAFF"}</span><Svg17 /></li><li style={{"--k": "1"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">Draf PO berstatus PENDING</span><Svg18 /></li><li style={{"--k": "2"} as React.CSSProperties} data-last="false"><span className="fb-c"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span><span className="fb-t">{"Cek STALE & idempotensi"}</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-lock fb-i" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg></li><li style={{"--k": "3"} as React.CSSProperties} data-last="true"><span className="fb-c"><span className="fb-live" /></span><span className="fb-t">Catat di audit_events</span><Svg19 /></li></ol></div></div></div></div></li></ol></div></section>
-      </div>
-    </DarkFrame>
+    <div className="ob-root" ref={rootRef}>
+      <section id="perbandingan" className="ob-sec ob-pb" aria-labelledby="ob-pb-h">
+        <div className="ob-col ob-pb-grid">
+          <div className="ob-pb-aside">
+            <h2 id="ob-pb-h" className="ob-h2">
+              Asisten yang sudah hafal usaha Anda.
+            </h2>
+            <p className="ob-kicker">
+              <MessageCircle size={20} aria-hidden="true" /> ChatGPT, Claude, dan Gemini mulai dari nol setiap kali ditanya.
+            </p>
+            <p className="ob-lead">AI Headquarters membaca katalog, stok, dan batas belanja Anda, lalu menahan PO sampai Anda setuju.</p>
+            <ol className="ob-pb-nav">
+              {SHEETS.map((s, i) => (
+                <li key={s.nav}>
+                  <button
+                    type="button"
+                    className="ob-pb-link"
+                    data-tone={s.tone}
+                    aria-current={active === i ? "step" : undefined}
+                    onClick={() => goSheet(i)}
+                  >
+                    <s.Icon size={18} aria-hidden="true" />
+                    {s.nav}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className="ob-pb-stack">
+            {SHEETS.map((s, i) => {
+              const Win = SHEET_WINDOWS[i];
+              return (
+                <React.Fragment key={s.nav}>
+                  <span className="ob-pb-mark" ref={(el) => void (marks.current[i] = el)} aria-hidden="true" />
+                  <article className="ob-sheet" data-tone={s.tone} style={{ "--i": i } as React.CSSProperties} aria-label={s.nav}>
+                    <Win />
+                    <div className="ob-sheet-copy">
+                      <h3>{s.title}</h3>
+                      <p>{s.body}</p>
+                    </div>
+                  </article>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 
-/* section 2 (#divisi): 4 division tabs, progress bar, message-by-message threads */
+/* ======================================================================================
+   section 2 (#divisi): four division tabs, a thread that plays message by message
+   ====================================================================================== */
+
+type Row =
+  | { k: "me"; t: string; time: string }
+  | { k: "sys"; t: string }
+  | { k: "ag"; a: AgentId; time: string; t: string; x?: React.ReactNode };
+
+function MarginBars() {
+  const opts = [
+    { p: "Rp22.000", m: "43,18%", w: 100, ok: true },
+    { p: "Rp20.000", m: "37,50%", w: 87, ok: true },
+    { p: "Rp19.500", m: "35,90%", w: 83, ok: true },
+    { p: "Rp18.000", m: "30,56%", w: 71, ok: false },
+  ];
+  return (
+    <div className="ob-att ob-bars-att" role="table" aria-label="Margin per opsi harga">
+      {opts.map((o) => (
+        <div key={o.p} role="row" data-ok={o.ok}>
+          <span role="cell">{o.p}</span>
+          <i style={{ width: `${o.w}%` }} aria-hidden="true" />
+          <span role="cell">{o.m}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PoCard({ note }: { note: string }) {
+  return (
+    <div className="ob-att ob-po">
+      <div>
+        <Truck size={16} aria-hidden="true" />
+        <b>Draf PO · FreshDairy</b>
+        <span className="ob-pill" data-tone="warn">
+          Menunggu Anda
+        </span>
+      </div>
+      <p>Susu Oat 10 L · Rp240.000</p>
+      <p className="ob-muted">{note}</p>
+    </div>
+  );
+}
+
+function FileChip() {
+  return (
+    <div className="ob-att ob-file">
+      <span className="ob-file-thumb" aria-hidden="true">
+        <b>Rp22.000</b>
+      </span>
+      <span>
+        <b>poster-paket-wisuda.png</b>
+        <span className="ob-muted">Poster PNG · harga dari data</span>
+      </span>
+    </div>
+  );
+}
+
+const DIVS: Array<{ id: string; Icon: typeof MessageCircle; label: string; title: string; body: string; tag: string; thread: Row[] }> = [
+  {
+    id: "hq",
+    Icon: MessageCircle,
+    label: "HQ",
+    title: "Satu tujuan, tiga divisi bergerak",
+    body: "Tulis tujuan promo sekali. HQ membagi tugas ke Finance, Ops, dan Creative, lalu menahan apa pun yang butuh persetujuan Anda.",
+    tag: "Chat HQ",
+    thread: [
+      { k: "me", time: "09:40", t: "Siapkan 50 Paket Wisuda Rp18.000 Sabtu ini." },
+      { k: "sys", t: "HQ membagi tugas ke Finance, Ops, dan Creative" },
+      { k: "ag", a: "fin", time: "09:41", t: "Ditahan dulu. HPP Rp12.500, jadi margin di Rp18.000 hanya 30,56% (batas 35%).", x: <MarginBars /> },
+      { k: "me", time: "09:43", t: "Pakai Rp22.000, lanjutkan." },
+      { k: "ag", a: "ops", time: "09:44", t: "Susu Oat kurang 10 L. FreshDairy lebih hemat dari KopiSupply Rp260.000.", x: <PoCard note="Di bawah batas belanja Rp300.000" /> },
+      { k: "ag", a: "cre", time: "09:45", t: "Poster Rp22.000 sudah jadi.", x: <FileChip /> },
+    ],
+  },
+  {
+    id: "fin",
+    Icon: Calculator,
+    label: "Finance",
+    title: "Margin dicek sebelum harga dipasang",
+    body: "Panggil @Finance untuk HPP, margin, dan pilihan harga. Angkanya dihitung sistem, agen menjelaskan.",
+    tag: "@Finance · P1",
+    thread: [
+      { k: "me", time: "10:02", t: "@Finance Rp18.000 untuk Paket Wisuda aman?" },
+      { k: "ag", a: "fin", time: "10:02", t: "Belum aman. HPP Rp12.500, margin di Rp18.000 hanya 30,56%." },
+      { k: "ag", a: "fin", time: "10:03", t: "Batas bawahnya Rp19.231. Pilihan praktis:", x: <MarginBars /> },
+      { k: "me", time: "10:04", t: "Kalau Rp22.000?" },
+      { k: "ag", a: "fin", time: "10:04", t: "Margin 43,18%, laba Rp9.500 per paket. Lolos batas 35%." },
+    ],
+  },
+  {
+    id: "ops",
+    Icon: Package,
+    label: "Ops",
+    title: "Stok kurang langsung jadi draf PO",
+    body: "@Ops membandingkan supplier dan menyiapkan draf PO di bawah batas belanja. PO baru terbit setelah Anda setuju.",
+    tag: "@Ops · P1",
+    thread: [
+      { k: "me", time: "11:15", t: "@Ops stok cukup untuk 50 paket?" },
+      { k: "ag", a: "ops", time: "11:15", t: "Susu Oat ada 5 L, butuh 15 L. Kurang 10 L." },
+      { k: "ag", a: "ops", time: "11:16", t: "FreshDairy Rp240.000, KopiSupply Rp260.000. Saya pilih yang lebih hemat.", x: <PoCard note="KopiSupply Rp260.000 sebagai cadangan" /> },
+      { k: "sys", t: "Draf PO menunggu persetujuan pemilik" },
+    ],
+  },
+  {
+    id: "cre",
+    Icon: ImageIcon,
+    label: "Creative",
+    title: "Poster jadi, hasil promo tercatat",
+    body: "@Creative merender poster dari harga yang Anda pilih. Setelah promo, penjualan riil dibandingkan dengan target.",
+    tag: "@Creative · P1",
+    thread: [
+      { k: "me", time: "13:20", t: "@Creative buatkan poster Paket Wisuda Rp22.000." },
+      { k: "ag", a: "cre", time: "13:21", t: "Poster selesai. Nominal diambil dari data, bukan diketik ulang.", x: <FileChip /> },
+      { k: "me", time: "17:10", t: "Hasil promo Sabtu?" },
+      { k: "sys", t: "Creative meneruskan evaluasi ke Finance" },
+      { k: "ag", a: "fin", time: "17:10", t: "Terjual 40 dari 50 paket. Omzet Rp880.000, laba kotor Rp380.000." },
+    ],
+  },
+];
+
+function Thread({ rows }: { rows: Row[] }) {
+  return (
+    <div className="ob-thread">
+      {rows.map((r, i) =>
+        r.k === "sys" ? (
+          <div key={i} className="ob-row is-sys">
+            <span>{r.t}</span>
+          </div>
+        ) : r.k === "me" ? (
+          <div key={i} className="ob-row is-me">
+            <p className="ob-bubble">{r.t}</p>
+            <time>{r.time}</time>
+          </div>
+        ) : (
+          <div key={i} className="ob-row">
+            <Av a={r.a} />
+            <div className="ob-row-body">
+              <p className="ob-row-meta">
+                <b>{AGENT[r.a].name}</b> <time>{r.time}</time>
+              </p>
+              <p>{r.t}</p>
+              {r.x}
+            </div>
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+const TAB_MS = 12000;
+
 export function ShowcaseDivisionsSection() {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const reduced = usePrefersReducedMotion();
-  useReveal(rootRef);
-
-  /* section 2: tabs advance on their own while the section is on screen */
-  const waRef = React.useRef<HTMLElement | null>(null);
+  useNavOverDark(rootRef);
+  const secRef = React.useRef<HTMLElement | null>(null);
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const [tab, setTab] = React.useState(0);
   const [runKey, setRunKey] = React.useState(0);
@@ -281,11 +518,11 @@ export function ShowcaseDivisionsSection() {
   const [held, setHeld] = React.useState(false);
   const [hovered, setHovered] = React.useState(false);
   React.useEffect(() => {
-    const el = waRef.current;
+    const el = secRef.current;
     if (!el) return;
     const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), { threshold: 0.35 });
     io.observe(el);
-    // like the reference, the progress bar pauses while the pointer rests on the section
+    // the progress fill pauses while the pointer rests on the section
     const enter = () => setHovered(true);
     const leave = () => setHovered(false);
     el.addEventListener("pointerenter", enter);
@@ -297,12 +534,13 @@ export function ShowcaseDivisionsSection() {
     };
   }, []);
   const playing = inView && !reduced && !held && !hovered;
-  /* each opened thread plays message by message once it is on screen (reduced motion: shown whole) */
+
+  /* the open thread plays message by message once on screen (reduced motion: shown whole) */
   React.useEffect(() => {
-    const panel = rootRef.current?.querySelector<HTMLElement>("#nx-wa-panel");
+    const panel = rootRef.current?.querySelector<HTMLElement>("#ob-div-panel");
     if (!panel) return;
+    const sc = panel.querySelector<HTMLElement>(".ob-thread");
     if (reduced) {
-      const sc = panel.querySelector<HTMLElement>(".gl-wa-chat .overflow-y-auto");
       if (sc) sc.scrollTop = sc.scrollHeight;
       return;
     }
@@ -316,13 +554,13 @@ export function ShowcaseDivisionsSection() {
       },
       { threshold: 0.3 },
     );
-    // watch the phone itself: on narrow screens it sits below the panel's copy
-    io.observe(panel.querySelector(".gl-wa-chat") ?? panel);
+    io.observe(sc ?? panel);
     return () => {
       io.disconnect();
       stage.stop();
     };
   }, [runKey, reduced]);
+
   const pickTab = (i: number, auto = false) => {
     setTab(i);
     setRunKey((k) => k + 1);
@@ -339,29 +577,531 @@ export function ShowcaseDivisionsSection() {
     pickTab(next);
     tabRefs.current[next]?.focus();
   };
+  const d = DIVS[tab];
 
   return (
-    <DarkFrame rootRef={rootRef}>
-      <section id="divisi" className="gl-sec gl-wa ih-anchor" ref={waRef}><div className="gl-wa-top"><h2 className="gl-display"><span>Pilih divisi. Lihat agennya</span>{" "}<span>menjawab di ruang kerja Anda.</span></h2><p className="gl-lead">Di Chat HQ, panggil @Finance, @Ops, atau @Creative, atau rapat All Bots (P1). Izin aksesnya sama dengan peran Anda.</p></div><div className="gl-wa-tabs" role="tablist" aria-label="Divisi agen"><button type="button" role="tab" id="nx-wa-tab-0" aria-controls="nx-wa-panel" className={"gl-wa-tab" + (tab === 0 ? " on" : "")} aria-selected={tab === 0} tabIndex={tab === 0 ? 0 : -1} onClick={() => pickTab(0)} onKeyDown={(e) => onTabKey(e, 0)} ref={(el) => { tabRefs.current[0] = el; }}><span className="gl-wa-tab-logo" aria-hidden="true"><span className="gl-wa-tab-mk"><MessageCircle size={20} color="#25d366" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span></span><span className="gl-wa-tab-n">01<span className="gl-wa-tab-c">Chat HQ</span></span><span className="gl-wa-tab-d">HQ Orchestrator</span><span className="gl-wa-tab-a">Auto-Task end-to-end</span>{tab === 0 ? <span aria-hidden="true" className="gl-wa-bar" key={"bar" + runKey} style={{ animationDuration: "9390ms", animationPlayState: playing ? "running" : "paused" }} onAnimationEnd={() => pickTab(1, true)} /> : null}</button><button type="button" role="tab" id="nx-wa-tab-1" aria-controls="nx-wa-panel" className={"gl-wa-tab" + (tab === 1 ? " on" : "")} aria-selected={tab === 1} tabIndex={tab === 1 ? 0 : -1} onClick={() => pickTab(1)} onKeyDown={(e) => onTabKey(e, 1)} ref={(el) => { tabRefs.current[1] = el; }}><span className="gl-wa-tab-logo" aria-hidden="true"><span className="gl-wa-tab-mk"><AtSign size={20} color="#229ed9" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span></span><span className="gl-wa-tab-n">02<span className="gl-wa-tab-c">@Finance (P1)</span></span><span className="gl-wa-tab-d">Finance Agent</span><span className="gl-wa-tab-a">{"HPP, margin & trade-off"}</span>{tab === 1 ? <span aria-hidden="true" className="gl-wa-bar" key={"bar" + runKey} style={{ animationDuration: "8532ms", animationPlayState: playing ? "running" : "paused" }} onAnimationEnd={() => pickTab(2, true)} /> : null}</button><button type="button" role="tab" id="nx-wa-tab-2" aria-controls="nx-wa-panel" className={"gl-wa-tab" + (tab === 2 ? " on" : "")} aria-selected={tab === 2} tabIndex={tab === 2 ? 0 : -1} onClick={() => pickTab(2)} onKeyDown={(e) => onTabKey(e, 2)} ref={(el) => { tabRefs.current[2] = el; }}><span className="gl-wa-tab-logo" aria-hidden="true"><span className="gl-wa-tab-mk"><Hash size={20} color="#e01e5a" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span></span><span className="gl-wa-tab-n">03<span className="gl-wa-tab-c">@Ops (P1)</span></span><span className="gl-wa-tab-d">Ops Agent</span><span className="gl-wa-tab-a">{"Stok & PO multi-supplier"}</span>{tab === 2 ? <span aria-hidden="true" className="gl-wa-bar" key={"bar" + runKey} style={{ animationDuration: "8678ms", animationPlayState: playing ? "running" : "paused" }} onAnimationEnd={() => pickTab(3, true)} /> : null}</button><button type="button" role="tab" id="nx-wa-tab-3" aria-controls="nx-wa-panel" className={"gl-wa-tab" + (tab === 3 ? " on" : "")} aria-selected={tab === 3} tabIndex={tab === 3 ? 0 : -1} onClick={() => pickTab(3)} onKeyDown={(e) => onTabKey(e, 3)} ref={(el) => { tabRefs.current[3] = el; }}><span className="gl-wa-tab-logo multi" aria-hidden="true"><span className="gl-wa-tab-mk"><ImageIcon size={12} color="#d97757" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span><span className="gl-wa-tab-mk"><ChartColumn size={14} color="currentColor" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span><span className="gl-wa-tab-mk"><CircleCheck size={12} color="#8e75c2" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span></span><span className="gl-wa-tab-n">04<span className="gl-wa-tab-c">@Creative (P1)</span></span><span className="gl-wa-tab-d">{"Creative & Evaluasi"}</span><span className="gl-wa-tab-a">{"Poster PNG & closed-loop"}</span>{tab === 3 ? <span aria-hidden="true" className="gl-wa-bar" key={"bar" + runKey} style={{ animationDuration: "9552ms", animationPlayState: playing ? "running" : "paused" }} onAnimationEnd={() => pickTab(0, true)} /> : null}</button></div><div className="gl-wa-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "20px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 31% 103%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 37%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 55% 46% at 69% 88%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 37%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 38% 55% at 46% -5%, #244ecd, transparent), #0e2fc3", inset: "0", transition: "opacity .7s cubic-bezier(.4,0,.2,1)", opacity: tab === 0 ? 1 : 0}} /><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "20px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 12% 103%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 17%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 55% 46% at 88% 88%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 17%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 38% 55% at 27% -5%, #5ec7c4, transparent), #00bebb", inset: "0", transition: "opacity .7s cubic-bezier(.4,0,.2,1)", opacity: tab === 1 ? 1 : 0}} /><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "20px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 29% 103%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 40%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 55% 46% at 71% 88%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 40%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 38% 55% at 44% -5%, #b63933, transparent), #85030b", inset: "0", transition: "opacity .7s cubic-bezier(.4,0,.2,1)", opacity: tab === 2 ? 1 : 0}} /><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "20px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 10% 103%, color-mix(in srgb, #fcd374 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 20%, color-mix(in srgb, #fcd374 62%, white), transparent), radial-gradient(ellipse 55% 46% at 90% 88%, color-mix(in srgb, #f7bc00 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 20%, color-mix(in srgb, #f7bc00 78%, black), transparent), radial-gradient(ellipse 38% 55% at 25% -5%, #fcd374, transparent), #f7bc00", inset: "0", transition: "opacity .7s cubic-bezier(.4,0,.2,1)", opacity: tab === 3 ? 1 : 0}} />{tab === 0 ? (<div key={"panel" + runKey} className="gl-wa-stage-in" id="nx-wa-panel" role="tabpanel" aria-labelledby="nx-wa-tab-0"><div className="gl-wa-meta"><span className="gl-wa-meta-d">HQ Orchestrator</span><h3 className="gl-wa-meta-h">Auto-Task end-to-end</h3><p className="gl-wa-meta-p">Pemilik Kedai Kopi Senja cukup menulis satu tujuan promo. HQ membagi tugas ke Finance, Ops, dan Creative, lalu menahan apa pun yang butuh persetujuan.</p><ul className="gl-wa-ais" aria-label="Bekerja di"><li><MessageCircle size={16} color="#25d366" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Chat HQ</li></ul><ul className="gl-wa-checks"><li>{"F&B & ritel"}</li><li>Jejak agen di utas</li></ul></div><div className="gl-wa-phone-wrap"><div className="relative gl-wa-shell"><span aria-hidden="true" className="absolute top-[92px] -left-[2px] h-[26px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[132px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[188px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[150px] -right-[2px] h-[72px] w-[3px] rounded-r bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><div data-phone-rim="true" className="h-full w-full rounded-[40px] bg-gradient-to-br from-[#e2e2e7] via-[#86868c] to-[#d0d0d6] p-[2.5px] shadow-[0_30px_80px_rgba(0,0,0,0.55)]"><div className="h-full w-full rounded-[38px] bg-[#0a0a0b] p-[3px]"><div className="relative h-full w-full overflow-hidden rounded-[35px] bg-[#181818]"><div aria-hidden="true" className="absolute top-[9px] left-1/2 z-30 flex h-[25px] w-[88px] -translate-x-1/2 items-center justify-end rounded-full bg-black pr-[9px]"><span className="h-[7px] w-[7px] rounded-full bg-[#1c2a45] ring-[1.5px] ring-[#0f1626]" /></div><div className="gl-wa-chat fe-root" data-fe-dark="true" style={{"--ch-bg": "#181818", "--ch-top": "#181818"} as React.CSSProperties}><div className="flex h-full flex-col bg-[#181818]"><div className="flex items-center gap-2.5 px-3 py-2.5"><svg viewBox="0 0 24 24" className="h-[17px] w-[17px] shrink-0 text-white" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5m0 0 7 7m-7-7 7-7" /></svg><div className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white"><Svg20 /></div><div className="min-w-0 flex-1"><p className="truncate text-body leading-tight font-semibold text-white">Chat HQ</p><p className="truncate text-[10px] leading-tight text-neutral-500">AI Headquarters · HQ Orchestrator</p></div><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-white" fill="currentColor"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z" /></svg><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-white" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-white" fill="currentColor"><path d="M12 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" /></svg></div><div className={"flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}><div className="flex w-full items-end gap-1.5 justify-end" style={{opacity: "1", transform: "none"}}><div className="max-w-[78%] rounded-field px-2.5 py-1.5 text-[12px] leading-snug rounded-br bg-[#0f6b51] text-neutral-50">Siapkan 50 Paket Wisuda Rp18.000 Sabtu ini.</div></div><div className="flex w-full items-end gap-1.5 justify-start" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><div className="max-w-[78%] rounded-field px-2.5 py-1.5 text-[12px] leading-snug rounded-bl bg-[#2e2e2e] text-neutral-100">Ditahan dulu: HPP Rp12.500, jadi margin di Rp18.000 hanya 30,56% (batas 35%). Opsi harga:</div></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><section className="nx-card w-full max-w-[88%] min-w-0 p-3 text-ink" aria-label="Margin per opsi harga"><h3 className="min-w-0 text-[14px] leading-[1.4] font-semibold">Margin per opsi harga</h3><p className="text-[11px] text-ink-3">HPP Rp12.500 · batas margin 35%</p><div className="mt-2 space-y-1.5"><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">23rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "100%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">45,65%</span></div><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">22rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "98.9051%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">43,18%</span></div><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">20rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "99.635%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">37,50%</span></div><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">19,5rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "94.1606%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">35,90%</span></div><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">19,2rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "89.781%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">35,00%</span></div><div className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="w-9 shrink-0">18rb</span><div className="h-2 flex-1 overflow-hidden rounded-[4px] bg-bg-sunken"><div className="h-full rounded-[4px] bg-(--chart-1)" style={{width: "87.9562%", transformOrigin: "0px 50%", transform: "none"}} /></div><span className="min-w-9 shrink-0 text-right tabular-nums">30,56%</span></div></div><p className="text-[11px] text-ink-3 mt-2 border-t-(length:--hw) border-t-line pt-2">Batas bawah matematis Rp19.231. Rp22.000 memberi margin 43,18% dan tetap praktis.</p></section></div><div className="flex w-full items-end gap-1.5 justify-start" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><div className="max-w-[78%] rounded-field px-2.5 py-1.5 text-[12px] leading-snug rounded-bl bg-[#2e2e2e] text-neutral-100">Rekomendasi: Rp22.000. Setelah Anda pilih, Ops cek stok dan Creative siapkan poster.</div></div><div className="flex w-full items-end gap-1.5 justify-end" style={{opacity: "1", transform: "none"}}><div className="max-w-[78%] rounded-field px-2.5 py-1.5 text-[12px] leading-snug rounded-br bg-[#0f6b51] text-neutral-50">Pakai Rp22.000, lanjutkan.</div></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><section className="nx-card w-full max-w-[88%] min-w-0 p-3 text-ink"><header className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 text-[14px] leading-[1.4] font-semibold inline-flex items-center gap-1"><Svg22 />Draf PO</h3><span data-slot="badge" data-tone="ok" title="PENDING" className="nx-chip nx-chip-sm"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">PENDING</span></span></header><p className="text-[11px] text-ink-3">FreshDairy · Susu Oat 10 L</p><p className="text-[12px] leading-[1.5] text-ink-2 mt-1">Stok 5 L, butuh 15 L. FreshDairy Rp240.000 lebih hemat dari KopiSupply Rp260.000 dan di bawah batas Rp300.000.</p><p className="text-[11px] text-ink-3 mt-2 flex gap-1"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 13h6M9 17h4" /></svg>poster-paket-wisuda.png · Rp22.000</p></section></div><div className="flex w-full items-end gap-1.5 justify-start" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><div className="max-w-[78%] rounded-field px-2.5 py-1.5 text-[12px] leading-snug rounded-bl bg-[#2e2e2e] text-neutral-100">Draf PO menunggu persetujuan Anda. Tidak ada PO yang terbit tanpa OK pemilik.</div></div></div><div className="flex items-center gap-1.5 border-t border-white/5 px-2.5 py-2"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-brand)]" /><p className="truncate text-[9px] text-neutral-500">HQ menjawab dengan angka dari data usaha Anda</p></div></div></div></div></div></div></div></div></div>) : tab === 1 ? (<div key={"panel" + runKey} className="gl-wa-stage-in" id="nx-wa-panel" role="tabpanel" aria-labelledby="nx-wa-tab-1"><div className="gl-wa-meta"><span className="gl-wa-meta-d">Finance Agent</span><h3 className="gl-wa-meta-h">{"HPP, margin & trade-off"}</h3><p className="gl-wa-meta-p">Tanya @Finance soal harga. Ia menghitung HPP dari resep, menguji margin, dan menawarkan opsi harga yang aman.</p><ul className="gl-wa-ais" aria-label="Bekerja di"><li><AtSign size={16} color="#229ed9" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />@Finance (P1)</li></ul><ul className="gl-wa-checks"><li>{"Membaca resep & biaya bahan"}</li><li>Batas margin 35%</li></ul></div><div className="gl-wa-phone-wrap"><div className="relative gl-wa-shell"><span aria-hidden="true" className="absolute top-[92px] -left-[2px] h-[26px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[132px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[188px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[150px] -right-[2px] h-[72px] w-[3px] rounded-r bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><div data-phone-rim="true" className="h-full w-full rounded-[40px] bg-gradient-to-br from-[#e2e2e7] via-[#86868c] to-[#d0d0d6] p-[2.5px] shadow-[0_30px_80px_rgba(0,0,0,0.55)]"><div className="h-full w-full rounded-[38px] bg-[#0a0a0b] p-[3px]"><div className="relative h-full w-full overflow-hidden rounded-[35px] bg-[#181818]"><div aria-hidden="true" className="absolute top-[9px] left-1/2 z-30 flex h-[25px] w-[88px] -translate-x-1/2 items-center justify-end rounded-full bg-black pr-[9px]"><span className="h-[7px] w-[7px] rounded-full bg-[#1c2a45] ring-[1.5px] ring-[#0f1626]" /></div><div className="gl-wa-chat fe-root" data-fe-dark="true" style={{"--ch-bg": "#0e1621", "--ch-top": "#17212b"} as React.CSSProperties}><div className="flex h-full flex-col" style={{background: "rgb(14, 22, 33)"}}><div className="flex items-center gap-2.5 px-3 py-2.5" style={{background: "rgb(23, 33, 43)"}}><svg viewBox="0 0 24 24" className="h-[17px] w-[17px] shrink-0 text-neutral-300" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5m0 0 7 7m-7-7 7-7" /></svg><div className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full" style={{background: "linear-gradient(rgb(55, 174, 226), rgb(30, 150, 200))"}}><svg viewBox="0 0 24 24" className="h-[16px] w-[16px] text-white" fill="currentColor" stroke="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 3.2 2.6 10.6c-.9.35-.88 1.1-.15 1.33l4.8 1.5 1.85 5.7c.22.6.4.8.8.8.35 0 .5-.15.8-.45l2.3-2.25 4.8 3.55c.88.49 1.52.24 1.74-.82L22.9 4.5c.32-1.3-.5-1.9-1.4-1.3Zm-3.6 3.6-8.1 7.3-.3 3.3-1.3-4.1 9.7-6.5Z" /></svg></div><div className="min-w-0 flex-1"><p className="truncate text-body leading-tight font-semibold text-white">Finance Agent</p><p className="truncate text-[10px] leading-tight" style={{color: "rgb(127, 145, 164)"}}>Finance Agent, bot</p></div><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-neutral-300" fill="currentColor" stroke="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" /></svg></div><div className={"flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-2.5 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}><div className="flex justify-end" style={{opacity: "1", transform: "none"}}><div className="relative max-w-[78%] px-2.5 py-1.5 text-[12px] leading-snug text-neutral-100 rounded-[14px] rounded-br-[4px]" style={{background: "rgb(43, 82, 120)"}}>@Finance kalau Paket Wisuda dijual Rp18.000, aman nggak?<span className="ml-2 inline-block translate-y-[3px] text-[9px] text-sky-200/70">09:41 ✓✓</span></div></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><div className="relative max-w-[78%] px-2.5 py-1.5 text-[12px] leading-snug text-neutral-100 rounded-[14px] rounded-bl-[4px]" style={{background: "rgb(24, 37, 51)"}}>Belum aman. HPP Paket Wisuda Rp12.500, margin di Rp18.000 hanya 30,56%. Rinciannya:<span className="ml-2 inline-block translate-y-[3px] text-[9px] text-neutral-500">09:42</span></div></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><section className="nx-card w-full max-w-[88%] min-w-0 p-3 text-ink"><div className="flex items-start gap-2"><span className="grid size-7 shrink-0 place-items-center rounded-[6px] bg-bg-sunken text-ink-2"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 13h6M9 17h4" /></svg></span><div className="min-w-0"><h3 className="min-w-0 text-[14px] leading-[1.4] font-semibold">Rincian HPP — Paket Wisuda</h3><p className="text-[11px] text-ink-3">Dihitung deterministik di backend</p></div></div><ul className="text-[12px] leading-[1.5] text-ink-2 mt-2 space-y-1 border-t-(length:--hw) border-t-line pt-2"><li>{"Susu Oat Rp7.200 · Espresso & Gula Aren Rp3.800 · Cup Rp1.500"}</li><li>Batas bawah Rp19.231 · opsi Rp19.500 / Rp20.000 / Rp22.000</li></ul></section></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><section className="nx-card w-full max-w-[88%] min-w-0 p-3 text-ink"><header className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 text-[14px] leading-[1.4] font-semibold">Trade-off harga</h3><span data-slot="badge" data-tone="ok" title="Opsi" className="nx-chip nx-chip-sm"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Opsi</span></span></header><p className="text-[11px] text-ink-3">Untuk OWNER · Kedai Kopi Senja</p><p className="mt-1 text-[12px] leading-[1.5] text-ink-2">Rp19.500 margin 35,90% (tipis), Rp20.000 37,50%, Rp22.000 43,18% (paling aman). Target 50 paket di Rp22.000 = omzet Rp1.100.000.</p><p className="mt-2 text-[11px] text-ink-3">hpp-paket-wisuda.csv</p></section></div><div className="flex justify-end" style={{opacity: "1", transform: "none"}}><div className="relative max-w-[78%] px-2.5 py-1.5 text-[12px] leading-snug text-neutral-100 rounded-[14px] rounded-br-[4px]" style={{background: "rgb(43, 82, 120)"}}>Ambil Rp22.000.<span className="ml-2 inline-block translate-y-[3px] text-[9px] text-sky-200/70">09:45 ✓✓</span></div></div><div className="flex items-end justify-start gap-1.5" style={{opacity: "1", transform: "none"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><div className="relative max-w-[78%] px-2.5 py-1.5 text-[12px] leading-snug text-neutral-100 rounded-[14px] rounded-bl-[4px]" style={{background: "rgb(24, 37, 51)"}}>Tercatat ✓ Rp22.000 lolos guardrail (43,18%). Ops lanjut cek stok bahan.<span className="ml-2 inline-block translate-y-[3px] text-[9px] text-neutral-500">09:46</span></div></div></div><div className="flex items-center gap-2 px-2.5 py-2" style={{background: "rgb(23, 33, 43)"}}><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-neutral-500" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg><p className="flex-1 truncate text-[11px] text-neutral-500">Pesan</p><span className="flex h-6 w-6 items-center justify-center rounded-full" style={{background: "rgb(46, 166, 255)"}}><svg viewBox="0 0 24 24" className="h-[12px] w-[12px] text-white" fill="currentColor" stroke="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 3.2 2.6 10.6c-.9.35-.88 1.1-.15 1.33l4.8 1.5 1.85 5.7c.22.6.4.8.8.8.35 0 .5-.15.8-.45l2.3-2.25 4.8 3.55c.88.49 1.52.24 1.74-.82L22.9 4.5c.32-1.3-.5-1.9-1.4-1.3Zm-3.6 3.6-8.1 7.3-.3 3.3-1.3-4.1 9.7-6.5Z" /></svg></span></div></div></div></div></div></div></div></div></div>) : tab === 2 ? (<div key={"panel" + runKey} className="gl-wa-stage-in" id="nx-wa-panel" role="tabpanel" aria-labelledby="nx-wa-tab-2"><div className="gl-wa-meta"><span className="gl-wa-meta-d">Ops Agent</span><h3 className="gl-wa-meta-h">{"Stok & PO multi-supplier"}</h3><p className="gl-wa-meta-p">Rapat All Bots (P1): tiap agen hanya membaca data divisinya. Ops mengecek stok dan membandingkan supplier sebelum menyiapkan draf PO.</p><ul className="gl-wa-ais" aria-label="Bekerja di"><li><Hash size={16} color="#e01e5a" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />@Ops (P1)</li></ul><ul className="gl-wa-checks"><li>Akses sesuai peran</li><li>Tercatat di audit log</li></ul></div><div className="gl-wa-phone-wrap"><div className="relative gl-wa-shell"><span aria-hidden="true" className="absolute top-[92px] -left-[2px] h-[26px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[132px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[188px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[150px] -right-[2px] h-[72px] w-[3px] rounded-r bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><div data-phone-rim="true" className="h-full w-full rounded-[40px] bg-gradient-to-br from-[#e2e2e7] via-[#86868c] to-[#d0d0d6] p-[2.5px] shadow-[0_30px_80px_rgba(0,0,0,0.55)]"><div className="h-full w-full rounded-[38px] bg-[#0a0a0b] p-[3px]"><div className="relative h-full w-full overflow-hidden rounded-[35px] bg-[#181818]"><div aria-hidden="true" className="absolute top-[9px] left-1/2 z-30 flex h-[25px] w-[88px] -translate-x-1/2 items-center justify-end rounded-full bg-black pr-[9px]"><span className="h-[7px] w-[7px] rounded-full bg-[#1c2a45] ring-[1.5px] ring-[#0f1626]" /></div><div className="gl-wa-chat fe-root" data-fe-dark="true" style={{"--ch-bg": "#1a1d21", "--ch-top": "#3f0e40"} as React.CSSProperties}><div className="flex h-full flex-col" style={{background: "rgb(26, 29, 33)"}}><div className="flex items-center gap-2.5 px-3 py-2.5" style={{background: "rgb(63, 14, 64)"}}><svg viewBox="0 0 24 24" className="h-[17px] w-[17px] shrink-0 text-white" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5m0 0 7 7m-7-7 7-7" /></svg><div className="relative shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span><span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full border-[1.5px] bg-[#2eb67d]" style={{borderColor: "rgb(63, 14, 64)"}} /></div><div className="min-w-0 flex-1"><p className="truncate text-body leading-tight font-bold text-white"># ops</p><p className="truncate text-[10px] leading-tight text-white/60">HQ dan 3 agen</p></div><svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0 text-white" fill="currentColor" stroke="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" /></svg></div><div className={"flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span className="flex h-[24px] w-[24px] items-center justify-center rounded-[5px] text-[11px] font-semibold text-white bg-[#611f69]">A</span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>Anda</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:41</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200">Minta laporan semua divisi untuk Paket Wisuda.</div></div></div><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg23 /></span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>Finance Agent</span><span className="rounded-[3px] bg-white/10 px-1 text-[8px] leading-[13px] text-neutral-400">Agen</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:42</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200">Margin Rp22.000 aman di 43,18%. HPP Rp12.500 per paket, dihitung dari resep.</div></div></div><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg24 /></span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>Creative Agent</span><span className="rounded-[3px] bg-white/10 px-1 text-[8px] leading-[13px] text-neutral-400">Agen</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:43</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200">Poster PNG Rp22.000 dan draf copy WA siap ditinjau. Nominal diambil dari data, bukan diketik ulang.</div></div></div><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg25 /></span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>Ops Agent</span><span className="rounded-[3px] bg-white/10 px-1 text-[8px] leading-[13px] text-neutral-400">Agen</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:44</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200">Susu Oat kurang 10 L. Draf PO FreshDairy Rp240.000 (PENDING) tinggal menunggu persetujuan Anda.</div></div></div><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>HQ Orchestrator</span><span className="rounded-[3px] bg-white/10 px-1 text-[8px] leading-[13px] text-neutral-400">Agen</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:45</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200">Tiap agen hanya memakai tool divisinya. Agen tidak dapat menulis PO; hanya OWNER yang bisa menyetujui.</div></div></div><div className="flex items-start gap-2" style={{opacity: "1", transform: "none"}}><span className="mt-0.5 shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg21 /></span></span><div className="min-w-0 flex-1"><p className="flex items-baseline gap-1.5 leading-tight"><span className="text-[12px] font-bold" style={{color: "rgb(209, 210, 211)"}}>HQ Orchestrator</span><span className="rounded-[3px] bg-white/10 px-1 text-[8px] leading-[13px] text-neutral-400">Agen</span><span className="text-[9px]" style={{color: "rgb(155, 154, 157)"}}>09:46</span></p><div className="mt-0.5 text-[12px] leading-snug text-neutral-200"><section className="nx-card w-full max-w-[88%] min-w-0 p-3 text-ink"><div className="flex items-start gap-2"><span className="grid size-7 shrink-0 place-items-center rounded-[6px] bg-bg-sunken text-ink-2"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg></span><div className="min-w-0"><h3 className="min-w-0 text-[14px] leading-[1.4] font-semibold">Akses per divisi</h3><p className="text-[11px] text-ink-3">{"Peran OWNER & STAFF dari ruang kerja"}</p></div></div><div className="mt-2"><span data-slot="badge" data-tone="neutral" title="3 agen aktif" className="nx-chip nx-chip-sm"><span className="nx-chip-label">3 agen aktif</span></span></div></section></div></div></div></div><div className="px-2.5 py-2"><div className="flex items-center gap-2 rounded-[8px] border border-white/15 px-2.5 py-1.5"><p className="flex-1 truncate text-[11px] text-neutral-500">Kirim pesan ke #ops</p><svg viewBox="0 0 24 24" className="h-[13px] w-[13px] text-neutral-600" fill="currentColor" stroke="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 3.2 2.6 10.6c-.9.35-.88 1.1-.15 1.33l4.8 1.5 1.85 5.7c.22.6.4.8.8.8.35 0 .5-.15.8-.45l2.3-2.25 4.8 3.55c.88.49 1.52.24 1.74-.82L22.9 4.5c.32-1.3-.5-1.9-1.4-1.3Zm-3.6 3.6-8.1 7.3-.3 3.3-1.3-4.1 9.7-6.5Z" /></svg></div></div></div></div></div></div></div></div></div></div>) : (<div key={"panel" + runKey} className="gl-wa-stage-in" id="nx-wa-panel" role="tabpanel" aria-labelledby="nx-wa-tab-3"><div className="gl-wa-meta"><span className="gl-wa-meta-d">{"Creative & Evaluasi"}</span><h3 className="gl-wa-meta-h">{"Poster PNG & closed-loop"}</h3><p className="gl-wa-meta-p">Setelah promo, catat penjualan riil. Creative merender poster anti-typo, evaluasi membandingkan target dengan realisasi.</p><ul className="gl-wa-ais" aria-label="Bekerja di"><li><ImageIcon size={16} color="#d97757" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Poster PNG</li><li><ChartColumn size={14} color="currentColor" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Copy WA</li><li><CircleCheck size={16} color="#8e75c2" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Evaluasi</li></ul><ul className="gl-wa-checks"><li>Nominal dari data terstruktur</li><li>Evaluasi closed-loop</li></ul></div><div className="gl-wa-phone-wrap"><div className="relative gl-wa-shell"><span aria-hidden="true" className="absolute top-[92px] -left-[2px] h-[26px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[132px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[188px] -left-[2px] h-[46px] w-[3px] rounded-l bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><span aria-hidden="true" className="absolute top-[150px] -right-[2px] h-[72px] w-[3px] rounded-r bg-gradient-to-b from-[#b8b8bf] to-[#7d7d84]" /><div data-phone-rim="true" className="h-full w-full rounded-[40px] bg-gradient-to-br from-[#e2e2e7] via-[#86868c] to-[#d0d0d6] p-[2.5px] shadow-[0_30px_80px_rgba(0,0,0,0.55)]"><div className="h-full w-full rounded-[38px] bg-[#0a0a0b] p-[3px]"><div className="relative h-full w-full overflow-hidden rounded-[35px] bg-[#181818]"><div aria-hidden="true" className="absolute top-[9px] left-1/2 z-30 flex h-[25px] w-[88px] -translate-x-1/2 items-center justify-end rounded-full bg-black pr-[9px]"><span className="h-[7px] w-[7px] rounded-full bg-[#1c2a45] ring-[1.5px] ring-[#0f1626]" /></div><div className="gl-wa-chat fe-root" data-fe-dark="true" style={{"--ch-bg": "#1b1b1a", "--ch-top": "#1b1b1a"} as React.CSSProperties}><div className="flex h-full flex-col" style={{background: "rgb(27, 27, 26)"}}><div className="flex items-center gap-2.5 px-3 py-2.5" style={{background: "rgb(27, 27, 26)"}}><svg viewBox="0 0 24 24" className="h-[16px] w-[16px] shrink-0 text-neutral-300" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M4 12h10M4 18h16" /></svg><div className="min-w-0 flex-1 text-center"><p className="truncate text-body leading-tight font-semibold text-white">Chat HQ · @Creative</p><div className="mt-1 flex items-center justify-center gap-2 text-neutral-200"><span title="Poster PNG"><ImageIcon size={13} color="#d97757" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span><span title="Copy WA"><ChartColumn size={14} color="currentColor" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span><span title="Evaluasi"><CircleCheck size={13} color="#8e75c2" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} /></span></div></div><svg viewBox="0 0 24 24" className="h-[16px] w-[16px] shrink-0 text-neutral-300" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg></div><div className={"flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}><div className="flex justify-end" style={{opacity: "1", transform: "none"}}><div className="max-w-[82%] rounded-[16px] px-3 py-1.5 text-[12px] leading-snug text-neutral-100" style={{background: "rgb(44, 44, 42)"}}>Terjual 40 dari 50 paket. Bagaimana hasilnya?</div></div><div className="flex" style={{opacity: "1", transform: "none"}}><span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-neutral-400" style={{background: "rgb(38, 38, 36)"}}><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{"Memakai tool evaluasi · data promo & PO"}</span></div><p className="text-[12px] leading-[1.55] text-neutral-200" style={{opacity: "1", transform: "none"}}>Omzet riil Rp880.000 dari target Rp1.100.000 (−Rp220.000, pencapaian 80%). HPP riil Rp500.000, laba kotor Rp380.000.</p><div className="flex justify-end" style={{opacity: "1", transform: "none"}}><div className="max-w-[82%] rounded-[16px] px-3 py-1.5 text-[12px] leading-snug text-neutral-100" style={{background: "rgb(44, 44, 42)"}}>Poster untuk promo berikutnya?</div></div><div className="flex" style={{opacity: "1", transform: "none"}}><span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[10px] text-neutral-400" style={{background: "rgb(38, 38, 36)"}}><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Memakai generate_promo_poster</span></div><p className="text-[12px] leading-[1.55] text-neutral-200" style={{opacity: "1", transform: "none"}}>Poster PNG Rp22.000 dirender ulang dari data paket. Saran: target 40 paket agar Susu Oat tidak menumpuk.</p></div><div className="px-3 py-2"><div className="flex items-center gap-2 rounded-full border border-white/15 px-3 py-1.5"><p className="flex-1 truncate text-[11px] text-neutral-500">Tanya apa saja</p><svg viewBox="0 0 24 24" className="h-[13px] w-[13px] text-neutral-500" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m0 0-6 6m6-6 6 6" /></svg></div></div></div></div></div></div></div></div></div></div>)}</div></section>
-    </DarkFrame>
+    <div className="ob-root" ref={rootRef}>
+      <section id="divisi" className="ob-sec ob-div" ref={secRef} aria-labelledby="ob-div-h">
+        <div className="ob-col">
+          <div className="ob-div-head">
+            <h2 id="ob-div-h" className="ob-h2">
+              Pilih divisi, lihat agennya bekerja.
+            </h2>
+            <p className="ob-lead">Di Chat HQ, panggil @Finance, @Ops, atau @Creative. Izin aksesnya mengikuti peran Anda.</p>
+          </div>
+          <div className="ob-tabs" role="tablist" aria-label="Divisi agen">
+            {DIVS.map((t, i) => (
+              <button
+                key={t.id}
+                ref={(el) => void (tabRefs.current[i] = el)}
+                type="button"
+                role="tab"
+                id={`ob-div-tab-${t.id}`}
+                aria-selected={tab === i}
+                aria-controls="ob-div-panel"
+                tabIndex={tab === i ? 0 : -1}
+                className="ob-tab"
+                onClick={() => pickTab(i)}
+                onKeyDown={(e) => onTabKey(e, i)}
+              >
+                <t.Icon size={17} aria-hidden="true" />
+                {t.label}
+                {tab === i && !held && !reduced ? (
+                  <span
+                    key={runKey}
+                    className="ob-tab-fill"
+                    aria-hidden="true"
+                    style={{ animationDuration: `${TAB_MS}ms`, animationPlayState: playing ? "running" : "paused" }}
+                    onAnimationEnd={() => pickTab((i + 1) % 4, true)}
+                  />
+                ) : null}
+              </button>
+            ))}
+          </div>
+          <div className="ob-card ob-div-card" id="ob-div-panel" role="tabpanel" aria-labelledby={`ob-div-tab-${d.id}`}>
+            <div className="ob-div-copy">
+              <span className="ob-tag">
+                {d.id === "hq" ? <MessageCircle size={14} aria-hidden="true" /> : <AtSign size={14} aria-hidden="true" />}
+                {d.tag}
+              </span>
+              <h3 className="ob-h3">{d.title}</h3>
+              <p className="ob-body">{d.body}</p>
+            </div>
+            <div className="ob-win ob-div-win">
+              <div className="ob-win-head">
+                <Hash size={16} aria-hidden="true" />
+                <b>promo-wisuda</b>
+                <span className="ob-av-stack" aria-hidden="true">
+                  <Av a="hq" size={24} />
+                  <Av a="fin" size={24} />
+                  <Av a="ops" size={24} />
+                  <Av a="cre" size={24} />
+                </span>
+                <em className="ob-chip">Data contoh</em>
+              </div>
+              <Thread key={tab} rows={d.thread} />
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 
-/* section 3 (#galeri): 01 / 07 rail, desktop scroll pin + scrub, live scene loops */
+/* ======================================================================================
+   section 3 (#galeri): 01 / 07 rail, desktop scroll pin + scrub, live scene loops
+   ====================================================================================== */
+
+function Ptr() {
+  return (
+    <div className="fe-ptr-layer" aria-hidden="true">
+      <svg className="fe-ptr" width="22" height="22" viewBox="0 0 24 24">
+        <path d="M5 3l14 8-6.2 1.6L9.6 19z" fill="#fff" stroke="#111" strokeWidth="1.4" strokeLinejoin="round" />
+      </svg>
+    </div>
+  );
+}
+
+type FeedItem = { who: AgentId | "owner" | "staff" | "sys"; name: string; time: string; t: string; tag: string; pill: string; tone: "ok" | "warn" | "bad" | "info" };
+
+function Feed({ Icon, head, sub, items }: { Icon: typeof Users; head: string; sub: string; items: FeedItem[] }) {
+  return (
+    <div className="ob-win ob-gwin">
+      <div className="ob-win-head">
+        <Icon size={16} aria-hidden="true" />
+        <b>{head}</b>
+        <span className="ob-muted">{sub}</span>
+      </div>
+      <ul className="ob-feed">
+        {items.map((f) => (
+          <li key={f.time + f.t}>
+            {f.who === "owner" || f.who === "staff" ? (
+              <span className="ob-av ob-av-me" style={{ width: 32, height: 32 }} aria-hidden="true">
+                {f.who === "owner" ? "O" : "S"}
+              </span>
+            ) : f.who === "sys" ? (
+              <span className="ob-av ob-av-sys" style={{ width: 32, height: 32 }} aria-hidden="true">
+                <ShieldCheck size={16} />
+              </span>
+            ) : (
+              <Av a={f.who} size={32} />
+            )}
+            <div>
+              <p className="ob-row-meta">
+                <b>{f.name}</b> <time>{f.time}</time>
+              </p>
+              <p>{f.t}</p>
+            </div>
+            <span className="ob-feed-tag">{f.tag}</span>
+            <span className="ob-pill" data-tone={f.tone}>
+              {f.pill}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ChatScene() {
+  const rows = [
+    ["Rp18.000", "30,56%", "Rp5.500", "Gagal", "bad"],
+    ["Rp19.500", "35,90%", "Rp7.000", "Tipis", "warn"],
+    ["Rp20.000", "37,50%", "Rp7.500", "Lolos", "ok"],
+    ["Rp22.000", "43,18%", "Rp9.500", "Lolos", "ok"],
+  ];
+  return (
+    <div className="ob-win ob-gwin ob-chat">
+      <div className="ob-chat-scroll">
+        <div className="ob-msg ob-msg-me">
+          <p className="ob-bubble">Kalau Paket Wisuda Rp18.000, marginnya aman?</p>
+        </div>
+        <div className="ob-msg">
+          <p className="ob-row-meta">
+            <Av a="fin" size={22} />
+            <b>Finance Agent</b>
+            <span className="ob-trace">
+              <Check size={13} aria-hidden="true" />
+              <span className="ob-trace-state">Selesai 1 langkah</span>
+              <span className="ob-trace-time">4 dtk</span>
+            </span>
+          </p>
+          <div className="ob-answer-body">
+            <p>HPP Paket Wisuda Rp12.500, jadi margin di Rp18.000 hanya 30,56%, di bawah batas 35%. Rp22.000 memberi margin 43,18%.</p>
+            <table className="ob-table">
+              <thead>
+                <tr>
+                  <th>Harga</th>
+                  <th>Margin</th>
+                  <th>Laba/paket</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([p, m, l, s, tone]) => (
+                  <tr key={p}>
+                    <td>{p}</td>
+                    <td>{m}</td>
+                    <td>{l}</td>
+                    <td>
+                      <span className="ob-pill" data-tone={tone}>
+                        {s}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div className="ob-composer">
+        <textarea readOnly tabIndex={-1} rows={1} aria-label="Contoh pertanyaan" placeholder="Tanya HQ soal harga, stok, atau promo" />
+        <span className="ob-send" aria-hidden="true">
+          <Send size={15} />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const CHART_REAL = "M0 118 C26 112 40 106 60 102 S96 98 120 92 S156 80 180 78 S216 70 240 64 S276 60 300 52 S336 44 360 38";
+const CHART_EST = "M0 128 C30 124 44 121 60 119 S96 116 120 113 S156 106 180 103 S216 98 240 94 S276 90 300 86 S336 80 360 76";
+
+function DashScene() {
+  const kpis = [
+    { k: "Omzet riil", v: "Rp880.000", d: "80% dari Rp1.100.000", tone: "warn" },
+    { k: "Margin kotor", v: "43,18%", d: "▲ 8,18 pp dari batas 35%", tone: "ok" },
+    { k: "Paket terjual", v: "40", d: "dari target 50", tone: "warn" },
+    { k: "Laba kotor", v: "Rp380.000", d: "▼ Rp95.000 dari target", tone: "bad" },
+  ];
+  const chans = [
+    ["Walk-in outlet", 38],
+    ["Pre-order", 30],
+    ["Titip kampus", 18],
+    ["Lainnya", 14],
+  ] as const;
+  return (
+    <div className="ob-win ob-gwin ob-dash">
+      <div className="ob-win-head">
+        <Calculator size={16} aria-hidden="true" />
+        <b>Evaluasi Paket Wisuda</b>
+        <span className="ob-pill">Data sintetis</span>
+        <span className="ob-refresh" aria-hidden="true">
+          <RefreshCw size={13} />
+          <span>Muat ulang</span>
+        </span>
+      </div>
+      <div className="ob-kpis">
+        {kpis.map((k) => (
+          <div key={k.k} className="ob-kpi">
+            <span>{k.k}</span>
+            <b>{k.v}</b>
+            <em data-tone={k.tone}>{k.d}</em>
+          </div>
+        ))}
+      </div>
+      <div className="ob-dash-row">
+        <div className="ob-panel">
+          <p className="ob-panel-h">
+            Omzet kumulatif Sabtu <span className="ob-muted">(ilustrasi)</span>
+          </p>
+          <svg className="ob-chart" viewBox="0 0 360 140" preserveAspectRatio="none" aria-hidden="true">
+            {[20, 50, 80, 110].map((y) => (
+              <line key={y} x1="0" x2="360" y1={y} y2={y} />
+            ))}
+            <path className="ob-line ob-line-est" d={CHART_EST} />
+            <path className="ob-line" d={CHART_REAL} />
+          </svg>
+          <p className="ob-legend">
+            <i data-k="real" /> Realisasi <i data-k="est" /> Estimasi
+          </p>
+        </div>
+        <div className="ob-panel">
+          <p className="ob-panel-h">
+            Penjualan per kanal <span className="ob-muted">(ilustrasi)</span>
+          </p>
+          <ul className="ob-bars">
+            {chans.map(([k, v]) => (
+              <li key={k}>
+                <span>{k}</span>
+                <span className="ob-bar">
+                  <i style={{ width: `${v * 2.4}%` }} />
+                </span>
+                <b>{v}%</b>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DocScene() {
+  const parts = [
+    ["Susu Oat", "Rp7.200"],
+    ["Espresso & Gula Aren", "Rp3.800"],
+    ["Cup & Kemasan", "Rp1.500"],
+    ["Laba kotor/paket", "Rp9.500"],
+  ];
+  return (
+    <div className="ob-win ob-gwin ob-docwin">
+      <div className="ob-win-head">
+        <FileText size={16} aria-hidden="true" />
+        <b>Ringkasan Promo Paket Wisuda</b>
+        <span className="ob-doc-status ob-muted">Tersimpan</span>
+      </div>
+      <div className="ob-doc-split">
+        <div className="ob-poster" aria-label="Pratinjau poster">
+          <span>Kedai Kopi Senja</span>
+          <b>Paket Wisuda</b>
+          <strong>Rp22.000</strong>
+          <span>Espresso Gula Aren + Susu Oat</span>
+        </div>
+        <div className="ob-doc">
+          <span className="ob-cursor" aria-hidden="true" />
+          <h4>Ringkasan Promo Paket Wisuda</h4>
+          <div className="ob-doc-stats" data-block>
+            <span>
+              <b>Rp22.000</b> harga jual
+            </span>
+            <span>
+              <b>50</b> target paket
+            </span>
+            <span>
+              <b>43,18%</b> margin kotor
+            </span>
+          </div>
+          <p data-block>
+            Harga awal Rp18.000 ditahan karena margin 30,56% di bawah batas 35%. Draf PO 10 L Susu Oat ke FreshDairy Rp240.000 menunggu persetujuan pemilik.
+          </p>
+          <table className="ob-table" data-block>
+            <tbody>
+              {parts.map(([k, v]) => (
+                <tr key={k}>
+                  <td>{k}</td>
+                  <td>{v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="ob-doc-added ob-muted">
+            <Check size={13} aria-hidden="true" /> 3 blok ditambahkan oleh Creative Agent
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FlowScene() {
+  return (
+    <div className="ob-win ob-gwin ob-flow">
+      <div className="ob-win-head">
+        <CalendarClock size={16} aria-hidden="true" />
+        <b>Cek stok harian</b>
+        <span className="ob-pill" data-tone="ok">
+          Aktif
+        </span>
+        <span className="ob-trigger-now" aria-hidden="true">
+          <Play size={12} /> Trigger Now
+        </span>
+      </div>
+      <div className="ob-flow-body">
+      <div className="ob-flow-grid">
+        <svg className="ob-wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path className="ob-wire" data-to="2" d="M50 23 L25 40" />
+          <path className="ob-wire" data-to="2" d="M50 23 L75 40" />
+          <path className="ob-wire" data-to="3" d="M25 59 L50 72" />
+          <path className="ob-wire" data-to="3" d="M75 59 L50 72" />
+        </svg>
+        <div className="ob-node" data-step="1" data-state="done" data-pos="t">
+          <p>
+            <CalendarClock size={14} aria-hidden="true" /> <b>Jadwal</b>
+            <i aria-hidden="true" />
+          </p>
+          <span>Sen sampai Jum, 07:00 WIB</span>
+        </div>
+        <div className="ob-node" data-step="2" data-state="done" data-pos="a">
+          <p>
+            <Av a="ops" size={18} /> <b>Ops Agent</b>
+            <i aria-hidden="true" />
+          </p>
+          <span>Susu Oat 5 L, butuh 15 L</span>
+        </div>
+        <div className="ob-node" data-step="2" data-state="done" data-pos="b">
+          <p>
+            <Av a="fin" size={18} /> <b>Finance Agent</b>
+            <i aria-hidden="true" />
+          </p>
+          <span>Margin Rp22.000 lolos 43,18%</span>
+        </div>
+        <div className="ob-node" data-step="3" data-state="wait" data-end="wait" data-pos="c">
+          <p>
+            <UserCheck size={14} aria-hidden="true" /> <b>Persetujuan</b>
+            <i aria-hidden="true" />
+          </p>
+          <span>Draf PO FreshDairy Rp240.000?</span>
+          <span className="ob-node-btn">Setujui</span>
+        </div>
+      </div>
+      <div className="ob-toasts">
+        <div className="ob-toast">
+          <Inbox size={15} aria-hidden="true" />
+          <span>
+            <b>Inbox</b> Pagi! Susu Oat kurang 10 L. Draf PO FreshDairy Rp240.000 menunggu Anda.
+          </span>
+        </div>
+        <div className="ob-toast">
+          <UserCheck size={15} aria-hidden="true" />
+          <span>
+            <b>Approval Queue</b> Draf PO FreshDairy masuk antrean persetujuan.
+          </span>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+}
+
+function ImChat({ app, a, title, msgs }: { app: string; a: AgentId; title: string; msgs: Array<{ me?: boolean; t: string; time: string; voice?: boolean }> }) {
+  return (
+    <div className="ob-im">
+      <div className="ob-win-head">
+        <Av a={a} size={24} />
+        <b>{title}</b>
+        <span className="ob-muted">{app}</span>
+      </div>
+      <div className="ob-im-body">
+        {msgs.map((m, i) => (
+          <div key={i} data-wa="msg" className={m.me ? "ob-im-msg is-me" : "ob-im-msg"}>
+            {m.voice ? (
+              <span className="ob-voice">
+                <Mic size={13} aria-hidden="true" /> Pesan suara
+              </span>
+            ) : null}
+            <span>{m.t}</span>
+            <time>
+              {m.time}
+              {m.me ? <CheckCheck size={13} aria-label="Terbaca" /> : null}
+            </time>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ImScene() {
+  return (
+    <div className="ob-gwin ob-ims">
+      <ImChat
+        app="WhatsApp · P2"
+        a="fin"
+        title="Finance Agent"
+        msgs={[
+          { me: true, t: "Margin Paket Wisuda aman?", time: "07:02" },
+          { t: "Aman. Rp22.000 memberi margin 43,18%, di atas batas 35%.", time: "07:02" },
+          { me: true, t: "Siapkan PO-nya.", time: "07:04" },
+          { t: "Draf PO PENDING. Setujui di aplikasi, agen tidak bisa menerbitkan PO.", time: "07:04" },
+        ]}
+      />
+      <ImChat
+        app="Telegram · P2"
+        a="ops"
+        title="Ops Agent"
+        msgs={[
+          { me: true, voice: true, t: "“Kaos Polos cukup untuk 20 paket?”", time: "09:41" },
+          { t: "Belum. Stok 12 pcs, butuh 20. Draf PO Rp440.000 siap.", time: "09:41" },
+          { me: true, voice: true, t: "“Masih di bawah batas belanja?”", time: "09:42" },
+          { t: "Ya, di bawah batas Rp500.000. Menunggu persetujuan pemilik.", time: "09:42" },
+        ]}
+      />
+    </div>
+  );
+}
+
+const FEED_TEAM: FeedItem[] = [
+  { who: "hq", name: "HQ Orchestrator", time: "07:40", t: "Paket Wisuda menunggu OK Anda", tag: "HQ", pill: "Perlu OK Anda", tone: "warn" },
+  { who: "cre", name: "Creative Agent", time: "07:31", t: "Poster PNG Rp22.000 dirender", tag: "Poster", pill: "Selesai", tone: "ok" },
+  { who: "ops", name: "Ops Agent", time: "07:24", t: "Susu Oat kurang 10 L, draf PO dibuat", tag: "Stok", pill: "Selesai", tone: "ok" },
+  { who: "fin", name: "Finance Agent", time: "07:18", t: "Rp22.000 lolos, margin 43,18%", tag: "HPP", pill: "Selesai", tone: "ok" },
+  { who: "fin", name: "Finance Agent", time: "07:11", t: "Rp18.000 ditahan, margin 30,56%", tag: "HPP", pill: "Selesai", tone: "ok" },
+  { who: "ops", name: "Ops Agent", time: "07:05", t: "Draf PO Kaos Polos Rp440.000", tag: "PO", pill: "Perlu OK Anda", tone: "info" },
+];
+
+const FEED_HITL: FeedItem[] = [
+  { who: "ops", name: "Toko Ritel Karya Lokal", time: "07:40", t: "PO Kaos Polos 2 pack Rp440.000", tag: "SKU", pill: "PENDING", tone: "warn" },
+  { who: "owner", name: "OWNER · Kopi Senja", time: "07:31", t: "PO-20261214-0001 · Rp240.000", tag: "PO", pill: "EXECUTED", tone: "ok" },
+  { who: "sys", name: "Sistem", time: "07:24", t: "Cek STALE & idempotency_key lolos", tag: "Hash", pill: "Valid", tone: "ok" },
+  { who: "staff", name: "STAFF · Rina", time: "07:18", t: "Coba setujui PO, ditolak 403", tag: "Peran", pill: "Ditolak", tone: "bad" },
+  { who: "ops", name: "Ops Agent", time: "07:11", t: "Draf PO FreshDairy Rp240.000", tag: "PO", pill: "PENDING", tone: "info" },
+  { who: "fin", name: "Finance Agent", time: "07:02", t: "Margin Rp22.000 lolos 43,18%", tag: "HPP", pill: "Selesai", tone: "ok" },
+];
+
+function TeamFeed() {
+  return <Feed Icon={Users} head="Aktivitas agen" sub="4 agen bekerja" items={FEED_TEAM} />;
+}
+
+function HitlFeed() {
+  return <Feed Icon={ShieldCheck} head="Antrean persetujuan PO" sub="F&B dan ritel" items={FEED_HITL} />;
+}
+
+const GALLERY: Array<{ title: string; body: string; scene: () => React.JSX.Element }> = [
+  {
+    title: "Satu tim agen untuk tiap divisi",
+    body: "Finance, Ops, dan Creative bekerja dari data usaha Anda dan bertanya dulu sebelum bertindak.",
+    scene: TeamFeed,
+  },
+  {
+    title: "Tanya bebas, dapat angka nyata",
+    body: "Tanya dengan bahasa sehari-hari. HQ menjawab dengan angka dari data Anda dan menunjukkan langkah tiap agen.",
+    scene: ChatScene,
+  },
+  {
+    title: "Evaluasi pasca-promo, otomatis",
+    body: "Catat penjualan riil. HQ menghitung omzet, HPP riil, laba kotor, dan pencapaian target.",
+    scene: DashScene,
+  },
+  {
+    title: "Poster dan ringkasan, tanpa salah ketik",
+    body: "Nominal diambil dari data. Saat harga berubah, poster lama ditandai OUTDATED dan dibuat ulang.",
+    scene: DocScene,
+  },
+  {
+    title: "Cek rutin yang berjalan sendiri (P1)",
+    body: "Cek stok dan margin berjalan sesuai jadwal WIB. Temuan masuk Inbox, pembelian tetap menunggu Anda.",
+    scene: FlowScene,
+  },
+  {
+    title: "Roadmap P2: jawaban di aplikasi chat Anda",
+    body: "Pemilik bertanya lewat WhatsApp atau Telegram, dengan izin akses yang sama seperti di aplikasi.",
+    scene: ImScene,
+  },
+  {
+    title: "Satu gerbang persetujuan, dua jenis usaha",
+    body: "Agen hanya menyiapkan draf. OWNER menyetujui, STAFF ditolak di server, data STALE diblokir.",
+    scene: HitlFeed,
+  },
+];
+
 export function ShowcaseGallerySection() {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const reduced = usePrefersReducedMotion();
-  useReveal(rootRef);
+  useNavOverDark(rootRef);
 
-  /* section 3: app windows scale down to fit narrow stages */
+  /* app windows scale down to fit their stage (width and height) */
   React.useEffect(() => {
     const els = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-fit]") ?? []);
     const fit = () => {
       for (const el of els) {
-        const [dw, mn] = (el.dataset.fit ?? "").split(",").map(Number);
-        const w = el.parentElement?.getBoundingClientRect().width ?? 0;
-        if (!dw || !w) continue;
-        const s = Math.min(1, Math.max(mn || 0, w / dw));
+        const box = el.parentElement?.getBoundingClientRect();
+        if (!box?.width || !box.height) continue;
+        // narrow stages lay the scene out at a phone-sized design box instead of shrinking the desktop one
+        const [dw, dh] = ((box.width < 560 ? el.dataset.fitM : el.dataset.fit) ?? "").split(",").map(Number);
+        if (!dw || !dh) continue;
+        const s = Math.min(1, box.width / dw, box.height / dh);
         el.style.width = el.style.height = `${(100 / s).toFixed(3)}%`;
         el.style.transform = s < 1 ? `scale(${s.toFixed(6)})` : "";
       }
@@ -372,7 +1112,7 @@ export function ShowcaseGallerySection() {
     return () => ro.disconnect();
   }, []);
 
-  /* section 3: gallery rail with prev/next and a live counter */
+  /* gallery rail with prev/next and a live counter */
   const trackRef = React.useRef<HTMLDivElement | null>(null);
   const cardRefs = React.useRef<Array<HTMLElement | null>>([]);
   const [gal, setGal] = React.useState(0);
@@ -395,16 +1135,17 @@ export function ShowcaseGallerySection() {
     // pinned (desktop): the page scroll drives the rail, so move the page to that card's offset
     const st = galSt.current;
     if (st) {
-      window.scrollTo({ top: st.start + (max > 0 ? left / max : 0) * (st.end - st.start), behavior: "smooth" });
+      // pinned: the counter is the scrub progress, so card i sits at progress i / (N - 1)
+      targetLeft.current = null;
+      window.scrollTo({ top: st.start + (next / (GAL_N - 1)) * (st.end - st.start), behavior: "smooth" });
       return;
     }
     track.scrollTo({ left, behavior: reduced ? "auto" : "smooth" });
   };
   /*
-   * section 3, desktop: vertical scroll pins the gallery and scrubs the rail 01 → 07.
-   * ponytail: the pin is CSS sticky (.gl-gal-pin) inside a section grown by the rail's overflow;
-   * a GSAP fixed pin cannot work here because .ih-view has container-type (layout containment
-   * makes it the containing block for position:fixed). ScrollTrigger owns progress and the scrub.
+   * desktop: vertical scroll pins the gallery and scrubs the rail 01 → 07.
+   * ponytail: the pin is CSS sticky (.ob-gal-pin) inside a section grown by the rail's overflow;
+   * ScrollTrigger only owns progress and the scrub, so no fixed-position pin has to escape any ancestor.
    */
   React.useEffect(() => {
     const sec = galRef.current;
@@ -439,11 +1180,11 @@ export function ShowcaseGallerySection() {
     });
     return () => mm.revert();
   }, []);
-  /* section 3: every stage runs its own live loop while it is in view on the rail */
+  /* every stage runs its own live loop while it is in view on the rail */
   React.useEffect(() => {
     if (reduced) return;
     const stops = cardRefs.current.map((card, i) => {
-      const stage = card?.querySelector<HTMLElement>(".gl-gal-stage");
+      const stage = card?.querySelector<HTMLElement>(".ob-stage");
       return stage && GALLERY_SCENES[i] ? loopWhileVisible(stage, GALLERY_SCENES[i], { threshold: 0.6 }) : null;
     });
     return () => stops.forEach((s) => s?.());
@@ -452,6 +1193,13 @@ export function ShowcaseGallerySection() {
   const onTrackScroll = () => {
     const track = trackRef.current;
     if (!track) return;
+    // pinned: wide screens cannot bring the last cards to the left edge, so count by scrub progress
+    const st = galSt.current;
+    if (st) {
+      const max = track.scrollWidth - track.clientWidth;
+      setGal(Math.round((max > 0 ? track.scrollLeft / max : 0) * (GAL_N - 1)));
+      return;
+    }
     // a button-driven scroll owns the counter until it lands
     if (targetLeft.current !== null) {
       if (Math.abs(track.scrollLeft - targetLeft.current) > 2) return;
@@ -463,9 +1211,9 @@ export function ShowcaseGallerySection() {
     let diff = Infinity;
     cardRefs.current.forEach((c, i) => {
       if (!c) return;
-      const d = Math.abs(c.offsetLeft - track.offsetLeft - pad - track.scrollLeft);
-      if (d < diff) {
-        diff = d;
+      const dd = Math.abs(c.offsetLeft - track.offsetLeft - pad - track.scrollLeft);
+      if (dd < diff) {
+        diff = dd;
         best = i;
       }
     });
@@ -473,9 +1221,52 @@ export function ShowcaseGallerySection() {
     setGal(best);
   };
 
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+
   return (
-    <DarkFrame rootRef={rootRef}>
-      <section id="galeri" className="gl-gal ih-anchor" ref={galRef}><div className="gl-gal-pin"><div className="gl-sec gl-gal-head"><div><h2 className="gl-display" data-rv="0">Harga aman, stok terjaga, poster siap, hasil terukur.</h2></div><div className="gl-gal-nav"><span className="gl-gal-count">{String(gal + 1).padStart(2, "0")} / {String(GAL_N).padStart(2, "0")}</span><button type="button" className="gl-gal-btn" aria-label="Kapabilitas sebelumnya" disabled={gal === 0} onClick={() => goCard(gal - 1)}><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-left" aria-hidden="true"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></svg></button><button type="button" className="gl-gal-btn" aria-label="Kapabilitas berikutnya" disabled={gal === GAL_N - 1} onClick={() => goCard(gal + 1)}><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg></button></div></div><div className="gl-gal-track rail" ref={trackRef} onScroll={onTrackScroll}><article className="gl-gal-card" ref={(el) => { cardRefs.current[0] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">01 · Tim Agen Divisi</span><h3 className="gl-gal-line">Satu tim agen untuk tiap divisi</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 11% 103%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 13%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 55% 46% at 89% 88%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 13%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 38% 55% at 26% -5%, #5ec7c4, transparent), #00bebb", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "640px"}}><div className="st-card"><div className="fe-root st-ag"><div className="st-ag-head"><span className="st-ag-stack"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg23 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg24 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg25 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg26 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg27 /></span></span><b>4 agen bekerja</b><span data-slot="badge" data-tone="ok" title="Aktif" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Aktif</span></span></div><ol className="st-ag-feed"><li className="st-in"><span className="st-ag-tm">07:40</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg24 /></span><span className="st-ag-txt"><b>HQ Orchestrator</b><span>Paket Wisuda menunggu OK Anda</span></span><span className="st-ag-sys"><span className="nx-sysb">HQ</span></span><span data-slot="badge" data-tone="warn" title="Perlu OK Anda" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Perlu OK Anda</span></span></li><li className="st-in"><span className="st-ag-tm">07:31</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg23 /></span><span className="st-ag-txt"><b>Creative Agent</b><span>Poster PNG Rp22.000 dirender</span></span><span className="st-ag-sys"><span className="nx-sysb">Poster</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li><li className="st-in"><span className="st-ag-tm">07:24</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg25 /></span><span className="st-ag-txt"><b>Ops Agent</b><span>Susu Oat kurang 10 L, draf PO dibuat</span></span><span className="st-ag-sys"><span className="nx-sysb">Stok</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li><li className="st-in"><span className="st-ag-tm">07:18</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg27 /></span><span className="st-ag-txt"><b>Finance Agent</b><span>Rp22.000 lolos, margin 43,18%</span></span><span className="st-ag-sys"><span className="nx-sysb">HPP</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li><li className="st-in"><span className="st-ag-tm">07:11</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg24 /></span><span className="st-ag-txt"><b>Finance Agent</b><span>Rp18.000 ditahan, margin 30,56%</span></span><span className="st-ag-sys"><span className="nx-sysb">HPP</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li><li className="st-in"><span className="st-ag-tm">07:05</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg26 /></span><span className="st-ag-txt"><b>Ops Agent</b><span>Draf PO Kaos Polos Rp440.000</span></span><span className="st-ag-sys"><span className="nx-sysb">PO</span></span><span data-slot="badge" data-tone="warn" title="Perlu OK Anda" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Perlu OK Anda</span></span></li><li className="st-in"><span className="st-ag-tm">07:02</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg23 /></span><span className="st-ag-txt"><b>Ops Agent</b><span>Kaos Polos kurang 8 pcs</span></span><span className="st-ag-sys"><span className="nx-sysb">SKU</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li></ol></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div><p className="gl-gal-desc">Finance, Ops, dan Creative bekerja di data usaha Anda: menghitung margin, mengecek stok, menyiapkan draf PO dan poster, lalu bertanya sebelum bertindak.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[1] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">{"02 · HQ Chat & Trace"}</span><h3 className="gl-gal-line">Tanya bebas, dapat angka nyata</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 28% 103%, color-mix(in srgb, #fcd374 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 36%, color-mix(in srgb, #fcd374 62%, white), transparent), radial-gradient(ellipse 55% 46% at 72% 88%, color-mix(in srgb, #f7bc00 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 36%, color-mix(in srgb, #f7bc00 78%, black), transparent), radial-gradient(ellipse 38% 55% at 43% -5%, #fcd374, transparent), #f7bc00", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "680px"}}><div className="absolute inset-0 overflow-hidden" style={{textAlign: "left", borderRadius: "6px", maxWidth: "760px", marginInline: "auto"}}><div className="fe-root absolute top-0 left-0 overflow-hidden bg-bg flex flex-col" style={{width: "100%", height: "100%", transformOrigin: "0px 0px", containerType: "size"}} data-fit="560,0.65"><div className="nx-chat-message-area flex-1 min-h-0 relative flex flex-col"><div className="nx-message-scroller"><div className="nx-message-scroller-viewport"><div className="nx-message-scroller-content [justify-content:flex-end]"><div className="nx-message-scroller-message"><div className="nx-dash-enter self-end max-w-[80%] flex flex-col gap-[6px] items-end"><div className="py-[10px] px-[14px] [border-radius:14px_14px_4px_14px] bg-bg-hover text-[14px] leading-[1.5] whitespace-pre-wrap wrap-anywhere [word-break:break-word] max-w-full min-w-0">Kalau Paket Wisuda Rp18.000, marginnya aman?</div></div></div><div className="nx-message-scroller-message"><div className="nx-dash-enter self-stretch max-w-[92%] text-[14px] leading-[1.6] text-ink"><div className="nx-trace-enter is-static"><div className="nx-trace-enter-inner"><button type="button" aria-expanded="false" className="nx-trace-head" tabIndex={-1}><span className="nx-trace-agent" title="Diteruskan ke Finance Agent"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "18px", height: "18px"}}><Svg24 /></span><span>Finance Agent</span></span><span className="nx-trace-sep" aria-hidden="true">·</span><span className="nx-trace-steps"><span className="nx-trace-settled">Menjalankan 1 langkah</span><span className="nx-trace-time">· 4s</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-trace-chevron" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></span></button></div></div><div className="nx-md-next"><p>{"HPP Paket Wisuda "}<strong>Rp12.500</strong>{", jadi margin di Rp18.000 hanya "}<strong>30,56%</strong>{" di bawah batas 35%. Rp22.000 memberi margin 43,18% dan lolos guardrail."}</p><div className="nx-md-next-table"><div className="nx-md-next-table-wrap"><table><thead><tr><th scope="col">Harga</th><th scope="col" className="nx-number">Margin</th><th scope="col" className="nx-number">Laba/paket</th><th scope="col" className="nx-number">Status</th></tr></thead><tbody><tr><td>Rp18.000</td><td className="nx-number">30,56%</td><td className="nx-number">Rp5.500</td><td className="nx-number">Gagal</td></tr><tr><td>Rp19.500</td><td className="nx-number">35,90%</td><td className="nx-number">Rp7.000</td><td className="nx-number">Tipis</td></tr><tr><td>Rp20.000</td><td className="nx-number">37,50%</td><td className="nx-number">Rp7.500</td><td className="nx-number">Lolos</td></tr><tr><td>Rp22.000</td><td className="nx-number">43,18%</td><td className="nx-number">Rp9.500</td><td className="nx-number">Lolos</td></tr></tbody></table></div></div></div></div></div></div></div></div></div><div className="nx-chat-composer-dock shrink-0 pt-0 px-[16px] pb-[16px] @[560px]:px-[24px] @[560px]:pb-[20px]"><div className="max-w-[680px] my-0 mx-auto"><div className="nx-chat-composer relative bg-bg-elev border-(length:--hw) border-solid border-line focus-within:border-line-strong rounded-[18px] [box-shadow:0_2px_14px_rgba(0,0,0,.04)] isolate"><div className="w-full max-w-full relative mr-auto"><textarea tabIndex={-1} rows={2} placeholder="Tanya HQ…" aria-label="Tanya HQ…" className="[border:0] [outline:0] [background:transparent] text-(length:--chat-input-fs) [font-family:inherit] text-ink box-border w-full h-(--chat-input-h) resize-none p-[14px_16px_6px] leading-[1.55] overflow-y-hidden placeholder:[color:var(--ink-4)]" style={{"--chat-input-fs": "16px", "--chat-input-h": "48px"} as React.CSSProperties} readOnly /></div><div className="flex items-center flex-nowrap gap-[2px] pt-[6px] px-[8px] pb-[8px]"><div className="flex-1" /><div className="mr-0.5"><button type="button" tabIndex={-1} className="inline-flex items-center gap-1 h-[28px] py-0 px-1 border-0 rounded-[8px] cursor-pointer [font-family:inherit] [background:transparent] text-ink text-[12px] font-medium whitespace-nowrap shrink-0"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "16px", height: "16px"}}><Svg21 /></span><span className="nx-label-swap">Otomatis</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--ink-4)]" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button></div><button type="button" tabIndex={-1} aria-label="Kirim" className="nx-composer-send inline-flex items-center justify-center gap-[6px] h-[30px] w-[30px] p-0 [border:0] rounded-[8px] [background-color:var(--accent-cta-bg)] [color:var(--accent-cta-ink)] text-[13px] font-medium [font-family:inherit] cursor-not-allowed opacity-[0.45] [transition:background_.12s,filter_.12s]"><span aria-hidden="true" className="inline-flex"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z" /><path d="m22 2-11 11" /></svg></span></button></div></div></div></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div></div><p className="gl-gal-desc">Tanya dengan bahasa sehari-hari. HQ menjawab dengan angka dari data usaha Anda dan menampilkan jejak tool tiap agen.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[2] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">03 · Evaluasi Closed-Loop</span><h3 className="gl-gal-line">Evaluasi pasca-promo, otomatis</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 9% 103%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 16%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 55% 46% at 91% 88%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 16%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 38% 55% at 24% -5%, #b63933, transparent), #85030b", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "1000px"}}><div className="absolute inset-0 overflow-hidden" style={{textAlign: "left", borderRadius: "6px"}}><div className={"fe-root absolute top-0 left-0 overflow-hidden "} style={{width: "100%", height: "100%", transformOrigin: "0px 0px", containerType: "size"}} data-fit="820,0.65"><div className="fd"><div className="fd-top"><span className="nx-btn sm"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>Evaluasi</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ink-5" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><span data-slot="badge" data-tone="neutral" title="Finance Agent" className="nx-chip fd-agent"><span className="nx-chip-label">Finance Agent</span></span><span className="fd-title">Paket Wisuda</span><span className="fd-access"><span className="inline-flex"><span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold leading-none fd-av" style={{width: "18px", height: "18px", fontSize: "10px", backgroundColor: "oklch(0.47 0 0)", color: "var(--on-fill)"}}>O</span><span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold leading-none fd-av" style={{width: "18px", height: "18px", fontSize: "10px", backgroundColor: "oklch(0.47 0 0)", color: "var(--on-fill)"}}>S</span><span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold leading-none fd-av" style={{width: "18px", height: "18px", fontSize: "10px", backgroundColor: "oklch(0.47 0 0)", color: "var(--on-fill)"}}>F</span></span><span className="fd-access-n">{"OWNER & STAFF"}</span></span><span className="nx-btn sm"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg><span className="fd-alert-l">Catat realisasi</span></span><span className="nx-btn sm ghost icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 20.5l1.4-4.5A8 8 0 1 1 21 12Z" /></svg></span><span className="nx-btn sm ghost fd-ico"><Svg28 /></span></div><div className="fd-body"><header className="fd-bhead"><div className="fd-tblock"><div className="fd-h1">Paket Wisuda</div><div className="fd-meta"><span>Data per 14 Des 2026</span><span aria-hidden="true">·</span><span className="fd-refresh">Muat ulang</span></div></div><div className="fd-controls"><div className="nx-segment" role="group" aria-label="Rentang waktu"><span className="nx-segment-item">Harian</span><span className="nx-segment-item">Mingguan</span><span className="nx-segment-item" data-active="true">Bulanan</span></div><span aria-hidden="true" className="fd-vr" /><div className="nx-segment" role="group" aria-label="Periode"><span className="nx-segment-item" data-active="true">Promo ini</span><span className="nx-segment-item">Promo lalu</span></div><span className="fd-select">{"Rentang "}<svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></span></div></header><div className="fd-flow"><div className="fd-row k4 fd-w"><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Omzet riil">Omzet riil</h3><div className="fd-val">Rp880.000</div><div className="fd-krow"><span className="fd-pill t-good">80% target</span><p className="fd-vs">{"vs "}<b>Rp1.100.000</b></p></div><Svg29 /></section><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Margin kotor">Margin kotor</h3><div className="fd-val">43,18%</div><div className="fd-krow"><span className="fd-pill t-good">▲ 8,18 pp</span><p className="fd-vs">{"vs "}<b>35%</b></p></div><Svg30 /></section><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Paket terjual">Paket terjual</h3><div className="fd-val">40</div><div className="fd-krow"><span className="fd-pill t-good">80%</span><p className="fd-vs">{"vs "}<b>50</b></p></div><Svg31 /></section><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Laba kotor">Laba kotor</h3><div className="fd-valrow"><div className="fd-val">Rp380rb</div><span className="fd-unit" /></div><div className="fd-krow"><span className="fd-pill t-bad">▼ Rp95rb</span><p className="fd-vs">{"vs "}<b>Rp475rb</b></p></div><Svg32 /></section></div><div className="fd-row c4 fd-w fd-grow"><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Omzet kumulatif Sabtu (ilustrasi)">Omzet kumulatif Sabtu (ilustrasi)</h3><span className="fd-leg" aria-hidden="true"><span><i className="fd-leg-now" />Realisasi</span><span><i className="fd-leg-prev" />Estimasi</span></span></header><div className="fd-plot" role="img" aria-label="Omzet kumulatif Sabtu (ilustrasi)"><div style={{position: "relative", overflow: "hidden", width: "415px", height: "251px"}}><Svg33 /></div></div></section><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Penjualan per kanal">Penjualan per kanal</h3></header><div className="fd-mix"><div className="fd-mix-ring"><div className="fd-plot fd-pie" role="img" aria-label="Penjualan per kanal"><div style={{position: "relative", overflow: "hidden", width: "197px", height: "165px"}}><Svg34 /></div></div><span className="fd-mix-total">Rp880.000</span></div><ul className="fd-mix-leg"><li><i style={{background: "var(--chart-1)"}} /><span>Walk-in outlet</span><b>38%</b></li><li><i style={{background: "var(--chart-2)"}} /><span>Pre-order</span><b>30%</b></li><li><i style={{background: "var(--chart-3)"}} /><span>Titip kampus</span><b>18%</b></li><li><i style={{background: "var(--chart-4)"}} /><span>Lainnya</span><b>14%</b></li></ul></div></section><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Rincian evaluasi">Rincian evaluasi</h3></header><ol className="fd-regions"><li><span>Omzet riil</span><b>Rp880.000</b><i aria-hidden="true" style={{"--share": "100%"} as React.CSSProperties} /></li><li><span>HPP riil</span><b>Rp500.000</b><i aria-hidden="true" style={{"--share": "86.27450980392157%"} as React.CSSProperties} /></li><li><span>Laba kotor</span><b>Rp380.000</b><i aria-hidden="true" style={{"--share": "70.58823529411765%"} as React.CSSProperties} /></li><li><span>Susu Oat</span><b>Rp288.000</b><i aria-hidden="true" style={{"--share": "56.86274509803921%"} as React.CSSProperties} /></li><li><span>{"Espresso & Gula Aren"}</span><b>Rp152.000</b><i aria-hidden="true" style={{"--share": "29.41176470588235%"} as React.CSSProperties} /></li><li><span>{"Cup & Kemasan"}</span><b>Rp60.000</b><i aria-hidden="true" style={{"--share": "17.647058823529413%"} as React.CSSProperties} /></li></ol></section></div><div className="fd-row c4 fd-w fd-drop"><section className="fd-card full" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Rekap per kanal (ilustrasi)">Rekap per kanal (ilustrasi)</h3></header><div className="fd-ag" role="table" aria-label="Rekap per kanal (ilustrasi)"><div className="fd-ag-r fd-ag-h" role="row"><span role="columnheader">Kanal</span><span role="columnheader" className="num">Realisasi</span><span role="columnheader" className="num">Target</span></div><div className="fd-ag-body"><div className="fd-ag-r" role="row"><span role="cell">Walk-in outlet</span><span role="cell" className="num">Rp330.000</span><span role="cell" className="num">Rp440.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Pre-order</span><span role="cell" className="num">Rp264.000</span><span role="cell" className="num">Rp330.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Titip kampus</span><span role="cell" className="num">Rp154.000</span><span role="cell" className="num">Rp176.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Ojek online</span><span role="cell" className="num">Rp88.000</span><span role="cell" className="num">Rp110.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Reseller</span><span role="cell" className="num">Rp44.000</span><span role="cell" className="num">Rp44.000</span></div></div><div className="fd-ag-r fd-ag-total" role="row"><span role="cell">Total</span><span role="cell" className="num">Rp880.000</span><span role="cell" className="num" /></div></div></section></div><div className="fd-row k2 fd-n"><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Omzet riil">Omzet riil</h3><div className="fd-val">Rp880.000</div><div className="fd-krow"><span className="fd-pill t-good">80% target</span><p className="fd-vs">{"vs "}<b>Rp1.100.000</b></p></div><Svg29 /></section><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Margin kotor">Margin kotor</h3><div className="fd-val">43,18%</div><div className="fd-krow"><span className="fd-pill t-good">▲ 8,18 pp</span><p className="fd-vs">{"vs "}<b>35%</b></p></div><Svg30 /></section></div><div className="fd-row c1 fd-n fd-grow"><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Omzet kumulatif Sabtu (ilustrasi)">Omzet kumulatif Sabtu (ilustrasi)</h3><span className="fd-leg" aria-hidden="true"><span><i className="fd-leg-now" />Realisasi</span><span><i className="fd-leg-prev" />Estimasi</span></span></header><div className="fd-plot" role="img" aria-label="Omzet kumulatif Sabtu (ilustrasi)" /></section></div><div className="fd-row k2 fd-n fd-kb fd-drop"><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Paket terjual">Paket terjual</h3><div className="fd-val">40</div><div className="fd-krow"><span className="fd-pill t-good">80%</span><p className="fd-vs">{"vs "}<b>50</b></p></div><Svg31 /></section><section className="fd-card fd-kpi" data-dz-kind="kpi"><h3 title="Laba kotor">Laba kotor</h3><div className="fd-valrow"><div className="fd-val">Rp380rb</div><span className="fd-unit" /></div><div className="fd-krow"><span className="fd-pill t-bad">▼ Rp95rb</span><p className="fd-vs">{"vs "}<b>Rp475rb</b></p></div><Svg32 /></section></div><div className="fd-row c1 fd-n fd-drop"><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Rincian evaluasi">Rincian evaluasi</h3></header><ol className="fd-regions"><li><span>Omzet riil</span><b>Rp880.000</b><i aria-hidden="true" style={{"--share": "100%"} as React.CSSProperties} /></li><li><span>HPP riil</span><b>Rp500.000</b><i aria-hidden="true" style={{"--share": "86.27450980392157%"} as React.CSSProperties} /></li><li><span>Laba kotor</span><b>Rp380.000</b><i aria-hidden="true" style={{"--share": "70.58823529411765%"} as React.CSSProperties} /></li><li><span>Susu Oat</span><b>Rp288.000</b><i aria-hidden="true" style={{"--share": "56.86274509803921%"} as React.CSSProperties} /></li><li><span>{"Espresso & Gula Aren"}</span><b>Rp152.000</b><i aria-hidden="true" style={{"--share": "29.41176470588235%"} as React.CSSProperties} /></li><li><span>{"Cup & Kemasan"}</span><b>Rp60.000</b><i aria-hidden="true" style={{"--share": "17.647058823529413%"} as React.CSSProperties} /></li></ol></section></div><div className="fd-row c1 fd-n fd-drop"><section className="fd-card" data-dz-kind="chart"><header className="fd-card-head"><h3 title="Rekap per kanal (ilustrasi)">Rekap per kanal (ilustrasi)</h3></header><div className="fd-ag" role="table" aria-label="Rekap per kanal (ilustrasi)"><div className="fd-ag-r fd-ag-h" role="row"><span role="columnheader">Kanal</span><span role="columnheader" className="num">Realisasi</span><span role="columnheader" className="num">Target</span></div><div className="fd-ag-body"><div className="fd-ag-r" role="row"><span role="cell">Walk-in outlet</span><span role="cell" className="num">Rp330.000</span><span role="cell" className="num">Rp440.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Pre-order</span><span role="cell" className="num">Rp264.000</span><span role="cell" className="num">Rp330.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Titip kampus</span><span role="cell" className="num">Rp154.000</span><span role="cell" className="num">Rp176.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Ojek online</span><span role="cell" className="num">Rp88.000</span><span role="cell" className="num">Rp110.000</span></div><div className="fd-ag-r" role="row"><span role="cell">Reseller</span><span role="cell" className="num">Rp44.000</span><span role="cell" className="num">Rp44.000</span></div></div><div className="fd-ag-r fd-ag-total" role="row"><span role="cell">Total</span><span role="cell" className="num">Rp880.000</span><span role="cell" className="num" /></div></div></section></div></div></div></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div></div><p className="gl-gal-desc">Catat penjualan riil, lalu HQ menghitung omzet, HPP riil, laba kotor, dan pencapaian: 40 dari 50 paket, Rp880.000, laba Rp380.000.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[3] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">{"04 · Poster & Ringkasan Promo"}</span><h3 className="gl-gal-line">Poster dan ringkasan, tanpa salah ketik</h3></div><div className="gl-gal-stage gl-gal-docs"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 26% 103%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 39%, color-mix(in srgb, #244ecd 62%, white), transparent), radial-gradient(ellipse 55% 46% at 74% 88%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 39%, color-mix(in srgb, #0e2fc3 78%, black), transparent), radial-gradient(ellipse 38% 55% at 41% -5%, #244ecd, transparent), #0e2fc3", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "900px"}}><div className="absolute inset-0 overflow-hidden" style={{textAlign: "left", borderRadius: "6px"}}><div className="fe-root absolute top-0 left-0 overflow-hidden h-full flex flex-col bg-bg min-w-0" style={{width: "100%", height: "100%", transformOrigin: "0px 0px", containerType: "size"}} data-fit="760,0"><header className="h-[52px] flex-none flex items-center gap-[8px] py-0 px-[16px] border-b-(length:--hw) border-b-line min-w-0"><span className="nx-btn ghost sm icon flex-none"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg></span><span aria-hidden="true" className="text-ink-4 flex-none inline-flex"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 13h6M9 17h4" /></svg></span><span className="h-[30px] leading-[30px] p-[0_8px] flex-1 min-w-0 max-w-[480px] text-[14px] font-medium text-ink overflow-hidden text-ellipsis whitespace-nowrap">Ringkasan Promo Paket Wisuda</span><span className="flex-none text-[12px] text-ink-4">Dokumen</span></header><div className="flex-1 min-h-0 flex min-w-0"><aside aria-label="Chat dengan HQ" className="w-(--doc-ws-chat-w) flex-none min-w-0 flex flex-col bg-bg" style={{"--doc-ws-chat-w": "clamp(170px, 40%, 360px)"} as React.CSSProperties}><div className="flex-1 min-h-0 overflow-hidden pt-[16px] px-[12px] pb-[8px] flex flex-col gap-[16px]"><div className="nx-dash-enter self-end max-w-[88%] flex flex-col gap-[6px] items-end"><div className="py-[8px] px-[11px] [border-radius:11px_11px_4px_11px] bg-bg-hover text-[13px] leading-[1.5] whitespace-pre-wrap wrap-anywhere max-w-full min-w-0">Buat ringkasan promo dan poster Paket Wisuda Rp22.000.</div></div><div className="self-start max-w-full text-[13px] leading-[1.5] text-ink w-full flex flex-col gap-[8px]"><div className="flex items-center flex-wrap gap-[12px]"><div className="nx-route-chip inline-flex items-center text-[12px] h-[26px] [animation:fe-nx-fade-up-soft_.42s_cubic-bezier(.2,.7,.2,1)_both]"><span className="nx-trace-agent"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "18px", height: "18px"}}><Svg24 /></span><span>Creative Agent</span></span></div></div><ol className="nx-trace-list nx-workflow-list"><li className="nx-trace-item [animation-delay:var(--doc-ws-trace-delay)]" style={{"--doc-ws-trace-delay": "0ms"} as React.CSSProperties}><div className="nx-trace-row whitespace-normal"><span className="nx-trace-status" aria-hidden="true"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6" /></svg></span><span className="nx-trace-text whitespace-normal"><span className="nx-trace-label">Membaca data paket</span><span className="nx-trace-detail">{" · katalog, HPP"}</span><span className="nx-mono ml-[8px] text-[12px] text-ink-4 [font-variant-numeric:tabular-nums]">1.2s</span></span></div></li><li className="nx-trace-item [animation-delay:var(--doc-ws-trace-delay)]" style={{"--doc-ws-trace-delay": "40ms"} as React.CSSProperties}><div className="nx-trace-row whitespace-normal"><span className="nx-trace-status" aria-hidden="true"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6" /></svg></span><span className="nx-trace-text whitespace-normal"><span className="nx-trace-label">Merender</span><span className="nx-trace-detail">{" · poster PNG"}</span><span className="nx-mono ml-[8px] text-[12px] text-ink-4 [font-variant-numeric:tabular-nums]">4.8s</span></span></div></li></ol><div className="nx-md-next text-[13px] [animation:fe-nx-fade_.3s_ease-out_both]"><p>Poster PNG Rp22.000 dirender via next/og, dengan ringkasan harga, rincian HPP, dan catatan guardrail. Nominal diambil dari data.</p></div><div className="flex items-center gap-[8px] min-h-[34px] pt-[4px] pr-[4px] pb-[4px] pl-[10px] rounded-[9px] bg-bg-elev border-(length:--hw) border-solid border-line text-[12px] text-ink-3 [animation:fe-nx-fade-up_.3s_ease-out_both]"><span aria-hidden="true" className="inline-flex text-ok"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">7 blok ditambahkan</span><span className="nx-btn sm flex-none">Urungkan</span></div></div></div><div className="flex-none pt-[4px] px-[12px] pb-[12px]"><div className="nx-doc-composer relative bg-bg-elev border-(length:--hw) border-solid border-line focus-within:border-line-strong rounded-[10px] [box-shadow:0_2px_14px_rgba(0,0,0,.04)] isolate"><div className="p-[12px_14px_4px] text-[14px] leading-[1.55] text-ink-4 whitespace-nowrap overflow-hidden text-ellipsis">Minta HQ menulis atau mengedit…</div><div className="flex items-center gap-[2px] pt-[4px] px-[8px] pb-[8px]"><div className="flex-1" /><span data-fe-send="true" className="inline-flex items-center justify-center h-[30px] w-[30px] rounded-[8px] [background-color:var(--accent-cta-bg)] [color:var(--accent-cta-ink)] opacity-[0.45]"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z" /><path d="m22 2-11 11" /></svg></span></div></div></div></aside><div className="relative w-(--hw) flex-none bg-line" /><section aria-label="Dokumen" className="flex-1 min-w-0 flex flex-col [background:var(--bg-sunken)]"><div className="relative h-[48px] flex-none flex items-center gap-[8px] p-[0_12px] border-b-(length:--hw) border-b-line [background:var(--bg)]"><span className="nx-btn ghost sm icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18" /></svg></span><div className="flex-1 min-w-0 flex items-center gap-[10px]"><span className="hidden @[620px]:inline text-[15px] font-semibold tracking-[-0.01em] text-ink whitespace-nowrap overflow-hidden text-ellipsis px-[8px]">Ringkasan Promo Paket Wisuda</span><span role="status" className="nx-doc-status inline-flex items-center gap-[6px] text-[12px] text-ink-3 flex-[0_1_auto] min-w-0"><span aria-hidden="true" className="w-[6px] h-[6px] flex-none rounded-[50%] [background:var(--ok)]" /><span className="min-w-0 overflow-hidden whitespace-nowrap text-ellipsis">Tersimpan</span></span></div><span className="nx-btn ghost sm w-[28px] p-0 justify-center flex-none"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" /></svg></span><span className="nx-btn sm flex-none">Simpan</span></div><div className="flex-1 min-h-0 overflow-hidden relative"><div className="absolute inset-0" style={{"--page-zoom": "0.7"} as React.CSSProperties} data-sh="s0"><div className="app readonly"><div className="canvas"><div className="doc-stack"><div className="doc-page" contentEditable suppressContentEditableWarning style={{width: "725px"}}>{" "}<h1 className="doc-title" data-block-id="b1">Ringkasan Promo Paket Wisuda</h1>{" "}<p className="dx-meta" data-block-id="b2">Creative · disusun AI Headquarters dari data paket · 14 Desember 2026</p><div data-block-id="n1" className="nx-kpis nx-kpis--c3" contentEditable suppressContentEditableWarning><div className="nx-kpi nx-kpi--positive"><div className="nx-kpi-value">Rp22.000</div><div className="nx-kpi-label">Harga Paket Wisuda</div><div className="nx-kpi-delta">▲ naik dari Rp18.000</div></div><div className="nx-kpi nx-kpi--positive"><div className="nx-kpi-value">50</div><div className="nx-kpi-label">Target paket</div><div className="nx-kpi-delta">▲ stok cukup setelah PO</div></div><div className="nx-kpi nx-kpi--negative"><div className="nx-kpi-value">30,56%</div><div className="nx-kpi-label">Margin harga awal</div><div className="nx-kpi-delta">▼ 4,44 pp di bawah batas</div></div></div><h2 data-block-id="n2">Ringkasan</h2><p data-block-id="n3">Paket Wisuda dijual Rp22.000 dengan HPP Rp12.500, margin kotor 43,18%. Harga awal Rp18.000 ditahan karena margin 30,56% di bawah batas 35%. Draf PO 10 L Susu Oat ke FreshDairy (Rp240.000) menunggu persetujuan pemilik.</p><div data-block-id="n4" className="nx-chart" contentEditable suppressContentEditableWarning><img className="nx-chart-img" src="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22300%22%20viewBox%3D%220%200%20720%20300%22%3E%3Crect%20width%3D%22720%22%20height%3D%22300%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Ctext%20x%3D%2248%22%20y%3D%2224%22%20font-size%3D%2216%22%20font-weight%3D%22700%22%20fill%3D%22%23111827%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3EMargin%20per%20opsi%20harga%3C%2Ftext%3E%3Ctext%20x%3D%2248%22%20y%3D%2243%22%20font-size%3D%2212.5%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3EPaket%20Wisuda%2C%20HPP%20Rp12.500%2C%20margin%20kotor%20%28%25%29%3C%2Ftext%3E%3Cline%20x1%3D%2248%22%20x2%3D%22704%22%20y1%3D%22266%22%20y2%3D%22266%22%20stroke%3D%22%239CA3AF%22%20stroke-width%3D%221%22%2F%3E%3Ctext%20x%3D%2240%22%20y%3D%22270%22%20text-anchor%3D%22end%22%20font-size%3D%2212%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E0%3C%2Ftext%3E%3Cline%20x1%3D%2248%22%20x2%3D%22704%22%20y1%3D%22198.00000000000003%22%20y2%3D%22198.00000000000003%22%20stroke%3D%22%23E5E7EB%22%20stroke-width%3D%221%22%2F%3E%3Ctext%20x%3D%2240%22%20y%3D%22202.00000000000003%22%20text-anchor%3D%22end%22%20font-size%3D%2212%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E15%3C%2Ftext%3E%3Cline%20x1%3D%2248%22%20x2%3D%22704%22%20y1%3D%22130%22%20y2%3D%22130%22%20stroke%3D%22%23E5E7EB%22%20stroke-width%3D%221%22%2F%3E%3Ctext%20x%3D%2240%22%20y%3D%22134%22%20text-anchor%3D%22end%22%20font-size%3D%2212%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E30%3C%2Ftext%3E%3Cline%20x1%3D%2248%22%20x2%3D%22704%22%20y1%3D%2262%22%20y2%3D%2262%22%20stroke%3D%22%23E5E7EB%22%20stroke-width%3D%221%22%2F%3E%3Ctext%20x%3D%2240%22%20y%3D%2266%22%20text-anchor%3D%22end%22%20font-size%3D%2212%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E45%3C%2Ftext%3E%3Crect%20x%3D%2288%22%20y%3D%22127.5%22%20width%3D%2284%22%20height%3D%22138.5%22%20rx%3D%223%22%20fill%3D%22%233B4A6B%22%2F%3E%3Ctext%20x%3D%22130%22%20y%3D%22119.5%22%20text-anchor%3D%22middle%22%20font-size%3D%2213%22%20font-weight%3D%22700%22%20fill%3D%22%23111827%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E30%2C56%25%3C%2Ftext%3E%3Ctext%20x%3D%22130%22%20y%3D%22288%22%20text-anchor%3D%22middle%22%20font-size%3D%2212.5%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3ERp18.000%3C%2Ftext%3E%3Crect%20x%3D%22252%22%20y%3D%22103.3%22%20width%3D%2284%22%20height%3D%22162.7%22%20rx%3D%223%22%20fill%3D%22%233B4A6B%22%2F%3E%3Ctext%20x%3D%22294%22%20y%3D%2295.3%22%20text-anchor%3D%22middle%22%20font-size%3D%2213%22%20font-weight%3D%22700%22%20fill%3D%22%23111827%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E35%2C90%25%3C%2Ftext%3E%3Ctext%20x%3D%22294%22%20y%3D%22288%22%20text-anchor%3D%22middle%22%20font-size%3D%2212.5%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3ERp19.500%3C%2Ftext%3E%3Crect%20x%3D%22416%22%20y%3D%2296.0%22%20width%3D%2284%22%20height%3D%22170.0%22%20rx%3D%223%22%20fill%3D%22%233B4A6B%22%2F%3E%3Ctext%20x%3D%22458%22%20y%3D%2288.0%22%20text-anchor%3D%22middle%22%20font-size%3D%2213%22%20font-weight%3D%22700%22%20fill%3D%22%23111827%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E37%2C50%25%3C%2Ftext%3E%3Ctext%20x%3D%22458%22%20y%3D%22288%22%20text-anchor%3D%22middle%22%20font-size%3D%2212.5%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3ERp20.000%3C%2Ftext%3E%3Crect%20x%3D%22580%22%20y%3D%2270.3%22%20width%3D%2284%22%20height%3D%22195.7%22%20rx%3D%223%22%20fill%3D%22%233B4A6B%22%2F%3E%3Ctext%20x%3D%22622%22%20y%3D%2262.3%22%20text-anchor%3D%22middle%22%20font-size%3D%2213%22%20font-weight%3D%22700%22%20fill%3D%22%23111827%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3E43%2C18%25%3C%2Ftext%3E%3Ctext%20x%3D%22622%22%20y%3D%22288%22%20text-anchor%3D%22middle%22%20font-size%3D%2212.5%22%20fill%3D%22%236B7280%22%20font-family%3D%22Inter%2C%20-apple-system%2C%20%27Segoe%20UI%27%2C%20Roboto%2C%20sans-serif%22%3ERp22.000%3C%2Ftext%3E%3C%2Fsvg%3E" alt="Margin per opsi harga: Rp18.000 30,56%, Rp19.500 35,90%, Rp20.000 37,50%, Rp22.000 43,18%" width="720" height="300" /></div><h2 data-block-id="n5">Rincian harga per paket</h2><table data-block-id="n6"><thead><tr><th>Komponen</th><th className="dx-num">Nilai</th><th className="dx-num">Porsi harga</th></tr></thead><tbody><tr><td>Susu Oat</td><td className="dx-num">Rp7.200</td><td className="dx-num">32,73%</td></tr><tr><td>{"Espresso & Gula Aren"}</td><td className="dx-num">Rp3.800</td><td className="dx-num">17,27%</td></tr><tr><td>{"Cup & Kemasan"}</td><td className="dx-num">Rp1.500</td><td className="dx-num">6,82%</td></tr><tr><td>Laba kotor/paket</td><td className="dx-num">Rp9.500</td><td className="dx-num">43,18%</td></tr><tr className="dx-total"><td>Harga jual</td><td className="dx-num">Rp22.000</td><td className="dx-num">100%</td></tr></tbody></table><div data-block-id="n7" className="nx-callout nx-callout--warning"><b>Harga awal ditahan.</b><br />Rp18.000 hanya memberi margin 30,56%. Pemilik memilih Rp22.000 sebelum poster dirender.</div></div></div><div className="agent-cursor" aria-hidden="true"><span className="agent-cursor-tag">AI Headquarters</span></div></div></div></div></div></section></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div></div><p className="gl-gal-desc">Poster PNG dan ringkasan promo dirender dari data terstruktur. Saat harga berubah, poster lama ditandai OUTDATED dan dibuat ulang.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[4] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">05 · Otomasi Terjadwal (P1)</span><h3 className="gl-gal-line">Cek rutin yang berjalan sendiri</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 43% 103%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 19%, color-mix(in srgb, #5ec7c4 62%, white), transparent), radial-gradient(ellipse 55% 46% at 57% 88%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 19%, color-mix(in srgb, #00bebb 78%, black), transparent), radial-gradient(ellipse 38% 55% at 58% -5%, #5ec7c4, transparent), #00bebb", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "580px"}}><div className="st-fill"><div className="st-auto-list" style={{opacity: "0", transform: "scale(0.98)"}}><div className="absolute inset-0 overflow-hidden" style={{textAlign: "left", borderRadius: "6px"}}><div className="fe-root absolute top-0 left-0 overflow-hidden bg-bg" style={{width: "114.437%", height: "114.437%", transformOrigin: "0px 0px", containerType: "size", transform: "scale(0.873846)"}} data-fit="664,0.65"><div className="w-full max-w-[1200px] mx-auto pt-6 px-8 pb-10"><header className="flex items-end justify-between gap-4 mb-4"><div className="flex-1 min-w-0"><div className="m-0 text-[22px] leading-[33px] font-medium tracking-[-0.01em] text-ink">Otomasi</div><p className="mt-[6px] text-[13px] text-ink-3">Cek stok dan margin terjadwal; temuan masuk Inbox dan Approval Queue.</p></div><span className="nx-btn"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Tambah otomasi</span></header><div className="flex flex-col gap-2"><div data-auto-first="true" className="nx-card @container flex items-stretch gap-4 overflow-hidden !rounded-none pr-3"><span aria-hidden="true" className="flex min-h-16 w-[92px] shrink-0 flex-col border-r-(length:--hw) border-r-line bg-bg text-center"><span className="flex flex-1 flex-col items-center justify-center gap-0.5 p-1"><span className="text-[11px] font-medium text-ink-3">Sen–Jum</span><span className="text-[17px] leading-[1.2] font-semibold tabular-nums">07:00<span className="ml-1 text-[11px] font-medium text-ink-4">WIB</span></span></span><span className="bg-bg-hover p-1 text-[11px] font-semibold text-ink-3">Hari kerja</span></span><div className="flex min-w-0 flex-1 flex-col gap-2 py-3"><span title="Cek stok harian" className="truncate text-[14px] leading-[1.3] font-semibold">Cek stok harian</span><div className="flex min-w-0 items-center gap-1 overflow-hidden"><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "12px", height: "12px"}}><Svg24 /></span><span className="truncate">Ops Agent</span></span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-ink-4" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><Svg35 />Inbox</span></div><span className="inline-flex items-center gap-1 text-[11px] text-ink-3"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>Terakhir jalan 07:00</span></div><div className="flex shrink-0 flex-col items-end justify-center gap-1"><span data-slot="badge" data-tone="ok" title="Aktif" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Aktif</span></span><span className="text-[11px] font-medium text-ink-3 tabular-nums">20 jam lagi</span></div><span className="self-center nx-btn xs ghost icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></svg></span></div><div className="nx-card @container flex items-stretch gap-4 overflow-hidden !rounded-none pr-3"><span aria-hidden="true" className="flex min-h-16 w-[92px] shrink-0 flex-col border-r-(length:--hw) border-r-line bg-bg text-center"><span className="flex flex-1 flex-col items-center justify-center gap-0.5 p-1"><span className="text-[11px] font-medium text-ink-3">Sen–Jum</span><span className="text-[17px] leading-[1.2] font-semibold tabular-nums">07:00<span className="ml-1 text-[11px] font-medium text-ink-4">WIB</span></span></span><span className="bg-bg-hover p-1 text-[11px] font-semibold text-ink-3">Hari kerja</span></span><div className="flex min-w-0 flex-1 flex-col gap-2 py-3"><span title="Cek margin pagi" className="truncate text-[14px] leading-[1.3] font-semibold">Cek margin pagi</span><div className="flex min-w-0 items-center gap-1 overflow-hidden"><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "12px", height: "12px"}}><Svg23 /></span><span className="truncate">Finance Agent</span></span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-ink-4" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><Svg35 />Inbox</span></div><span className="inline-flex items-center gap-1 text-[11px] text-ink-3"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>Terakhir jalan 07:00</span></div><div className="flex shrink-0 flex-col items-end justify-center gap-1"><span data-slot="badge" data-tone="ok" title="Aktif" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Aktif</span></span><span className="text-[11px] font-medium text-ink-3 tabular-nums">14 jam lagi</span></div><span className="self-center nx-btn xs ghost icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></svg></span></div><div className="nx-card @container flex items-stretch gap-4 overflow-hidden !rounded-none pr-3"><span aria-hidden="true" className="flex min-h-16 w-[92px] shrink-0 flex-col border-r-(length:--hw) border-r-line bg-bg text-center"><span className="flex flex-1 flex-col items-center justify-center gap-0.5 p-1"><span className="text-[11px] font-medium text-ink-3">Sen</span><span className="text-[17px] leading-[1.2] font-semibold tabular-nums">08:00<span className="ml-1 text-[11px] font-medium text-ink-4">WIB</span></span></span><span className="bg-bg-hover p-1 text-[11px] font-semibold text-ink-3">Mingguan</span></span><div className="flex min-w-0 flex-1 flex-col gap-2 py-3"><span title="Rekap draf PO mingguan" className="truncate text-[14px] leading-[1.3] font-semibold">Rekap draf PO mingguan</span><div className="flex min-w-0 items-center gap-1 overflow-hidden"><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "12px", height: "12px"}}><Svg23 /></span><span className="truncate">Finance Agent</span></span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-ink-4" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>Approval Queue</span></div><span className="inline-flex items-center gap-1 text-[11px] text-ink-3"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>Terakhir jalan 07:00</span></div><div className="flex shrink-0 flex-col items-end justify-center gap-1"><span data-slot="badge" data-tone="ok" title="Aktif" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Aktif</span></span><span className="text-[11px] font-medium text-ink-3 tabular-nums">2 hari lagi</span></div><span className="self-center nx-btn xs ghost icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></svg></span></div><div className="nx-card @container flex items-stretch gap-4 overflow-hidden !rounded-none pr-3"><span aria-hidden="true" className="flex min-h-16 w-[92px] shrink-0 flex-col border-r-(length:--hw) border-r-line bg-bg text-center"><span className="flex flex-1 flex-col items-center justify-center gap-0.5 p-1"><span className="text-[11px] font-medium text-ink-3">Tgl 1</span><span className="text-[17px] leading-[1.2] font-semibold tabular-nums">09:00<span className="ml-1 text-[11px] font-medium text-ink-4">WIB</span></span></span><span className="bg-bg-hover p-1 text-[11px] font-semibold text-ink-3">Bulanan</span></span><div className="flex min-w-0 flex-1 flex-col gap-2 py-3"><span title="Evaluasi promo bulanan" className="truncate text-[14px] leading-[1.3] font-semibold">Evaluasi promo bulanan</span><div className="flex min-w-0 items-center gap-1 overflow-hidden"><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "12px", height: "12px"}}><Svg25 /></span><span className="truncate">Finance Agent</span></span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-ink-4" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg><span className="inline-flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border-(length:--hw) border-line-strong bg-bg px-2 text-[11px] font-medium whitespace-nowrap text-ink-2"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>Approval Queue</span></div><span className="inline-flex items-center gap-1 text-[11px] text-ink-3"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14" /></svg>Dijeda manual</span></div><div className="flex shrink-0 flex-col items-end justify-center gap-1"><span data-slot="badge" data-tone="off" title="Dijeda" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Dijeda</span></span></div><span className="self-center nx-btn xs ghost icon"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></svg></span></div></div></div></div></div></div><div className="st-auto-detail" style={{opacity: "1", transform: "none"}}><div className="absolute inset-0 overflow-hidden" style={{textAlign: "left", borderRadius: "6px"}}><div className="fe-root absolute top-0 left-0 overflow-hidden bg-bg" style={{width: "100%", height: "100%", transformOrigin: "0px 0px", containerType: "size"}}><aside className="nx-slide-in-right w-full h-full flex flex-col bg-bg"><header className="flex-[0_0_48px] flex items-center gap-[10px] pt-0 pr-[12px] pb-0 pl-[16px] border-b-(length:--hw) border-b-line"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ink-3 shrink-0" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg><div className="flex-1 min-w-0 text-[13px] font-semibold text-ink overflow-hidden text-ellipsis whitespace-nowrap">Cek stok harian</div><span data-slot="badge" data-tone="ok" title="Aktif" className="nx-chip nx-chip-sm"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Aktif</span></span><span className="nx-btn sm ghost icon"><Svg28 /></span><span className="nx-btn sm ghost icon shrink-0"><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></span></header><div className="flex-1 min-h-0 overflow-hidden pt-[14px] px-[16px] pb-[18px]"><div className="bg-bg-sunken border-(length:--hw) border-solid border-line rounded-[8px] overflow-hidden"><div><div className="flex items-start gap-[12px] py-[12px] px-[14px]"><div className="w-[28px] h-[28px] shrink-0 flex items-center justify-center rounded-[8px] bg-(--ace-panel-spec-bg) text-(--ace-panel-spec-fg)" style={{"--ace-panel-spec-bg": "var(--bg-sunken)", "--ace-panel-spec-fg": "var(--ink-2)"} as React.CSSProperties}><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg></div><div className="flex-1 min-w-0"><div className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-4 mb-[2px]">Kapan</div><div className="text-[13px] font-medium text-ink leading-[1.4]">Tiap hari kerja pukul 07:00</div><div className="mt-[4px] text-[11px] text-ink-4 font-mono">Berikutnya Sen, 07:00 WIB<span className="ml-[6px]">· 20 jam lagi</span></div></div></div></div><div className="fe-auto-agent"><div className="h-(--hw) bg-line" /><div className="flex items-start gap-[12px] py-[12px] px-[14px]"><div className="w-[28px] h-[28px] shrink-0 flex items-center justify-center rounded-[8px] bg-(--ace-panel-spec-bg) text-(--ace-panel-spec-fg)" style={{"--ace-panel-spec-bg": "var(--bg-sunken)", "--ace-panel-spec-fg": "var(--ink-2)"} as React.CSSProperties}><svg data-slot="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg></div><div className="flex-1 min-w-0"><div className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-4 mb-[2px]">Agen</div><div className="text-[13px] font-medium text-ink leading-[1.4]">Ops Agent</div></div></div></div><div className="fe-auto-send"><div className="h-(--hw) bg-line" /><div className="flex items-start gap-[12px] py-[12px] px-[14px]"><div className="w-[28px] h-[28px] shrink-0 flex items-center justify-center rounded-[8px] bg-(--ace-panel-spec-bg) text-(--ace-panel-spec-fg)" style={{"--ace-panel-spec-bg": "var(--bg-sunken)", "--ace-panel-spec-fg": "var(--ink-2)"} as React.CSSProperties}><Svg22 /></div><div className="flex-1 min-w-0"><div className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-4 mb-[2px]">Kirim ke</div><div className="flex flex-col gap-[6px]"><div className="flex items-center gap-[8px] flex-wrap"><span className="inline-flex items-center gap-[4px] text-[12px] font-medium text-ink-2 bg-bg-sunken pt-[2px] pr-[8px] pb-[2px] pl-[4px] rounded-[6px] shrink-0"><Svg36 />Inbox</span><span className="inline-flex items-center gap-[4px] min-w-0 text-[11px] text-ink-4"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg><span className="overflow-hidden text-ellipsis whitespace-nowrap font-mono">Inbox OWNER</span></span></div><div className="flex items-center gap-[8px] flex-wrap"><span className="inline-flex items-center gap-[4px] text-[12px] font-medium text-ink-2 bg-bg-sunken pt-[2px] pr-[8px] pb-[2px] pl-[4px] rounded-[6px] shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>Approval Queue</span><span className="inline-flex items-center gap-[4px] min-w-0 text-[11px] text-ink-4"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg><span className="overflow-hidden text-ellipsis whitespace-nowrap font-mono">Approval Queue · Kedai Kopi Senja</span></span></div></div></div></div></div></div><div className="fe-auto-msg"><div className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-4 mb-[2px] mt-[14px] mb-[6px] tracking-[0.06em] text-[11px]">Instruksi</div><div className="border-(length:--hw) border-solid border-line rounded-[8px] overflow-hidden"><div className="p-[12px] text-[13px] leading-[1.55] text-ink-2 whitespace-pre-wrap">Cek stok bahan untuk promo aktif terhadap kebutuhan resep. Jika kurang, siapkan draf PO multi-supplier (PENDING) dan minta persetujuan pemilik.</div><div className="py-[6px] px-[12px] border-t-(length:--hw) border-t-line text-[11px] text-ink-4 flex items-center gap-[4px]"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" /></svg><span>Diperbarui · 3 hari lalu</span></div></div></div><div className="mt-[18px] mb-[8px] flex items-baseline justify-between"><span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-4 mb-[2px] mb-0 tracking-[0.06em] text-[11px]">Riwayat jalan</span><span className="text-[11px] text-ink-4 font-mono">43</span></div><div aria-label="Arti ikon" className="fe-auto-legend flex flex-wrap gap-[4px_12px] mb-[8px] text-[11px] text-ink-4"><span className="inline-flex items-center gap-[4px]"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>Terkirim</span></div><div className="border-(length:--hw) border-solid border-line rounded-[8px] overflow-hidden"><div className="bg-transparent nx-dash-enter"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Hari ini, 10:42 WIB</span><span className="text-[11px] font-semibold tracking-[0.04em] uppercase text-ink-4">Trigger Now</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div><div className="border-t-(length:--hw) border-t-line bg-transparent"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Hari ini, 07:00 WIB</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div><div className="border-t-(length:--hw) border-t-line bg-transparent"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Jum, 07:00 WIB</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div><div className="border-t-(length:--hw) border-t-line bg-transparent"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Kam, 07:00 WIB</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div><div className="border-t-(length:--hw) border-t-line bg-transparent"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Rab, 07:00 WIB</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div><div className="border-t-(length:--hw) border-t-line bg-transparent"><div className="nx-run-row flex items-center gap-[10px] py-[8px] px-[12px] cursor-pointer"><span role="img" title="Terkirim" aria-label="Terkirim" className="inline-flex shrink-0"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-ok" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg></span><span className="flex-1 min-w-0 text-[12px] text-ink-2 font-mono whitespace-nowrap overflow-hidden text-ellipsis">Sel, 07:00 WIB</span><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="nx-run-chevron text-ink-5 shrink-0" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></div></div></div></div><footer className="flex-[0_0_auto] flex flex-wrap gap-[8px] py-[12px] px-[16px] border-t-(length:--hw) border-t-line bg-bg"><button type="button" tabIndex={-1} className="nx-btn sm accent flex-1 justify-center"><svg data-slot="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 4v16l13-8z" /></svg>Trigger Now</button></footer></aside></div></div></div><div className="st-notes" aria-label="Terkirim"><div className="st-note"><span className="st-note-ic wa"><Svg37 /></span><span className="st-note-t"><span className="st-note-h"><b>Inbox</b><span>sekarang</span></span><b>AI Headquarters · Ops Agent</b><span className="st-note-body">Pagi! Cek stok Paket Wisuda: Susu Oat 5 L, butuh 15 L (kurang 10 L). Draf PO FreshDairy Rp240.000 menunggu persetujuan Anda; KopiSupply Rp260.000 sebagai alternatif.</span></span></div><div className="st-note"><span className="st-note-ic mail"><svg data-slot="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg></span><span className="st-note-t"><span className="st-note-h"><b>Approval Queue</b><span>sekarang</span></span><b>Cek stok harian</b><span className="st-note-body">Pagi! Cek stok Paket Wisuda: Susu Oat 5 L, butuh 15 L (kurang 10 L). Draf PO FreshDairy Rp240.000 menunggu persetujuan Anda; KopiSupply Rp260.000 sebagai alternatif.</span></span></div></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div><p className="gl-gal-desc">Cek stok dan margin berjalan sesuai jadwal WIB dan hanya mengabari Anda saat perlu keputusan. Pembelian tetap lewat persetujuan pemilik.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[5] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">{"06 · WhatsApp & Telegram UMKM"}</span><h3 className="gl-gal-line">Roadmap: jawaban di aplikasi chat Anda</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 24% 103%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 42% 51% at 101% 42%, color-mix(in srgb, #b63933 62%, white), transparent), radial-gradient(ellipse 55% 46% at 76% 88%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 42%, color-mix(in srgb, #85030b 78%, black), transparent), radial-gradient(ellipse 38% 55% at 39% -5%, #b63933, transparent), #85030b", inset: "0"}} /><div className="gl-gal-in"><div className="st-wa fe-root"><div className="st-wa-col"><div className="st-wa-phone"><div className="fs-fit"><div style={{position: "absolute", left: "50%", top: "0px", width: "393px", transform: "translateX(-50%) scale(0.824427)", transformOrigin: "center top", opacity: "1"}}><div data-chat="true" style={{containerType: "inline-size", width: "100%"}}><div style={{aspectRatio: "393 / 852", borderRadius: "13.7405cqw", padding: "2.2901cqw", background: "var(--wa-head, var(--pm-elev, #ffffff))", border: "0.5px solid var(--wa-frame, rgba(23,23,23,.12))", boxShadow: "rgba(23, 23, 23, 0.3) 0px 30px 60px -30px, rgba(23, 23, 23, 0.06) 0px 2px 8px", textAlign: "left", fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Roboto, \"Segoe UI\", Arial, sans-serif", fontWeight: "400", letterSpacing: "0px"}}><div style={{width: "100%", height: "100%", borderRadius: "11.4504cqw", border: "0.5px solid var(--wa-line, var(--pm-line, #e4e4e8))", overflow: "hidden"}}><div style={{position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "var(--wa-chat, #efeae2)", display: "flex", flexDirection: "column"}}><span style={{position: "absolute", top: "3.0534cqw", left: "50%", transform: "translateX(-50%)", width: "26.4631cqw", height: "7.6336cqw", borderRadius: "999px", background: "rgb(26, 26, 28)", zIndex: "2"}} /><div style={{display: "flex", alignItems: "center", gap: "2.5445cqw", padding: "14.7583cqw 4.0712cqw 3.0534cqw", background: "var(--wa-head, #ffffff)", borderBottom: "1px solid var(--wa-line, #e9edef)", flexShrink: "0"}}><span style={{fontSize: "5.598cqw", lineHeight: "1", color: "rgb(0, 168, 132)"}}>‹</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "9.1603cqw", height: "9.1603cqw"}}><Svg23 /></span><div style={{display: "grid", gap: "0.5089cqw", minWidth: "0px"}}><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "4.5802cqw", fontWeight: "600", lineHeight: "1.1", color: "var(--wa-ink, #111b21)"}}>Finance Agent</span><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "3.4351cqw", lineHeight: "1.1", color: "var(--wa-muted, #667781)"}}>AI HQ · online</span></div></div><div style={{flex: "1 1 0%", minHeight: "0px", overflow: "hidden", padding: "3.5623cqw 3.0534cqw", display: "flex", flexDirection: "column", gap: "2.5445cqw"}}><span style={{alignSelf: "center", padding: "1.0178cqw 2.5445cqw", borderRadius: "2.0356cqw", background: "var(--wa-received, #ffffff)", fontSize: "2.9262cqw", fontWeight: "500", lineHeight: "1.2", color: "var(--wa-muted, #667781)"}}>Hari ini</span><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "3.0534cqw 3.0534cqw 0.7634cqw", background: "var(--wa-sent, #d9fdd3)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Margin Paket Wisuda aman?<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:02<span style={{color: "rgb(83, 189, 235)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg23 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "0.7634cqw 3.0534cqw 3.0534cqw", background: "var(--wa-received, #ffffff)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Aman. Rp22.000 memberi margin 43,18%, di atas batas 35%.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:02</span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "3.0534cqw 3.0534cqw 0.7634cqw", background: "var(--wa-sent, #d9fdd3)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Stoknya?<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:03<span style={{color: "rgb(83, 189, 235)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg23 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "0.7634cqw 3.0534cqw 3.0534cqw", background: "var(--wa-received, #ffffff)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Susu Oat kurang 10 L. FreshDairy Rp240.000 lebih hemat dari KopiSupply Rp260.000.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:03</span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "3.0534cqw 3.0534cqw 0.7634cqw", background: "var(--wa-sent, #d9fdd3)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Siapkan PO-nya.<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:04<span style={{color: "rgb(83, 189, 235)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg23 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "0.7634cqw 3.0534cqw 3.0534cqw", background: "var(--wa-received, #ffffff)", boxShadow: "rgba(11, 20, 26, 0.13) 0px 1px 0.5px"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "var(--wa-ink, #111b21)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Draf PO PENDING. Setujui di aplikasi; agen tidak bisa menerbitkan PO.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "var(--wa-muted, #667781)", whiteSpace: "nowrap"}}>07:04</span></div></div></div></div><div style={{display: "flex", alignItems: "center", gap: "2.0356cqw", padding: "2.0356cqw 2.5445cqw 7.1247cqw", flexShrink: "0"}}><span style={{flex: "1 1 0%", height: "10.687cqw", borderRadius: "999px", background: "var(--wa-received, #ffffff)", display: "flex", alignItems: "center", padding: "0px 4.0712cqw", fontSize: "3.5623cqw", color: "var(--wa-muted, #667781)"}}>Pesan</span><span style={{width: "10.687cqw", height: "10.687cqw", borderRadius: "50%", background: "rgb(0, 168, 132)", display: "grid", placeItems: "center", fontSize: "4.0712cqw", fontWeight: "600", color: "rgb(255, 255, 255)"}}>➤</span></div></div></div></div></div></div></div></div><span className="st-wa-cap"><MessageCircle size={14} color="#25d366" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />WhatsApp · Tanya (P2)</span></div><div className="st-wa-col"><div className="st-wa-phone"><div className="fs-fit"><div style={{position: "absolute", left: "50%", top: "0px", width: "393px", transform: "translateX(-50%) scale(0.824427)", transformOrigin: "center top", opacity: "1"}}><div data-chat="true" style={{containerType: "inline-size", width: "100%"}}><div style={{aspectRatio: "393 / 852", borderRadius: "13.7405cqw", padding: "2.2901cqw", background: "rgb(38, 38, 42)", border: "0.5px solid rgba(255, 255, 255, 0.14)", boxShadow: "rgba(23, 23, 23, 0.3) 0px 30px 60px -30px, rgba(23, 23, 23, 0.06) 0px 2px 8px", textAlign: "left", fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Roboto, \"Segoe UI\", Arial, sans-serif", fontWeight: "400", letterSpacing: "0px"}}><div style={{width: "100%", height: "100%", borderRadius: "11.4504cqw", border: "0.5px solid rgba(255, 255, 255, 0.12)", overflow: "hidden"}}><div className="fe-root" data-fe-dark="" style={{position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "rgb(14, 22, 33)", display: "flex", flexDirection: "column", fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Roboto, \"Segoe UI\", Arial, sans-serif"}}><span style={{position: "absolute", top: "3.0534cqw", left: "50%", transform: "translateX(-50%)", width: "26.4631cqw", height: "7.6336cqw", borderRadius: "999px", background: "rgb(0, 0, 0)", zIndex: "2"}} /><div style={{display: "flex", alignItems: "center", gap: "2.5445cqw", padding: "14.7583cqw 4.0712cqw 3.0534cqw", background: "rgb(23, 33, 43)", borderBottom: "1px solid rgb(14, 22, 33)", flexShrink: "0"}}><span style={{fontSize: "5.598cqw", lineHeight: "1", color: "rgb(46, 166, 255)"}}>‹</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "9.1603cqw", height: "9.1603cqw"}}><Svg26 /></span><div style={{display: "grid", gap: "0.5089cqw", minWidth: "0px"}}><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "4.5802cqw", fontWeight: "600", lineHeight: "1.1", color: "rgb(245, 245, 245)"}}>Ops Agent</span><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "3.4351cqw", lineHeight: "1.1", color: "rgb(127, 145, 164)"}}>bot</span></div></div><div style={{flex: "1 1 0%", minHeight: "0px", overflow: "hidden", padding: "3.5623cqw 3.0534cqw", display: "flex", flexDirection: "column", gap: "2.5445cqw"}}><span style={{alignSelf: "center", padding: "1.0178cqw 2.5445cqw", borderRadius: "2.0356cqw", background: "rgb(23, 33, 43)", fontSize: "2.9262cqw", fontWeight: "500", lineHeight: "1.2", color: "rgb(127, 145, 164)"}}>Hari ini</span><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "4.0712cqw 4.0712cqw 1.0178cqw", background: "rgb(43, 82, 120)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>{"🎙️ Pesan suara, 0:14\n“Kaos Polos cukup untuk 20 paket?”"}<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:41<span style={{color: "rgb(126, 196, 245)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg26 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "1.0178cqw 4.0712cqw 4.0712cqw", background: "rgb(24, 37, 51)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Belum. Stok 12 pcs, butuh 20 (kurang 8 pcs). Draf PO 2 pack Supplier Konveksi Rp440.000.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:41</span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "4.0712cqw 4.0712cqw 1.0178cqw", background: "rgb(43, 82, 120)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>{"🎙️ Pesan suara, 0:06\n“Masih di bawah batas belanja?”"}<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:42<span style={{color: "rgb(126, 196, 245)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg26 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "1.0178cqw 4.0712cqw 4.0712cqw", background: "rgb(24, 37, 51)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Ya, Rp440.000 di bawah batas Rp500.000. Menunggu persetujuan pemilik.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:42</span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-end", display: "flex", justifyContent: "flex-end", maxWidth: "86%"}}><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "4.0712cqw 4.0712cqw 1.0178cqw", background: "rgb(43, 82, 120)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>{"🎙️ Pesan suara, 0:04\n“Marginnya?”"}<span aria-hidden="true" style={{display: "inline-block", width: "16.7939cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:43<span style={{color: "rgb(126, 196, 245)"}}>{" ✓✓"}</span></span></div></div></div><div data-wa="msg" style={{alignSelf: "flex-start", display: "flex", alignItems: "flex-start", gap: "1.5267cqw", maxWidth: "94%"}}><span style={{width: "7.6336cqw", flexShrink: "0", visibility: "visible"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "7.6336cqw", height: "7.6336cqw"}}><Svg26 /></span></span><div style={{maxWidth: "86%", minWidth: "0px", padding: "2.0356cqw 2.799cqw 1.5267cqw", borderRadius: "1.0178cqw 4.0712cqw 4.0712cqw", background: "rgb(24, 37, 51)", boxShadow: "none"}}><div style={{position: "relative", fontSize: "4.3257cqw", lineHeight: "1.36", color: "rgb(245, 245, 245)", textWrap: "wrap", whiteSpaceCollapse: "preserve-breaks"}}>Rp100.000 dengan HPP Rp61.500: margin 38,50%, lolos.<span aria-hidden="true" style={{display: "inline-block", width: "11.7048cqw"}} /><span style={{position: "absolute", right: "0px", bottom: "-0.5089cqw", fontSize: "3.0534cqw", lineHeight: "1.2", color: "rgb(127, 145, 164)", whiteSpace: "nowrap"}}>09:43</span></div></div></div></div><div style={{display: "flex", alignItems: "center", gap: "2.0356cqw", padding: "2.0356cqw 2.5445cqw 7.1247cqw", flexShrink: "0", background: "rgb(23, 33, 43)"}}><span style={{flex: "1 1 0%", height: "10.687cqw", borderRadius: "999px", background: "rgb(14, 22, 33)", display: "flex", alignItems: "center", padding: "0px 4.0712cqw", fontSize: "3.5623cqw", color: "rgb(127, 145, 164)"}}>Pesan</span><span style={{width: "10.687cqw", height: "10.687cqw", borderRadius: "50%", background: "rgb(46, 166, 255)", display: "grid", placeItems: "center", fontSize: "4.0712cqw", fontWeight: "600", color: "rgb(255, 255, 255)"}}>➤</span></div></div></div></div></div></div></div></div><span className="st-wa-cap"><AtSign size={14} color="#229ed9" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Telegram · Pesan suara (P2)</span></div><div className="st-wa-col"><div className="st-wa-phone"><div className="fs-fit"><div style={{position: "absolute", left: "50%", top: "0px", width: "393px", transform: "translateX(-50%) scale(0.824427)", transformOrigin: "center top", opacity: "1"}}><div data-chat="true" style={{containerType: "inline-size", width: "100%"}}><div style={{aspectRatio: "393 / 852", borderRadius: "13.7405cqw", padding: "2.2901cqw", background: "rgb(38, 38, 42)", border: "0.5px solid rgba(255, 255, 255, 0.14)", boxShadow: "rgba(23, 23, 23, 0.3) 0px 30px 60px -30px, rgba(23, 23, 23, 0.06) 0px 2px 8px", textAlign: "left", fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Roboto, \"Segoe UI\", Arial, sans-serif", fontWeight: "400", letterSpacing: "0px"}}><div style={{width: "100%", height: "100%", borderRadius: "11.4504cqw", border: "0.5px solid rgba(255, 255, 255, 0.12)", overflow: "hidden"}}><div className="fe-root" data-fe-dark="" style={{position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "rgb(26, 29, 33)", display: "flex", flexDirection: "column", fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", Roboto, \"Segoe UI\", Arial, sans-serif"}}><span style={{position: "absolute", top: "3.0534cqw", left: "50%", transform: "translateX(-50%)", width: "26.4631cqw", height: "7.6336cqw", borderRadius: "999px", background: "rgb(0, 0, 0)", zIndex: "2"}} /><div style={{display: "flex", alignItems: "center", gap: "2.5445cqw", padding: "14.7583cqw 4.0712cqw 3.0534cqw", background: "rgb(63, 14, 64)", borderBottom: "1px solid rgb(63, 14, 64)", flexShrink: "0"}}><span style={{fontSize: "5.598cqw", lineHeight: "1", color: "rgb(255, 255, 255)"}}>‹</span><span style={{width: "9.1603cqw", height: "9.1603cqw", borderRadius: "2.0356cqw", overflow: "hidden", flexShrink: "0", display: "grid", placeItems: "center", background: "rgb(46, 182, 125)", color: "rgb(255, 255, 255)", fontSize: "4.8346cqw", fontWeight: "700"}}>#</span><div style={{display: "grid", gap: "0.5089cqw", minWidth: "0px"}}><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "4.5802cqw", fontWeight: "700", lineHeight: "1.1", color: "rgb(255, 255, 255)"}}>promo</span><span style={{whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: "0px", fontSize: "3.4351cqw", lineHeight: "1.1", color: "rgba(255, 255, 255, 0.65)"}}>AI HQ · Finance Agent</span></div></div><div style={{flex: "1 1 0%", minHeight: "0px", overflow: "hidden", padding: "3.5623cqw 3.0534cqw", display: "flex", flexDirection: "column", gap: "2.5445cqw"}}><span style={{alignSelf: "center", padding: "1.0178cqw 2.5445cqw", borderRadius: "2.0356cqw", background: "rgb(34, 37, 41)", fontSize: "2.9262cqw", fontWeight: "500", lineHeight: "1.2", color: "rgb(155, 154, 157)"}}>Hari ini</span><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", background: "rgb(97, 31, 105)", color: "rgb(255, 255, 255)", display: "grid", placeItems: "center", fontSize: "4.0712cqw", fontWeight: "600"}}>A</span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Anda</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:10</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Hasil promo Sabtu?</div></div></div><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", overflow: "hidden", display: "block"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "8.6514cqw", height: "8.6514cqw"}}><Svg24 /></span></span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Finance Agent</span><span style={{padding: "0px 1.2723cqw", borderRadius: "1.0178cqw", background: "rgba(255, 255, 255, 0.1)", fontSize: "2.799cqw", lineHeight: "1.5", color: "rgb(155, 154, 157)"}}>Agen</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:10</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Terjual 40 dari 50 paket (80%).</div><div style={{marginTop: "2.0356cqw"}}><div style={{borderRadius: "2.0356cqw", background: "var(--bg-elev)", border: "var(--hw) solid var(--line)", fontFamily: "var(--font-sans)", padding: "2.799cqw 3.0534cqw 2.5445cqw", marginBottom: "2.0356cqw"}}><div style={{fontSize: "3.5623cqw", fontWeight: "var(--fw-600)", lineHeight: "1.35", color: "var(--ink)"}}>Omzet riil promo</div><div style={{fontSize: "5.598cqw", fontWeight: "var(--fw-600)", lineHeight: "1.25", color: "var(--ink)", marginTop: "1.0178cqw", fontVariantNumeric: "tabular-nums"}}>Rp880.000</div><div style={{display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: "1.5267cqw", alignItems: "end", height: "18.3206cqw", marginTop: "2.5445cqw"}}><span style={{height: "73%", borderRadius: "0.7634cqw 0.7634cqw 0px 0px", background: "var(--chart-1)"}} /><span style={{height: "82%", borderRadius: "0.7634cqw 0.7634cqw 0px 0px", background: "var(--chart-1)"}} /><span style={{height: "77%", borderRadius: "0.7634cqw 0.7634cqw 0px 0px", background: "var(--chart-1)"}} /><span style={{height: "86%", borderRadius: "0.7634cqw 0.7634cqw 0px 0px", background: "var(--chart-1)"}} /><span style={{height: "100%", borderRadius: "0.7634cqw 0.7634cqw 0px 0px", background: "var(--chart-1)"}} /></div><div style={{display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: "1.5267cqw", marginTop: "1.5267cqw"}}><span style={{textAlign: "center", fontSize: "2.799cqw", fontWeight: "500", lineHeight: "1", color: "rgb(155, 154, 157)"}}>Rab</span><span style={{textAlign: "center", fontSize: "2.799cqw", fontWeight: "500", lineHeight: "1", color: "rgb(155, 154, 157)"}}>Kam</span><span style={{textAlign: "center", fontSize: "2.799cqw", fontWeight: "500", lineHeight: "1", color: "rgb(155, 154, 157)"}}>Jum</span><span style={{textAlign: "center", fontSize: "2.799cqw", fontWeight: "500", lineHeight: "1", color: "rgb(155, 154, 157)"}}>Sab</span><span style={{textAlign: "center", fontSize: "2.799cqw", fontWeight: "500", lineHeight: "1", color: "rgb(155, 154, 157)"}}>Min</span></div></div></div></div></div><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", background: "rgb(97, 31, 105)", color: "rgb(255, 255, 255)", display: "grid", placeItems: "center", fontSize: "4.0712cqw", fontWeight: "600"}}>A</span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Anda</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:11</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Labanya?</div></div></div><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", overflow: "hidden", display: "block"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "8.6514cqw", height: "8.6514cqw"}}><Svg24 /></span></span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Finance Agent</span><span style={{padding: "0px 1.2723cqw", borderRadius: "1.0178cqw", background: "rgba(255, 255, 255, 0.1)", fontSize: "2.799cqw", lineHeight: "1.5", color: "rgb(155, 154, 157)"}}>Agen</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:11</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Laba kotor Rp380.000 dari HPP riil Rp500.000. Selisih omzet −Rp220.000.</div></div></div><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", background: "rgb(97, 31, 105)", color: "rgb(255, 255, 255)", display: "grid", placeItems: "center", fontSize: "4.0712cqw", fontWeight: "600"}}>A</span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Anda</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:12</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Simpan ke evaluasi.</div></div></div><div data-wa="msg" style={{display: "flex", gap: "2.5445cqw", alignItems: "flex-start"}}><span style={{width: "8.6514cqw", height: "8.6514cqw", flexShrink: "0", borderRadius: "1.7812cqw", overflow: "hidden", display: "block"}}><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "8.6514cqw", height: "8.6514cqw"}}><Svg24 /></span></span><div style={{minWidth: "0px", flex: "1 1 0%"}}><div style={{display: "flex", alignItems: "baseline", gap: "1.7812cqw", lineHeight: "1.2"}}><span style={{fontSize: "4.0712cqw", fontWeight: "700", color: "rgb(209, 210, 211)"}}>Finance Agent</span><span style={{padding: "0px 1.2723cqw", borderRadius: "1.0178cqw", background: "rgba(255, 255, 255, 0.1)", fontSize: "2.799cqw", lineHeight: "1.5", color: "rgb(155, 154, 157)"}}>Agen</span><span style={{fontSize: "3.0534cqw", color: "rgb(155, 154, 157)"}}>17:12</span></div><div style={{marginTop: "0.7634cqw", fontSize: "4.1985cqw", lineHeight: "1.4", color: "rgb(209, 210, 211)", whiteSpace: "pre-line"}}>Tersimpan, lengkap dengan grafik.</div></div></div></div><div style={{display: "flex", alignItems: "center", gap: "2.0356cqw", padding: "2.0356cqw 2.5445cqw 7.1247cqw", flexShrink: "0"}}><span style={{flex: "1 1 0%", height: "10.687cqw", borderRadius: "2.5445cqw", background: "rgb(26, 29, 33)", boxShadow: "rgba(255, 255, 255, 0.2) 0px 0px 0px 1px inset", display: "flex", alignItems: "center", padding: "0px 4.0712cqw", fontSize: "3.5623cqw", color: "rgb(155, 154, 157)"}}>Kirim pesan ke #promo</span></div></div></div></div></div></div></div></div><span className="st-wa-cap"><Hash size={14} color="#e01e5a" strokeWidth={2.2} aria-hidden="true" style={{ flex: "none" }} />Ruang kerja · Grafik</span></div></div></div></div><p className="gl-gal-desc">Roadmap P2: pemilik bertanya lewat WhatsApp atau Telegram dan menerima jawaban serta grafik, dengan izin akses yang sama seperti aplikasi.</p></article><article className="gl-gal-card" ref={(el) => { cardRefs.current[6] = el; }}><div className="gl-gal-top"><span className="gl-gal-name">{"07 · Gerbang HITL & Lintas UMKM"}</span><h3 className="gl-gal-line">Satu gerbang persetujuan, dua jenis usaha</h3></div><div className="gl-gal-stage"><div aria-hidden="true" className="ih-grain-ground" style={{position: "absolute", borderRadius: "12px", overflow: "hidden", isolation: "isolate", background: "radial-gradient(ellipse 47% 58% at 41% 103%, #34322e, transparent), radial-gradient(ellipse 42% 51% at 101% 22%, #34322e, transparent), radial-gradient(ellipse 55% 46% at 59% 88%, color-mix(in srgb, #1d1c1a 78%, black), transparent), radial-gradient(ellipse 54% 68% at -6% 22%, color-mix(in srgb, #1d1c1a 78%, black), transparent), radial-gradient(ellipse 38% 55% at 56% -5%, #34322e, transparent), #2b2a27", inset: "0"}} /><div className="gl-gal-in" style={{maxWidth: "640px"}}><div className="st-card"><div className="fe-root st-ag"><div className="st-ag-head"><span className="st-ag-stack"><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg23 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg24 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg25 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg26 /></span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "26px", height: "26px"}}><Svg27 /></span></span><b>Antrean persetujuan PO</b><span data-slot="badge" data-tone="ok" title="OWNER" className="nx-chip"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">OWNER</span></span></div><ol className="st-ag-feed"><li className="st-in"><span className="st-ag-tm">07:40</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg24 /></span><span className="st-ag-txt"><b>Toko Ritel Karya Lokal</b><span>PO Kaos Polos 2 pack Rp440.000</span></span><span className="st-ag-sys"><span className="nx-sysb">SKU</span></span><span data-slot="badge" data-tone="warn" title="PENDING" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">PENDING</span></span></li><li className="st-in"><span className="st-ag-tm">07:31</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg23 /></span><span className="st-ag-txt"><b>OWNER · Kopi Senja</b><span>PO-20261214-0001 · Rp240.000</span></span><span className="st-ag-sys"><span className="nx-sysb">PO</span></span><span data-slot="badge" data-tone="ok" title="EXECUTED" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">EXECUTED</span></span></li><li className="st-in"><span className="st-ag-tm">07:24</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg25 /></span><span className="st-ag-txt"><b>Sistem</b><span>{"Cek STALE & idempotency_key lolos"}</span></span><span className="st-ag-sys"><span className="nx-sysb">Hash</span></span><span data-slot="badge" data-tone="ok" title="Valid" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Valid</span></span></li><li className="st-in"><span className="st-ag-tm">07:18</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg27 /></span><span className="st-ag-txt"><b>STAFF · Rina</b><span>Coba setujui PO, ditolak 403</span></span><span className="st-ag-sys"><span className="nx-sysb">Peran</span></span><span data-slot="badge" data-tone="ok" title="Ditolak" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Ditolak</span></span></li><li className="st-in"><span className="st-ag-tm">07:11</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg24 /></span><span className="st-ag-txt"><b>Ops Agent</b><span>Draf PO FreshDairy Rp240.000</span></span><span className="st-ag-sys"><span className="nx-sysb">PO</span></span><span data-slot="badge" data-tone="warn" title="PENDING" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">PENDING</span></span></li><li className="st-in"><span className="st-ag-tm">07:05</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg26 /></span><span className="st-ag-txt"><b>Ops Agent</b><span>FreshDairy vs KopiSupply Rp260.000</span></span><span className="st-ag-sys"><span className="nx-sysb">Supplier</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li><li className="st-in"><span className="st-ag-tm">07:02</span><span data-anyam="agent" aria-hidden="true" style={{display: "inline-flex", flex: "0 0 auto", width: "22px", height: "22px"}}><Svg23 /></span><span className="st-ag-txt"><b>Finance Agent</b><span>Margin Rp22.000 lolos 43,18%</span></span><span className="st-ag-sys"><span className="nx-sysb">HPP</span></span><span data-slot="badge" data-tone="ok" title="Selesai" className="nx-chip st-pill"><span className="nx-chip-dot" aria-hidden="true" /><span className="nx-chip-label">Selesai</span></span></li></ol></div><div className="fe-ptr-layer"><div className="fe-ptr" aria-hidden="true"><svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1.5 1.5v15.2l4-3.9 2.6 5.9 2.6-1.1-2.6-5.8h5.6z" fill="currentColor" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg><span className="fe-ptr-ring" /></div></div></div></div></div><p className="gl-gal-desc">{"Agen hanya menyiapkan draf. OWNER menyetujui, STAFF ditolak di server, data STALE diblokir. F&B dan ritel memakai skema data yang sama."}</p></article></div></div></section>
-    </DarkFrame>
+    <div className="ob-root" ref={rootRef}>
+      <section id="galeri" className="ob-sec ob-gal" ref={galRef} aria-labelledby="ob-gal-h">
+        <div className="ob-gal-pin">
+          <div className="ob-col ob-gal-head">
+            <h2 id="ob-gal-h" className="ob-h2">
+              Harga aman, stok terjaga, poster siap, hasil terukur.
+            </h2>
+            <div className="ob-gal-ctl">
+              <span className="ob-count" aria-live="polite">
+                <b>{pad2(gal + 1)}</b> / {pad2(GAL_N)}
+              </span>
+              <button type="button" className="ob-round" aria-label="Kartu sebelumnya" disabled={gal === 0} onClick={() => goCard(gal - 1)}>
+                <ArrowLeft size={18} aria-hidden="true" />
+              </button>
+              <button type="button" className="ob-round" aria-label="Kartu berikutnya" disabled={gal === GAL_N - 1} onClick={() => goCard(gal + 1)}>
+                <ArrowRight size={18} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <div className="ob-gal-track" ref={trackRef} onScroll={onTrackScroll} tabIndex={0} aria-label="Galeri kemampuan, geser ke samping">
+            {GALLERY.map((g, i) => (
+              <article
+                key={g.title}
+                className="ob-card ob-gal-card"
+                ref={(el) => void (cardRefs.current[i] = el)}
+                aria-roledescription="kartu"
+                aria-label={`${pad2(i + 1)} dari ${pad2(GAL_N)}: ${g.title}`}
+              >
+                <div className="ob-stage">
+                  <div className="ob-fit" data-fit="720,400" data-fit-m="400,500">
+                    <g.scene />
+                    <Ptr />
+                  </div>
+                </div>
+                <div className="ob-gal-copy">
+                  <h3 className="ob-h3">{g.title}</h3>
+                  <p className="ob-body">{g.body}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }

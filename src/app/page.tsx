@@ -7,9 +7,6 @@ import {
   ShowcaseGallerySection,
 } from "@/components/landing/ProductShowcaseSections";
 
-const photo = (id: string, w: number) =>
-  `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&q=72&w=${w}`;
-
 export default function HomePage() {
   return (
     <CairnAgentsLanding
@@ -19,53 +16,16 @@ export default function HomePage() {
         { label: "Alur Kerja", href: "#product" },
         { label: "Jejak Agen", href: "#demo" },
         { label: "Perbandingan", href: "#perbandingan" },
-        { label: "Preview Publik", href: "/preview" },
       ]}
-      login={{ label: "Preview Publik", href: "/preview" }}
-      action={{ label: "Jadwalkan Demo" }}
+      login={{ label: "Masuk", href: "/login" }}
+      action={{ label: "Daftar", href: "/login" }}
       announcement={{
         label: "Tech League 2026 · Agen AI UMKM",
-        href: "/preview",
+        href: "#product",
       }}
       title={"Ruang kerja agen AI\nuntuk promo & stok UMKM."}
       subtitle="Ubah rencana promo bahasa alami menjadi harga aman margin, cek stok dan draf PO multi-supplier dengan persetujuan pemilik (HITL), poster PNG anti-typo, hingga evaluasi pasca-promo."
-      primaryAction={{ label: "Buka Preview Publik", href: "/preview" }}
-      liveCalls={null}
-      images={{
-        hero: photo("1500534314209-a25ddb2bd429", 2400),
-        canvas: photo("1469474968028-56623f02e42e", 2000),
-        call: photo("1506905925346-21bda4d32df4", 2200),
-        cta: photo("1519681393784-d120267933ba", 2400),
-      }}
-      scenarios={[
-        {
-          label: "Margin Gagal -> Koreksi",
-          alert:
-            "Kedai Kopi Senja minta 50 Paket Wisuda Rp18.000. Finance deteksi HPP Rp12.500 (margin 30,56% < 35%).",
-          reply:
-            "PO ditahan agar margin tidak bocor. Batas bawah Rp19.231; tersedia opsi Rp19.500, Rp20.000, atau Rp22.000 (43,18%).",
-          replyLink: { label: "Lihat kalkulasi", href: "#perbandingan" },
-          voice: "Pilih Rp22.000 (43,18%) dan lanjut cek stok.",
-        },
-        {
-          label: "Stok Kurang -> Draf PO",
-          alert:
-            "50 paket butuh 15 L Susu Oat, stok tersedia 5 L (kurang 10 L). Batas belanja Rp300.000.",
-          reply:
-            "FreshDairy Rp240.000 lebih hemat dari KopiSupply Rp260.000. Draf PO PENDING dan poster PNG Rp22.000 siap ditinjau pemilik.",
-          replyLink: { label: "Buka Preview", href: "/preview" },
-          voice: "Pemilik setujui draf Rp240.000 -> PO-20261214-0001.",
-        },
-        {
-          label: "Lintas UMKM (Ritel)",
-          alert:
-            "Toko Ritel Karya Lokal siapkan 20 Paket Bundling Kampus Rp100.000 (HPP Rp61.500, margin 38,50%).",
-          reply:
-            "Kaos Polos kurang 8 pcs. Draf PO 2 pack Konveksi Nusantara (Rp440.000) lolos batas Rp500.000 di skema yang sama.",
-          replyLink: { label: "Lihat perbandingan", href: "#perbandingan" },
-          voice: "F&B resep dan ritel SKU berjalan di satu mesin.",
-        },
-      ]}
+      primaryAction={{ label: "Coba Demo", href: "/login" }}
       logosLabel="Preset demo & jenis UMKM yang didukung arsitektur"
       logos={[
         { name: "Kedai Kopi Senja", style: "serif", color: "#151515" },
@@ -73,7 +33,7 @@ export default function HomePage() {
         { name: "Bakery & Pastry", style: "script", color: "#3b4252" },
         { name: "kuliner harian", style: "round", color: "#2a6ee0" },
         { name: "Grosir Bundling", style: "mono", color: "#1f2937" },
-        { name: "Usaha Mandiri", style: "badge", color: "#e4572e" },
+        { name: "Usaha Mandiri", style: "badge", color: "#151515" },
       ]}
       canvas={{
         kicker: "Alur tertutup 6 tahap",
@@ -263,10 +223,11 @@ export default function HomePage() {
       cta={{
         kicker: "Siap diuji",
         title: "Rencanakan promo UMKM.\nTanpa tebak margin.",
-        text: "Buka halaman Preview Publik tanpa login dan 0 biaya LLM, atau jadwalkan sesi demo terisolasi dengan preset Kedai Kopi Senja dan Toko Ritel Karya Lokal.",
-        action: "Jadwalkan Demo",
+        text: "Coba dashboard contoh langsung di halaman ini, atau daftar untuk memakai ruang kerja demo terisolasi dengan preset Kedai Kopi Senja dan Toko Ritel Karya Lokal.",
+        action: { label: "Daftar", href: "/login" },
+        secondary: { label: "Sudah punya akun? Masuk", href: "/login" },
         assurances: [
-          "0 Biaya LLM di /preview",
+          "0 Biaya LLM di Demo",
           "Wajib Persetujuan Pemilik",
           "F&B & Ritel Lintas UMKM",
         ],
@@ -287,29 +248,20 @@ export default function HomePage() {
           {
             title: "Studi Kasus",
             links: [
-              { label: "Kedai Kopi Senja (F&B)", href: "/preview" },
-              { label: "Toko Ritel Karya Lokal", href: "/preview" },
-              { label: "Arsitektur 3 Lapis", href: "#arsitektur" },
-              { label: "Preview Publik", href: "/preview" },
+              { label: "Kedai Kopi Senja (F&B)", href: "/login" },
+              { label: "Toko Ritel Karya Lokal", href: "/login" },
             ],
           },
           {
             title: "Tech League 2026",
             links: [
               { label: "Guardrail & HITL", href: "#perbandingan" },
-              { label: "Simulasi 6 Tahap", href: "/preview" },
-              { label: "Jadwalkan Uji Coba", href: "#talk" },
+              { label: "Simulasi 6 Tahap", href: "#product" },
+              { label: "Daftar", href: "/login" },
             ],
           },
         ],
         note: "Dibangun untuk Tech League 2026 · Data contoh sintetis.",
-      }}
-      volumes={["< 50 paket", "50-200 paket", "200-1.000 paket", "> 1.000 paket"]}
-      onTalk={async () => {
-        // Demo intake modal feedback only (no fake backend claim)
-      }}
-      onSubscribe={async () => {
-        // Demo link request feedback only
       }}
     />
   );

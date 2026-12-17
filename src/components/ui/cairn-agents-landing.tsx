@@ -1,11 +1,9 @@
 "use client"
 
 // Cairn Agents Landing — a complete landing page for an AI support-agent
-// company, in one file. The art direction is the window: every section opens
-// onto a landscape at a different hour (blue dawn ridges, cairn rocks at noon,
-// a sea of cloud at dusk, the night sky by the call to action), and the product
-// floats inside those windows as calm, dark-and-white conversation cards. A
-// cairn is a stack of stones that tells the next walker where the path goes;
+// company, in one file. The product floats above café photographs in
+// conversation and demo cards.
+// A cairn is a stack of stones that tells the next walker where the path goes;
 // the mark, the copy and the pacing all lean on that.
 //
 // Scroll drives it (GSAP + ScrollTrigger): the hero window opens from a framed
@@ -15,31 +13,18 @@
 // switches, a seeded call simulation, a go-live sequence. A scripted support
 // call plays with karaoke transcript, a live waveform, recalled memory and a
 // sentiment line (optionally spoken aloud with the browser's own voices).
-// Counters run, quotes rotate, the night window opens on the call to action.
+// Counters run, quotes rotate, and the evening café opens on the call to action.
 //
-// Everything but the photos is drawn here: the mark, the icons, the customer
-// wordmarks, the fallback ridgelines a missing photo falls back to. Photos are
-// props (Unsplash by default). Requires `gsap`.
+// Photos can be overridden via props. Requires `gsap`.
 /* eslint-disable @next/next/no-img-element */
 import * as React from "react"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
+import DashboardEmbed from "@/components/landing/DashboardEmbed"
 
 if (typeof window !== "undefined") gsap.registerPlugin(ScrollTrigger)
 
 export type CnlLink = { label: string; href?: string }
-
-export type CnlScenario = {
-  /** The chip under the window, e.g. "Outage". */
-  label: string
-  /** The dark bubble: what just happened to the business. */
-  alert: string
-  /** The white bubble: the agent's answer. */
-  reply: string
-  replyLink?: CnlLink | null
-  /** The voice pill: a caller's line, heard live. */
-  voice: string
-}
 
 export type CnlLogoStyle = "script" | "badge" | "heavy" | "round" | "mono" | "serif"
 
@@ -114,13 +99,12 @@ export type CnlPalette = {
   accent: string
   /** The agent's colour: its dot, links, focus rings. */
   agent: string
-  /** Fallback art behind every photo: sky top, sky bottom, four ridges near to far. */
+  /** The first two colors form the fallback gradient behind photos. */
   ridges: string[]
 }
 
 export type CnlPaletteInput = { bg?: string; night?: string; accent?: string; agent?: string; ridges?: string[] }
 
-export type CnlTalkRequest = { name: string; email: string; company: string; volume: string; message: string }
 
 export interface CairnAgentsLandingProps {
   brand?: string
@@ -137,9 +121,6 @@ export interface CairnAgentsLandingProps {
   subtitle?: string
   /** The hero button. Without an href it opens the dialog. */
   primaryAction?: CnlLink
-  scenarios?: CnlScenario[]
-  /** Starting value of the live call counter in the hero; null hides it. */
-  liveCalls?: number | null
   logosLabel?: string
   logos?: CnlLogo[] | null
   canvas?: CnlCanvas | null
@@ -152,18 +133,13 @@ export interface CairnAgentsLandingProps {
   beforeCanvasSlot?: React.ReactNode
   /** Optional custom section(s) placed after the Agent Canvas, before the agent call. */
   afterCanvasSlot?: React.ReactNode
-  cta?: { kicker?: string; title: string; text?: string; action?: string; assurances?: string[] } | null
+  /** Closing call to action: a primary pill and an optional quiet link. */
+  cta?: { kicker?: string; title: string; text?: string; action?: CnlLink; secondary?: CnlLink; assurances?: string[] } | null
   footer?: { tagline?: string; columns?: { title: string; links: CnlLink[] }[]; note?: string } | null
   images?: CnlImages
   palette?: CnlPaletteName | CnlPaletteInput
   /** "auto" follows a `.dark` class on an ancestor. */
   scheme?: "auto" | "light" | "dark"
-  /** Sets the hero window's scale. A definite length; defaults to 100svh. */
-  height?: string
-  /** Call volumes offered in the dialog. */
-  volumes?: string[]
-  onTalk?: (data: CnlTalkRequest) => unknown
-  onSubscribe?: (email: string) => unknown
   className?: string
   style?: React.CSSProperties
 }
@@ -180,26 +156,26 @@ type CnlMark = { start: number; end: number }
 const U = (id: string, w: number) => "https://images.unsplash.com/photo-" + id + "?auto=format&fit=crop&q=72&w=" + w
 
 const DEFAULT_IMAGES = {
-  hero: U("1500534314209-a25ddb2bd429", 2400),
-  canvas: U("1469474968028-56623f02e42e", 2000),
-  call: U("1506905925346-21bda4d32df4", 2200),
-  cta: U("1519681393784-d120267933ba", 2400),
+  hero: "/images/cafe-interior.webp",
+  canvas: "/images/cafe-barista.webp",
+  call: "/images/cafe-latte-art.webp",
+  cta: "/images/cafe-evening.webp",
 }
 
 const PALETTES = {
   fog: {
     bg: "#f7f7f5",
     night: "#0c0d0d",
-    accent: "#e4572e",
+    accent: "#3f423e",
     agent: "#2a6ee0",
-    ridges: ["#c9d3dc", "#e7d9cc", "#a9b8b4", "#86998f", "#5f776c", "#3c5148"],
+    ridges: ["#4e433b", "#2c2420"],
   },
   ember: {
     bg: "#f8f5f0",
     night: "#100d0b",
     accent: "#d9480f",
     agent: "#0f7c6e",
-    ridges: ["#f2c8a0", "#f6e2c8", "#d59b86", "#b9767a", "#8a5868", "#4f3646"],
+    ridges: ["#58463b", "#2f251f"],
   },
 }
 
@@ -208,30 +184,6 @@ const DEFAULT_NAV = [
   { label: "Product", href: "#product" },
   { label: "Customers", href: "#customers" },
   { label: "Company", href: "#company" },
-]
-
-const DEFAULT_SCENARIOS = [
-  {
-    label: "Outage",
-    alert: "Our system just went down. Customers are flooding support.",
-    reply: "I'm already handling the calls. Zero wait time. Your team can focus on the fix.",
-    replyLink: { label: "Learn more", href: "#product" },
-    voice: "Wait. You've got every single call covered?",
-  },
-  {
-    label: "Peak season",
-    alert: "Holiday traffic is 40× normal and the queue is still climbing.",
-    reply: "Every caller is answered in under a second, in their own language. Refunds under $200 are already approved.",
-    replyLink: { label: "See the policies", href: "#product" },
-    voice: "So nobody is on hold. At all?",
-  },
-  {
-    label: "After hours",
-    alert: "It's 3 a.m. in Manila and the whole team is asleep.",
-    reply: "I remember every customer's history, so they pick up exactly where they left off. Summaries are in your inbox by 8.",
-    replyLink: { label: "Hear a call", href: "#demo" },
-    voice: "Even the angry ones remember you?",
-  },
 ]
 
 const DEFAULT_LOGOS = [
@@ -338,7 +290,7 @@ const DEFAULT_CTA = {
   kicker: "Talk to us",
   title: "Every call answered.\nStarting tonight.",
   text: "Most teams are live in fourteen days, on their own numbers, with their own voice.",
-  action: "Talk to us",
+  action: { label: "Daftar", href: "/login" },
   assurances: ["SOC 2 Type II", "HIPAA ready", "Live in 14 days"],
 }
 
@@ -352,16 +304,11 @@ const DEFAULT_FOOTER = {
   note: "Made for people who pick up the phone.",
 }
 
-const DEFAULT_VOLUMES = ["Under 10k", "10k–100k", "100k–1M", "1M+"]
 // #endregion content
 
 // #region logic
 function clamp(v: number, a: number, b: number) {
   return Math.min(b, Math.max(a, v))
-}
-
-function isEmail(s: string) {
-  return /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*\.[a-z]{2,}$/i.test(s.trim())
 }
 
 function formatClock(sec: number) {
@@ -541,20 +488,6 @@ function moodLabel(v: number) {
   return "Aman & Disetujui"
 }
 
-/** A closed mountain ridge for the fallback art. */
-function ridgePath(seed: number, base: number, amp: number, w = 1600, h = 900) {
-  const rnd = mulberry32(seed)
-  const ph = rnd() * 6.283
-  const n = 40
-  let d = "M0 " + h
-  for (let i = 0; i <= n; i++) {
-    const x = (i / n) * w
-    const y = base - amp * (0.55 * Math.sin(i * 0.33 + ph) + 0.3 * Math.sin(i * 0.91 + ph * 2) + 0.15 * (rnd() * 2 - 1))
-    d += " L" + x.toFixed(1) + " " + y.toFixed(1)
-  }
-  return d + " L" + w + " " + h + " Z"
-}
-
 function resolvePalette(p?: CnlPaletteName | CnlPaletteInput) {
   const base: CnlPalette = PALETTES.fog
   if (!p) return base
@@ -564,7 +497,7 @@ function resolvePalette(p?: CnlPaletteName | CnlPaletteInput) {
     night: p.night || base.night,
     accent: p.accent || base.accent,
     agent: p.agent || base.agent,
-    ridges: p.ridges && p.ridges.length >= 6 ? p.ridges.slice(0, 6) : base.ridges,
+    ridges: p.ridges && p.ridges.length >= 2 ? p.ridges : base.ridges,
   }
 }
 // #endregion logic
@@ -584,9 +517,9 @@ const CNL_CSS = `
 .cnl-root [data-sec]{scroll-margin-top:72px}
 .cnl-svg{display:block;max-width:none;flex:none}
 .cnl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.cnl-kicker{display:inline-flex;align-items:center;gap:10px;font:500 10.5px/1 var(--cnl-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--cnl-ink)}
+.cnl-kicker{display:inline-flex;align-items:center;gap:10px;font:600 13.5px/1.2 var(--cnl-sans);color:var(--cnl-ink)}
 .cnl-kicker::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--cnl-accent);box-shadow:0 0 0 4px color-mix(in oklab,var(--cnl-accent) 18%,transparent)}
-.cnl-serif{font-family:var(--cnl-serif);font-weight:400;letter-spacing:-.022em}
+.cnl-serif{font-family:var(--cnl-serif);font-weight:650;letter-spacing:-.025em}
 
 .cnl-nav{position:sticky;top:0;z-index:40;height:68px;display:flex;align-items:center;gap:20px;padding:0 28px;transition:background-color .35s,box-shadow .35s,transform .5s var(--cnl-ease)}
 .cnl-nav.is-scrolled{background:color-mix(in oklab,var(--cnl-bg) 84%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);box-shadow:0 1px 0 var(--cnl-line)}
@@ -605,7 +538,7 @@ const CNL_CSS = `
 .cnl-sheet{position:fixed;inset:0;z-index:60;background:var(--cnl-bg);display:flex;flex-direction:column;padding:16px 20px 28px;animation:cnl-fade .35s var(--cnl-ease)}
 .cnl-sheet-top{display:flex;align-items:center;justify-content:space-between;height:44px}
 .cnl-sheet-links{display:flex;flex-direction:column;gap:4px;margin-top:40px}
-.cnl-sheet-links a,.cnl-sheet-links button{font-family:var(--cnl-serif);font-size:44px;line-height:1.15;letter-spacing:-.02em;animation:cnl-rise .6s var(--cnl-ease) both}
+.cnl-sheet-links a,.cnl-sheet-links button{font-family:var(--cnl-serif);font-weight:650;font-size:36px;line-height:1.15;letter-spacing:-.02em;animation:cnl-rise .6s var(--cnl-ease) both}
 .cnl-sheet-end{margin-top:auto;display:flex;gap:12px;align-items:center}
 
 .cnl-pill{--cnl-mx:0px;--cnl-my:0px;position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 16px;border-radius:999px;background:var(--cnl-ink);color:var(--cnl-bg);font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;transition:background-color .25s,box-shadow .3s;box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 6px 18px -8px rgba(0,0,0,.45)}
@@ -619,62 +552,29 @@ const CNL_CSS = `
 
 .cnl-hero{padding:clamp(16px,4svh,40px) 0 0}
 .cnl-hero-copy{display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 20px}
-.cnl-badge{display:inline-flex;align-items:center;gap:10px;height:28px;padding:0 9px 0 12px;border-radius:999px;background:var(--cnl-soft);font:500 10.5px/1 var(--cnl-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--cnl-ink);margin-bottom:22px;transition:background-color .25s}
+.cnl-badge{display:inline-flex;align-items:center;gap:10px;height:28px;padding:0 9px 0 12px;border-radius:999px;background:var(--cnl-soft);font:600 12.5px/1 var(--cnl-sans);color:var(--cnl-ink);margin-bottom:22px;transition:background-color .25s}
 .cnl-badge:hover{background:color-mix(in oklab,var(--cnl-soft) 70%,var(--cnl-ink) 8%)}
 .cnl-badge .cnl-svg{transition:transform .35s var(--cnl-ease);opacity:.6}
 .cnl-badge:hover .cnl-svg{transform:translateX(3px)}
 .cnl-badge-dot{position:relative;width:7px;height:7px;border-radius:50%;background:var(--cnl-ink)}
 .cnl-badge-dot::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1px solid var(--cnl-ink);opacity:0;animation:cnl-ping 2.6s var(--cnl-ease) infinite}
-.cnl-title{font-family:var(--cnl-serif);font-weight:400;font-size:clamp(46px,min(7.4vw,9svh),78px);line-height:1.02;letter-spacing:-.03em;color:var(--cnl-ink)}
+.cnl-title{font-family:var(--cnl-serif);font-weight:650;font-size:clamp(34px,min(6.2vw,8svh),68px);line-height:1.08;letter-spacing:-.022em;text-wrap:balance;color:var(--cnl-ink)}
 .cnl-line{display:block;overflow:hidden;padding:0 .06em .1em;margin-bottom:-.1em}
 .cnl-line-in{display:inline-block;transform-origin:0 100%}
 .cnl-sub{margin-top:clamp(16px,2.6svh,26px);max-width:40ch;font-size:15.5px;line-height:1.8;color:var(--cnl-mute)}
 .cnl-hero-cta{margin-top:22px}
 .cnl-hero-stage{margin-top:clamp(32px,6svh,72px);position:relative}
-.cnl-vista.cnl-hero-vista{border-radius:0;clip-path:inset(0 var(--cnl-in) round var(--cnl-r))}
+.cnl-embed{max-width:1180px;margin-inline:auto;padding-inline:24px}
+.cnl-embed-frame{display:block;width:100%;height:clamp(560px,82svh,760px);border:1px solid var(--cnl-line);border-radius:18px;background:#f4f4f1;box-shadow:0 30px 80px -30px rgba(12,10,8,.35),0 12px 30px -18px rgba(12,10,8,.25)}
 
-.cnl-vista{position:relative;overflow:hidden;border-radius:14px;background:#33403f;isolation:isolate;contain:paint}
+.cnl-vista{position:relative;overflow:hidden;border-radius:14px;isolation:isolate;contain:paint}
 .cnl-vista-media{position:absolute;left:0;right:0;top:-8%;bottom:-8%;will-change:transform}
 .cnl-vista-drift{position:absolute;inset:0;will-change:transform}
-.cnl-ridges,.cnl-img{position:absolute;inset:0;width:100%;height:100%;display:block;max-width:none}
-.cnl-img{object-fit:cover;opacity:0;transition:opacity 1.1s ease}
+.cnl-img{position:absolute;inset:0;width:100%;height:100%;display:block;max-width:none;object-fit:cover;opacity:0;transition:opacity 1.1s ease}
 .cnl-img[data-ok=true]{opacity:1}
 .cnl-vista-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(8,12,18,.04) 30%,rgba(8,12,18,.3))}
 :where(.dark) .cnl-root[data-scheme=auto] .cnl-vista-shade,.cnl-root[data-scheme=dark] .cnl-vista-shade{background:linear-gradient(180deg,rgba(6,8,12,.2),rgba(6,8,12,.5))}
 
-.cnl-chat{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:72px 20px 84px}
-.cnl-b{display:flex;gap:12px;border-radius:12px;font-size:13.5px;line-height:1.6;box-shadow:0 24px 50px -24px rgba(0,0,0,.55),0 2px 6px -2px rgba(0,0,0,.18)}
-.cnl-b-dot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:.62em}
-.cnl-b-alert{background:var(--cnl-dark);color:#f2f2ef;padding:14px 22px 14px 16px;max-width:290px;margin-left:110px}
-.cnl-b-alert .cnl-b-dot{background:var(--cnl-accent)}
-.cnl-b-agent{position:relative;background:#fff;color:#151515;overflow:hidden;max-width:290px;margin-right:60px}
-.cnl-b-agent .cnl-b-dot{background:var(--cnl-agent)}
-.cnl-b-in{display:flex;gap:12px;padding:16px 22px 16px 16px}
-.cnl-b-text [data-w]{display:inline-block}
-.cnl-b-link{display:inline-flex;align-items:center;gap:4px;margin-top:10px;color:var(--cnl-agent);font-weight:500}
-.cnl-b-link:hover{text-decoration:underline;text-underline-offset:3px}
-.cnl-typing{position:absolute;left:0;top:0;width:64px;height:40px;display:flex;align-items:center;justify-content:center;gap:4px;opacity:0;visibility:hidden}
-.cnl-typing i{width:5px;height:5px;border-radius:50%;background:#9a9c98;animation:cnl-bob 1s ease-in-out infinite}
-.cnl-typing i:nth-child(2){animation-delay:.15s}
-.cnl-typing i:nth-child(3){animation-delay:.3s}
-.cnl-voice{display:flex;align-items:center;gap:12px;height:38px;padding:0 15px 0 13px;border-radius:10px;background:var(--cnl-dark);color:#f2f2ef;font-size:13.5px;white-space:nowrap;overflow:hidden;box-shadow:0 24px 50px -24px rgba(0,0,0,.55)}
-.cnl-voice [data-w]{display:inline-block}
-.cnl-eq{display:flex;align-items:center;gap:2px;height:14px;flex:none}
-.cnl-eq i{width:2px;height:100%;border-radius:2px;background:currentColor;transform-origin:50% 50%;animation:cnl-eq .9s ease-in-out infinite}
-.cnl-eq i:nth-child(2){animation-delay:-.3s}
-.cnl-eq i:nth-child(3){animation-delay:-.6s}
-.cnl-eq i:nth-child(4){animation-delay:-.15s}
-.cnl-powered{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,.62);margin-top:-4px}
-.cnl-powered b{font-weight:600;color:rgba(255,255,255,.82);letter-spacing:-.02em;font-size:13px}
-.cnl-scenes{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:6px;padding:4px;border-radius:999px;background:rgba(12,14,18,.28);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-.cnl-scene{position:relative;height:28px;padding:0 13px;white-space:nowrap;border-radius:999px;font-size:12px;color:rgba(255,255,255,.78);overflow:hidden;transition:background-color .3s,color .3s}
-.cnl-scene:hover{color:#fff}
-.cnl-scene[aria-pressed=true]{background:rgba(255,255,255,.16);color:#fff}
-.cnl-scene i{position:absolute;left:12px;right:12px;bottom:4px;height:1.5px;border-radius:2px;background:#fff;transform-origin:0 50%;transform:scaleX(0)}
-.cnl-scene[aria-pressed=true] i{transform:scaleX(var(--cnl-cp,0))}
-.cnl-live{position:absolute;top:18px;right:18px;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;background:rgba(12,14,18,.28);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);color:#fff;font:500 11px/1 var(--cnl-mono);letter-spacing:.04em}
-.cnl-live::before{content:"";width:6px;height:6px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 3px rgba(74,222,128,.25);animation:cnl-pulse 2s ease-in-out infinite}
-.cnl-live b{font-weight:600;font-variant-numeric:tabular-nums}
 
 .cnl-logos{padding:84px 0 24px;text-align:center}
 .cnl-logos-label{font-size:13px;color:var(--cnl-faint);margin-bottom:30px;padding:0 20px}
@@ -697,7 +597,7 @@ const CNL_CSS = `
 .cnl-wm-serif{font-family:var(--cnl-serif);font-size:24px;letter-spacing:-.01em;font-variant:small-caps}
 
 .cnl-way{padding:130px 24px 70px;text-align:center}
-.cnl-h2{font-family:var(--cnl-serif);font-weight:400;font-size:clamp(38px,5.2vw,56px);line-height:1.08;letter-spacing:-.028em;margin-top:22px}
+.cnl-h2{font-family:var(--cnl-serif);font-weight:650;font-size:clamp(30px,4.4vw,50px);line-height:1.12;letter-spacing:-.02em;text-wrap:balance;margin-top:22px}
 .cnl-h2 span{display:block}
 .cnl-h2 [data-word]{display:inline}
 
@@ -839,7 +739,7 @@ const CNL_CSS = `
 .cnl-tx{position:relative;height:196px;overflow:hidden;margin-top:8px;-webkit-mask-image:linear-gradient(180deg,transparent,#000 12%,#000 78%,transparent);mask-image:linear-gradient(180deg,transparent,#000 12%,#000 78%,transparent)}
 .cnl-tx-track{padding:18px 2px 80px}
 .cnl-tx-line{padding:7px 0;transition:opacity .5s}
-.cnl-tx-line small{display:block;font:500 9.5px/1 var(--cnl-mono);letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.45);margin-bottom:6px}
+.cnl-tx-line small{display:block;font:600 11.5px/1.2 var(--cnl-sans);color:rgba(255,255,255,.45);margin-bottom:6px}
 .cnl-tx-line[data-who=agent] small{color:color-mix(in oklab,var(--cnl-agent) 60%,#fff)}
 .cnl-tx-line[data-who=caller] small{color:color-mix(in oklab,var(--cnl-accent) 65%,#fff)}
 .cnl-tx-line p{font-size:13.5px;line-height:1.6}
@@ -854,13 +754,13 @@ const CNL_CSS = `
 .cnl-time{font:500 11px/1 var(--cnl-mono);color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;min-width:74px;text-align:right}
 .cnl-outcome{display:flex;align-items:center;gap:8px;margin-top:12px;padding:9px 12px;border-radius:10px;background:rgba(74,222,128,.12);color:#86efac;font-size:12px;animation:cnl-rise .5s var(--cnl-ease) both}
 .cnl-mem{width:270px;background:var(--cnl-card);color:var(--cnl-card-ink);border-radius:16px;padding:16px;box-shadow:0 40px 90px -30px rgba(0,0,0,.6);align-self:center}
-.cnl-mem h4{margin:0;font:500 10px/1 var(--cnl-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--cnl-card-mute)}
+.cnl-mem h4{margin:0;font:600 12px/1.2 var(--cnl-sans);color:var(--cnl-card-mute)}
 .cnl-mem-list{display:flex;flex-direction:column;gap:6px;margin:12px 0 18px;min-height:150px}
 .cnl-mem-list li{display:flex;align-items:center;gap:8px;font-size:12px;padding:7px 9px;border-radius:8px;background:var(--cnl-card-soft);animation:cnl-pop .55s var(--cnl-ease) both}
 .cnl-mem-list li .cnl-svg{color:var(--cnl-agent)}
 .cnl-mem-list li.is-new{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--cnl-agent) 40%,transparent)}
 .cnl-mood{display:flex;align-items:baseline;justify-content:space-between;margin-top:6px}
-.cnl-mood b{font-family:var(--cnl-serif);font-weight:400;font-size:22px;letter-spacing:-.02em}
+.cnl-mood b{font-family:var(--cnl-serif);font-weight:650;font-size:22px;letter-spacing:-.02em}
 .cnl-mood span{font:500 10.5px/1 var(--cnl-mono);color:var(--cnl-card-mute)}
 .cnl-spark{display:block;max-width:none;margin-top:10px;overflow:visible}
 
@@ -871,11 +771,11 @@ const CNL_CSS = `
 .cnl-stat{padding:28px 24px 8px 0}
 .cnl-stat+.cnl-stat{padding-left:24px;border-left:1px solid var(--cnl-line)}
 .cnl-stat small{display:block;height:16px;font:500 10.5px/1 var(--cnl-mono);color:var(--cnl-faint);letter-spacing:.04em;text-decoration:line-through;text-decoration-color:var(--cnl-accent)}
-.cnl-stat b{display:block;margin-top:10px;font-family:var(--cnl-serif);font-weight:400;font-size:clamp(46px,5.2vw,66px);line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.cnl-stat b{display:block;margin-top:10px;font-family:var(--cnl-serif);font-weight:700;font-size:clamp(40px,4.6vw,58px);line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .cnl-stat span{display:block;margin-top:12px;font-size:13.5px;color:var(--cnl-mute);max-width:22ch}
 
 .cnl-quotes{padding:130px 24px 120px;max-width:1240px;margin:0 auto;display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:72px;align-items:center}
-.cnl-quote{position:relative;margin-top:26px;min-height:4.9em;font-family:var(--cnl-serif);font-size:clamp(28px,3.3vw,40px);line-height:1.22;letter-spacing:-.02em}
+.cnl-quote{position:relative;margin-top:26px;min-height:4.9em;font-family:var(--cnl-serif);font-weight:550;font-size:clamp(24px,2.8vw,34px);line-height:1.22;letter-spacing:-.02em}
 .cnl-quote>span{display:inline-block;animation:cnl-word .8s var(--cnl-ease) both}
 .cnl-quote::before{content:"\\201C";position:absolute;left:-.5em;top:0;color:var(--cnl-accent)}
 .cnl-cite{margin-top:24px;font-size:13.5px;color:var(--cnl-mute);animation:cnl-fade .6s .3s both}
@@ -892,19 +792,15 @@ const CNL_CSS = `
 
 .cnl-cta{padding:40px 24px 0}
 .cnl-cta-vista{height:clamp(540px,86svh,780px)}
+.cnl-cta-vista .cnl-vista-shade::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 65% 60% at 50% 50%,rgba(18,12,8,.58) 30%,transparent 100%)}
 .cnl-cta-in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 22px;color:#fff}
 .cnl-cta-in .cnl-kicker{color:#fff}
 .cnl-cta-in .cnl-h2{font-size:clamp(42px,6.4vw,76px);text-shadow:0 2px 30px rgba(0,0,0,.25)}
 .cnl-cta-in .cnl-sec-text{color:rgba(255,255,255,.78)}
-.cnl-form{margin-top:30px;display:flex;align-items:center;gap:6px;width:min(440px,100%);height:52px;padding:5px 5px 5px 18px;border-radius:999px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);transition:box-shadow .25s}
-.cnl-form:focus-within{box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
-.cnl-form.is-error{animation:cnl-shake .4s}
-.cnl-form input{flex:1;min-width:0;height:100%;border:0;background:transparent;outline:none;color:#fff;font-size:14.5px}
-.cnl-form input::placeholder{color:rgba(255,255,255,.6)}
-.cnl-form .cnl-pill{height:42px}
-.cnl-form-msg{margin-top:12px;min-height:20px;font-size:12.5px;color:rgba(255,255,255,.8)}
-.cnl-sent{margin-top:30px;display:inline-flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 10px;min-height:52px;max-width:100%;padding:12px 22px;border-radius:999px;background:#fff;color:#111;font-size:13.5px;line-height:1.4;animation:cnl-pop .6s var(--cnl-ease) both}
-.cnl-assure{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 22px;margin-top:22px;font:500 10.5px/1 var(--cnl-mono);letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.7)}
+.cnl-cta-actions{margin-top:30px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px 20px}
+.cnl-cta-link{font-size:14px;color:rgba(255,255,255,.86);text-decoration:underline;text-underline-offset:3px}
+.cnl-cta-link:hover{color:#fff}
+.cnl-assure{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 22px;margin-top:22px;font:600 12.5px/1.2 var(--cnl-sans);color:rgba(255,255,255,.78)}
 .cnl-assure li{display:flex;align-items:center;gap:7px}
 
 .cnl-foot{padding:90px 28px 0;overflow:hidden}
@@ -912,37 +808,15 @@ const CNL_CSS = `
 .cnl-foot-brand p{margin-top:16px;max-width:30ch;font-size:13.5px;line-height:1.75;color:var(--cnl-mute)}
 .cnl-status{display:inline-flex;align-items:center;gap:8px;margin-top:20px;font-size:12px;color:var(--cnl-mute)}
 .cnl-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#22c55e}
-.cnl-foot h4{margin:0 0 14px;font:500 10.5px/1 var(--cnl-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--cnl-faint)}
+.cnl-foot h4{margin:0 0 14px;font:600 13px/1.2 var(--cnl-sans);color:var(--cnl-faint)}
 .cnl-foot-col li+li{margin-top:9px}
 .cnl-foot-col a,.cnl-foot-col button{font-size:13.5px;color:var(--cnl-mute);transition:color .2s}
 .cnl-foot-col a:hover,.cnl-foot-col button:hover{color:var(--cnl-ink)}
 .cnl-foot-word{margin-top:70px;height:clamp(110px,19vw,290px);overflow:hidden;text-align:center;-webkit-mask-image:linear-gradient(180deg,#000 55%,transparent);mask-image:linear-gradient(180deg,#000 55%,transparent)}
-.cnl-foot-word span{display:inline-flex;align-items:center;gap:.08em;font-family:var(--cnl-serif);font-size:clamp(150px,27vw,420px);line-height:.92;letter-spacing:-.05em;color:var(--cnl-ink)}
+.cnl-foot-word span{display:inline-flex;align-items:center;gap:.08em;font-family:var(--cnl-serif);font-weight:800;font-size:clamp(110px,20vw,320px);line-height:.92;letter-spacing:-.05em;color:var(--cnl-ink)}
 .cnl-foot-bottom{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;max-width:1240px;margin:0 auto;padding:22px 0 28px;border-top:1px solid var(--cnl-line);font-size:12.5px;color:var(--cnl-faint)}
 .cnl-foot-bottom nav{display:flex;gap:18px}
 
-.cnl-dialog{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(8,10,12,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);animation:cnl-fade .3s both}
-.cnl-dialog-box{position:relative;width:min(460px,100%);max-height:calc(100vh - 40px);overflow:auto;background:var(--cnl-card);color:var(--cnl-card-ink);border-radius:18px;padding:26px;box-shadow:0 50px 120px -30px rgba(0,0,0,.6);animation:cnl-pop .5s var(--cnl-ease) both}
-.cnl-dialog-box h2{font-family:var(--cnl-serif);font-weight:400;font-size:34px;letter-spacing:-.025em;line-height:1.1}
-.cnl-dialog-box>p{margin-top:8px;font-size:13.5px;color:var(--cnl-card-mute);line-height:1.6}
-.cnl-dialog-close{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--cnl-card-mute)}
-.cnl-dialog-close:hover{background:var(--cnl-card-soft);color:var(--cnl-card-ink)}
-.cnl-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
-.cnl-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:500}
-.cnl-field.is-wide{grid-column:1/-1}
-.cnl-field input,.cnl-field textarea{width:100%;height:40px;padding:0 12px;border-radius:9px;border:0;background:var(--cnl-card-soft);box-shadow:inset 0 0 0 1px var(--cnl-card-line);font-size:13.5px;font-weight:400;outline:none;transition:box-shadow .2s}
-.cnl-field textarea{height:76px;padding:10px 12px;resize:none}
-.cnl-field input:focus,.cnl-field textarea:focus{box-shadow:inset 0 0 0 1.5px var(--cnl-agent)}
-.cnl-field.is-bad input{box-shadow:inset 0 0 0 1.5px var(--cnl-accent)}
-.cnl-field em{font-style:normal;font-weight:400;font-size:11px;color:var(--cnl-accent)}
-.cnl-vol{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:3px;border-radius:9px;background:var(--cnl-card-soft)}
-.cnl-vol button{height:30px;border-radius:7px;font-size:11.5px;font-weight:500;color:var(--cnl-card-mute);transition:background-color .25s,color .25s}
-.cnl-vol button[aria-checked=true]{background:var(--cnl-card);color:var(--cnl-card-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
-.cnl-dialog-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px}
-.cnl-dialog-foot small{font-size:11.5px;color:var(--cnl-card-mute)}
-.cnl-done{display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px 4px 8px}
-.cnl-done i{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--cnl-agent);color:#fff;animation:cnl-pop .6s var(--cnl-ease) both}
-.cnl-done h2{margin-top:18px}
 .cnl-done p{margin-top:8px;font-size:13.5px;color:var(--cnl-card-mute);max-width:32ch;line-height:1.6}
 
 @keyframes cnl-ping{0%{transform:scale(.6);opacity:.7}80%,100%{transform:scale(1.8);opacity:0}}
@@ -957,7 +831,6 @@ const CNL_CSS = `
 @keyframes cnl-fade{from{opacity:0}to{opacity:1}}
 @keyframes cnl-word{from{transform:translateY(.35em);opacity:0;filter:blur(6px)}to{transform:none;opacity:1;filter:none}}
 @keyframes cnl-bar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@keyframes cnl-shake{0%,100%{transform:none}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 
 /* desktop viewport fit: each band fills one laptop screen, content capped at ~1380px and centred on large monitors */
 @media (min-width:1024px){
@@ -993,17 +866,14 @@ const CNL_CSS = `
 }
 @media (max-width:640px){
 .cnl-root{--cnl-in:12px}
+.cnl-canvas-vista .cnl-img{object-position:74% center}
+.cnl-call-vista .cnl-img{object-position:67% center}
 .cnl-brand{font-size:15.5px;white-space:nowrap}
 .cnl-nav-end .cnl-pill{padding:0 13px;font-size:12.5px}
 .cnl-hero{padding-top:28px}
 .cnl-hero-stage{margin-top:52px}
-.cnl-chat{padding:64px 16px 80px;gap:16px}
-.cnl-b-alert,.cnl-b-agent{margin:0;max-width:min(300px,100%)}
-.cnl-b-alert{align-self:flex-end}
-.cnl-b-agent{align-self:flex-start}
-.cnl-voice{font-size:12.5px}
-.cnl-live{top:12px;right:12px}
-.cnl-scene{padding:0 10px;font-size:11.5px}
+.cnl-embed{padding-inline:12px}
+.cnl-embed-frame{height:clamp(560px,82svh,700px);border-radius:16px}
 .cnl-mem-list{min-height:0}
 .cnl-logo{padding:0 28px}
 .cnl-way{padding:96px 20px 48px}
@@ -1020,17 +890,12 @@ const CNL_CSS = `
 .cnl-quote{padding-left:.5em}
 .cnl-quote::before{left:0}
 .cnl-cta{padding:24px 12px 0}
-.cnl-form{height:auto;flex-direction:column;align-items:stretch;padding:6px;border-radius:22px}
-.cnl-form input{height:44px;padding:0 12px}
-.cnl-form .cnl-pill{height:44px}
 .cnl-foot{padding:70px 20px 0}
 .cnl-foot-top{grid-template-columns:1fr 1fr}
-.cnl-fields{grid-template-columns:1fr}
-.cnl-vol{grid-template-columns:repeat(2,1fr)}
 }
 @media (prefers-reduced-motion:reduce){
 .cnl-track,.cnl-orb::before,.cnl-badge-dot::after,.cnl-eq i,.cnl-typing i,.cnl-live::before,.cnl-golive b::before,.cnl-clock.is-live::before{animation:none}
-.cnl-quote>span,.cnl-cite,.cnl-file,.cnl-feed li,.cnl-mem-list li,.cnl-app-title,.cnl-sheet,.cnl-sheet-links a,.cnl-sheet-links button,.cnl-outcome,.cnl-sent,.cnl-dialog,.cnl-dialog-box,.cnl-done i{animation-duration:.01ms}
+.cnl-quote>span,.cnl-cite,.cnl-file,.cnl-feed li,.cnl-mem-list li,.cnl-app-title,.cnl-sheet,.cnl-sheet-links a,.cnl-sheet-links button,.cnl-outcome{animation-duration:.01ms}
 .cnl-person[aria-current=true] i{animation:none;transform:scaleX(1)}
 .cnl-roll>span,.cnl-roll::after,.cnl-img,.cnl-step-body,.cnl-step-body p,.cnl-logo,.cnl-drop-icons span,.cnl-seg::before,.cnl-switch::after{transition:none}
 .cnl-track{flex-wrap:wrap;justify-content:center;width:auto}
@@ -1187,26 +1052,6 @@ function Mark({ size = 22 }: { size?: number }) {
   )
 }
 
-function Ridges({ tones }: { tones: string[] }) {
-  const id = "cnl" + React.useId().replace(/[^a-zA-Z0-9]/g, "")
-  const t = tones.length >= 6 ? tones : PALETTES.fog.ridges
-  return (
-    <svg className="cnl-ridges" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        <linearGradient id={id + "s"} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor={t[0]} />
-          <stop offset="0.7" stopColor={t[1]} />
-        </linearGradient>
-      </defs>
-      <rect width="1600" height="900" fill={"url(#" + id + "s)"} />
-      <path d={ridgePath(3, 470, 70)} fill={t[2]} opacity="0.75" />
-      <path d={ridgePath(11, 560, 80)} fill={t[3]} opacity="0.85" />
-      <path d={ridgePath(23, 660, 70)} fill={t[4]} />
-      <path d={ridgePath(41, 780, 60)} fill={t[5]} />
-    </svg>
-  )
-}
-
 function Vista({
   src,
   tones,
@@ -1226,13 +1071,12 @@ function Vista({
   const img = React.useRef(null as HTMLImageElement | null)
   React.useEffect(() => {
     const el = img.current
-    setState(el && el.complete && el.naturalWidth ? "ok" : "load")
+    setState(el?.complete ? (el.naturalWidth ? "ok" : "fail") : "load")
   }, [src])
   return (
-    <div className={"cnl-vista" + (className ? " " + className : "")} style={style}>
+    <div className={"cnl-vista" + (className ? " " + className : "")} style={{ background: `linear-gradient(${tones[0]}, ${tones[1]})`, ...style }}>
       <div className="cnl-vista-media" data-vista-media="">
         <div className="cnl-vista-drift" data-vista-drift="">
-          <Ridges tones={tones} />
           {src && state !== "fail" ? (
             <img
               ref={img}
@@ -1241,6 +1085,7 @@ function Vista({
               alt=""
               decoding="async"
               loading={eager ? "eager" : "lazy"}
+              fetchPriority={eager ? "high" : undefined}
               data-ok={state === "ok" ? "true" : "false"}
               onLoad={() => setState("ok")}
               onError={() => setState("fail")}
@@ -1312,29 +1157,12 @@ function Avatar({ name, src }: { name: string; src?: string }) {
   )
 }
 
-function Words({ text }: { text: string }) {
-  const ws = splitWords(text)
-  return (
-    <>
-      {ws.map((w, k) => (
-        <React.Fragment key={k}>
-          <span data-w="">{w}</span>
-          {k < ws.length - 1 ? " " : ""}
-        </React.Fragment>
-      ))}
-    </>
-  )
-}
-
-/* ------------------------------------------------------------------ nav */
-
 function Nav({
   brand,
   logo,
   nav,
   login,
   action,
-  onAction,
   onNav,
   reduced,
 }: {
@@ -1343,7 +1171,6 @@ function Nav({
   nav: CnlLink[]
   login: CnlLink | null
   action: CnlLink
-  onAction: () => void
   onNav: (href: string | undefined, e?: React.MouseEvent) => void
   reduced: boolean
 }) {
@@ -1382,12 +1209,7 @@ function Nav({
     box.style.setProperty("--cnl-lo", "1")
   }
   const out = () => links.current && links.current.style.setProperty("--cnl-lo", "0")
-  const act = (e: React.MouseEvent) => {
-    if (!action.href) {
-      e.preventDefault()
-      onAction()
-    } else onNav(action.href, e)
-  }
+  const act = (e: React.MouseEvent) => onNav(action.href, e)
 
   return (
     <header className={"cnl-nav" + (scrolled ? " is-scrolled" : "") + (hidden && !open ? " is-hidden" : "")}>
@@ -1462,166 +1284,19 @@ function Nav({
 
 /* ------------------------------------------------------------------ hero */
 
-function HeroChat({ scenarios, brand, reduced, liveCalls, onNav }: { scenarios: CnlScenario[]; brand: string; reduced: boolean; liveCalls: number | null; onNav: (href: string | undefined, e?: React.MouseEvent) => void }) {
-  const [i, setI] = React.useState(0)
-  const [hover, setHover] = React.useState(false)
-  const [live, setLive] = React.useState(liveCalls || 0)
-  const wrap = React.useRef(null as HTMLDivElement | null)
-  const alert = React.useRef(null as HTMLDivElement | null)
-  const agent = React.useRef(null as HTMLDivElement | null)
-  const typing = React.useRef(null as HTMLDivElement | null)
-  const body = React.useRef(null as HTMLDivElement | null)
-  const voice = React.useRef(null as HTMLDivElement | null)
-  const tl = React.useRef(null as gsap.core.Timeline | null)
-  const visible = useVisible(wrap, 0.15)
-  const n = scenarios.length
-  const s = scenarios[i % n]
-
-  useIso(() => {
-    const a = agent.current
-    const c = alert.current
-    const v = voice.current
-    const t = typing.current
-    const b = body.current
-    const w = wrap.current
-    if (!a || !c || !v || !t || !b || !w) return
-    const ctx = gsap.context(() => {
-      if (reduced) {
-        w.style.setProperty("--cnl-cp", "1")
-        return
-      }
-      const aw = a.offsetWidth
-      const ah = a.offsetHeight
-      const vw = v.offsetWidth
-      const vh = v.offsetHeight
-      const x = gsap.timeline({
-        onUpdate: () => w.style.setProperty("--cnl-cp", String(x.progress())),
-        onComplete: () => setI((k) => (k + 1) % n),
-      })
-      x.set([c, a, v, b], { autoAlpha: 0 })
-      x.set(t, { autoAlpha: 1 })
-      x.fromTo(c, { y: 26, scale: 0.92, filter: "blur(10px)" }, { autoAlpha: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.85, ease: "expo.out" }, 0.25)
-      x.fromTo(a, { width: 64, height: 40, y: 18, scale: 0.86 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.7)" }, 1.2)
-      x.to(t, { autoAlpha: 0, duration: 0.2 }, 2.6)
-      x.to(a, { width: aw, height: ah, duration: 0.85, ease: "expo.inOut" }, 2.55)
-      x.set(b, { autoAlpha: 1 }, 2.95)
-      x.fromTo(b.querySelectorAll("[data-w],[data-link]"), { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.4, stagger: 0.024, ease: "power2.out" }, 2.95)
-      x.fromTo(v, { width: vh, y: 16, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.6)" }, 4.35)
-      x.to(v, { width: vw, duration: 0.8, ease: "expo.inOut" }, 4.7)
-      x.fromTo(v.querySelectorAll("[data-w]"), { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.18, stagger: 0.07 }, 5.05)
-      x.add(() => {
-        gsap.set([a, v], { clearProps: "width,height" })
-      }, 5.6)
-      x.to({}, { duration: 3.6 })
-      x.to([c, a, v], { autoAlpha: 0, y: -18, filter: "blur(8px)", duration: 0.5, stagger: 0.07, ease: "power2.in" })
-      tl.current = x
-    }, w)
-    return () => {
-      ctx.revert()
-      tl.current = null
-    }
-  }, [i, reduced, n, s.alert, s.reply, s.voice])
-
-  React.useEffect(() => {
-    const x = tl.current
-    if (!x) return
-    if (hover || !visible) x.pause()
-    else x.resume()
-  }, [hover, visible, i, reduced])
-
-  React.useEffect(() => {
-    if (liveCalls == null || reduced || !visible) return
-    const id = window.setInterval(() => setLive((v) => Math.max(0, v + Math.round(Math.random() * 15 - 4))), 1400)
-    return () => window.clearInterval(id)
-  }, [liveCalls, reduced, visible])
-
-  return (
-    <div className="cnl-chat" ref={wrap} onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)} data-chat="">
-      {liveCalls != null ? (
-        <p className="cnl-live" aria-label={live.toLocaleString("id-ID") + " sesi simulasi aktif"}>
-          <b>{live.toLocaleString("id-ID")}</b> simulasi aktif
-        </p>
-      ) : null}
-      <div className="cnl-b cnl-b-alert" ref={alert} data-depth="1.4">
-        <span className="cnl-b-dot" aria-hidden="true" />
-        <p>{s.alert}</p>
-      </div>
-      <div className="cnl-b cnl-b-agent" ref={agent} data-depth="0.8">
-        <div className="cnl-typing" ref={typing} aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
-        <div className="cnl-b-in" ref={body}>
-          <span className="cnl-b-dot" aria-hidden="true" />
-          <div>
-            <p className="cnl-b-text">
-              <Words text={s.reply} />
-            </p>
-            {s.replyLink ? (
-              <a className="cnl-b-link" data-link="" href={s.replyLink.href || "#"} onClick={(e) => onNav(s.replyLink ? s.replyLink.href : undefined, e)}>
-                {s.replyLink.label}
-              </a>
-            ) : null}
-          </div>
-        </div>
-      </div>
-      <div className="cnl-voice" ref={voice} data-depth="0.4">
-        <span className="cnl-eq" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
-        <span>
-          <Words text={s.voice} />
-        </span>
-      </div>
-      <p className="cnl-powered">
-        Didukung oleh <Mark size={14} />
-        <b>{brand}</b>
-      </p>
-      {n > 1 ? (
-        <div className="cnl-scenes" role="group" aria-label="Skenario UMKM">
-          {scenarios.map((sc, k) => (
-            <button key={sc.label + k} className="cnl-scene" aria-pressed={k === i} onClick={() => setI(k)}>
-              {sc.label}
-              <i aria-hidden="true" />
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 function Hero({
   announcement,
   title,
   subtitle,
   primary,
-  onPrimary,
-  image,
-  tones,
-  height,
-  scenarios,
-  brand,
   reduced,
-  liveCalls,
   onNav,
 }: {
   announcement: CnlLink | null
   title: string
   subtitle: string
   primary: CnlLink
-  onPrimary: () => void
-  image?: string
-  tones: string[]
-  height: string
-  scenarios: CnlScenario[]
-  brand: string
   reduced: boolean
-  liveCalls: number | null
   onNav: (href: string | undefined, e?: React.MouseEvent) => void
 }) {
   const lines = splitTitle(title)
@@ -1652,19 +1327,12 @@ function Hero({
             label={primary.label}
             href={primary.href}
             reduced={reduced}
-            onClick={(e) => {
-              if (!primary.href) {
-                e.preventDefault()
-                onPrimary()
-              } else onNav(primary.href, e)
-            }}
+            onClick={(e) => onNav(primary.href, e)}
           />
         </div>
       </div>
       <div className="cnl-hero-stage" data-hero-stage="">
-        <Vista className="cnl-hero-vista" src={image} tones={tones} eager style={{ height: "clamp(460px, calc(" + height + " * 0.66), 860px)" }}>
-          <HeroChat scenarios={scenarios} brand={brand} reduced={reduced} liveCalls={liveCalls} onNav={onNav} />
-        </Vista>
+        <DashboardEmbed />
       </div>
     </section>
   )
@@ -2572,23 +2240,7 @@ function Quotes({ kicker, items }: { kicker?: string; items: CnlQuote[] }) {
 
 /* ------------------------------------------------------------------ cta */
 
-function Cta({ data, image, tones, onSubscribe, onTalk, reduced }: { data: NonNullable<CairnAgentsLandingProps["cta"]>; image?: string; tones: string[]; onSubscribe?: (email: string) => unknown; onTalk: () => void; reduced: boolean }) {
-  const [email, setEmail] = React.useState("")
-  const [state, setState] = React.useState("idle")
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!isEmail(email)) {
-      setState("error")
-      return
-    }
-    setState("busy")
-    try {
-      if (onSubscribe) await onSubscribe(email.trim())
-      setState("sent")
-    } catch {
-      setState("failed")
-    }
-  }
+function Cta({ data, image, tones, reduced }: { data: NonNullable<CairnAgentsLandingProps["cta"]>; image?: string; tones: string[]; reduced: boolean }) {
   const lines = splitTitle(data.title)
   return (
     <section className="cnl-cta" data-sec="talk">
@@ -2609,47 +2261,16 @@ function Cta({ data, image, tones, onSubscribe, onTalk, reduced }: { data: NonNu
               {data.text}
             </p>
           ) : null}
-          {state === "sent" ? (
-            <div className="cnl-sent" role="status">
-              <Icon name="check" size={16} stroke={2.2} />
-              <span>Simulasi formulir demo lokal (tidak ada data dikirim ke server).</span>
-              <a href="/preview" style={{ fontWeight: 600, color: "var(--cnl-agent)", textDecoration: "underline", textUnderlineOffset: 3 }}>
-                Buka Preview
-              </a>
+          {data.action || data.secondary ? (
+            <div className="cnl-cta-actions" data-reveal="">
+              {data.action ? <Pill label={data.action.label} href={data.action.href} tone="light" reduced={reduced} /> : null}
+              {data.secondary ? (
+                <a className="cnl-cta-link" href={data.secondary.href || "#"}>
+                  {data.secondary.label}
+                </a>
+              ) : null}
             </div>
-          ) : (
-            <>
-              <form className={"cnl-form" + (state === "error" ? " is-error" : "")} onSubmit={submit} noValidate data-reveal="">
-                <label className="cnl-sr" htmlFor="cnl-cta-email">
-                  Email usaha
-                </label>
-                <input
-                  id="cnl-cta-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="nama@usahaanda.id"
-                  value={email}
-                  aria-invalid={state === "error"}
-                  aria-describedby="cnl-cta-msg"
-                  onChange={(e) => {
-                    setEmail(e.target.value)
-                    if (state === "error" || state === "failed") setState("idle")
-                  }}
-                />
-                <Pill label={state === "busy" ? "Memproses…" : data.action || "Jadwalkan Demo"} type="submit" tone="light" disabled={state === "busy"} reduced={reduced} />
-              </form>
-              <p className="cnl-form-msg" id="cnl-cta-msg" aria-live="polite">
-                {state === "error" ? "Format email belum valid." : state === "failed" ? "Gagal memproses simulasi. Coba lagi sebentar." : (
-                  <>
-                    Ingin menjadwalkan uji coba langsung?{" "}
-                    <button style={{ textDecoration: "underline", textUnderlineOffset: 3 }} onClick={onTalk} type="button">
-                      Atur jadwal demo
-                    </button>
-                  </>
-                )}
-              </p>
-            </>
-          )}
+          ) : null}
           {data.assurances && data.assurances.length ? (
             <ul className="cnl-assure">
               {data.assurances.map((a) => (
@@ -2678,7 +2299,7 @@ function Footer({ brand, logo, data, onNav }: { brand: string; logo?: React.Reac
             <span>{brand}</span>
           </span>
           {data.tagline ? <p>{data.tagline}</p> : null}
-          <span className="cnl-status">Preview & kalkulator siap</span>
+          <span className="cnl-status">Demo & kalkulator siap</span>
         </div>
         {(data.columns || []).map((c) => (
           <div key={c.title} className="cnl-foot-col">
@@ -2706,139 +2327,9 @@ function Footer({ brand, logo, data, onNav }: { brand: string; logo?: React.Reac
         <nav aria-label="Informasi">
           <a href="#perbandingan" onClick={(e) => onNav("#perbandingan", e)}>Guardrail</a>
           <a href="#product" onClick={(e) => onNav("#product", e)}>Alur Kerja</a>
-          <a href="/preview">Preview Publik</a>
         </nav>
       </div>
     </footer>
-  )
-}
-
-/* ------------------------------------------------------------------ dialog */
-
-function TalkDialog({ brand, volumes, onClose, onTalk }: { brand: string; volumes: string[]; onClose: () => void; onTalk?: (d: CnlTalkRequest) => unknown }) {
-  const [f, setF] = React.useState({ name: "", email: "", company: "", volume: volumes[1] || volumes[0] || "", message: "" })
-  const [tried, setTried] = React.useState(false)
-  const [state, setState] = React.useState("idle")
-  const box = React.useRef(null as HTMLDivElement | null)
-  const opener = React.useRef(null as HTMLElement | null)
-
-  React.useEffect(() => {
-    opener.current = document.activeElement as HTMLElement | null
-    const first = box.current && (box.current.querySelector("input") as HTMLInputElement | null)
-    if (first) first.focus()
-    return () => {
-      if (opener.current && opener.current.focus) opener.current.focus()
-    }
-  }, [])
-
-  const key = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.stopPropagation()
-      onClose()
-    }
-    if (e.key === "Tab" && box.current) {
-      const els = Array.from(box.current.querySelectorAll("button,input,textarea,a[href]")).filter((x) => !(x as HTMLButtonElement).disabled) as HTMLElement[]
-      if (!els.length) return
-      const a = els[0]
-      const z = els[els.length - 1]
-      if (e.shiftKey && document.activeElement === a) {
-        e.preventDefault()
-        z.focus()
-      } else if (!e.shiftKey && document.activeElement === z) {
-        e.preventDefault()
-        a.focus()
-      }
-    }
-  }
-  const bad = { name: !f.name.trim(), email: !isEmail(f.email), company: !f.company.trim() }
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setTried(true)
-    if (bad.name || bad.email || bad.company) return
-    setState("busy")
-    try {
-      if (onTalk) await onTalk({ ...f, email: f.email.trim() })
-      setState("sent")
-    } catch {
-      setState("failed")
-    }
-  }
-  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF((x) => ({ ...x, [k]: e.target.value }))
-
-  return (
-    <div className="cnl-dialog" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={key}>
-      <div className="cnl-dialog-box" ref={box} role="dialog" aria-modal="true" aria-labelledby="cnl-dlg-t">
-        <button className="cnl-dialog-close" aria-label="Tutup" onClick={onClose}>
-          <Icon name="x" size={16} />
-        </button>
-        {state === "sent" ? (
-          <div className="cnl-done" role="status">
-            <i>
-              <Icon name="check" size={22} stroke={2.4} />
-            </i>
-            <h2 id="cnl-dlg-t">Simulasi demo siap, {f.name.trim().split(" ")[0]}.</h2>
-            <p>
-              Ini adalah simulasi formulir demo lokal: tidak ada data yang dikirim atau disimpan ke server. Buka Preview Publik untuk melihat alur {brand} secara langsung.
-            </p>
-            <div style={{ marginTop: 20, display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
-              <Pill label="Buka Preview Publik" href="/preview" />
-              <button
-                type="button"
-                onClick={onClose}
-                style={{
-                  height: 34,
-                  padding: "0 16px",
-                  borderRadius: 999,
-                  border: "1px solid var(--cnl-card-line)",
-                  fontSize: 13.5,
-                  fontWeight: 500,
-                }}
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={submit} noValidate>
-            <h2 id="cnl-dlg-t">Jadwalkan Uji Coba</h2>
-            <p style={{ marginTop: 8, fontSize: 13.5, color: "var(--cnl-card-mute)", lineHeight: 1.6 }}>Simulasi formulir demo lokal untuk memilih preset F&B atau ritel (tidak ada data dikirim ke server).</p>
-            <div className="cnl-fields">
-              <label className={"cnl-field" + (tried && bad.name ? " is-bad" : "")}>
-                Nama
-                <input value={f.name} onChange={set("name")} autoComplete="name" aria-invalid={tried && bad.name} />
-              </label>
-              <label className={"cnl-field" + (tried && bad.company ? " is-bad" : "")}>
-                Nama Usaha / Outlet
-                <input value={f.company} onChange={set("company")} autoComplete="organization" aria-invalid={tried && bad.company} />
-              </label>
-              <label className={"cnl-field is-wide" + (tried && bad.email ? " is-bad" : "")}>
-                Email
-                <input type="email" value={f.email} onChange={set("email")} autoComplete="email" aria-invalid={tried && bad.email} />
-                {tried && bad.email ? <em>Masukkan alamat email valid seperti nama@usahaanda.id</em> : null}
-              </label>
-              <div className="cnl-field is-wide">
-                <span id="cnl-vol-l">Skala paket promo / bulan</span>
-                <div className="cnl-vol" role="radiogroup" aria-labelledby="cnl-vol-l">
-                  {volumes.map((v) => (
-                    <button key={v} type="button" role="radio" aria-checked={f.volume === v} onClick={() => setF((x) => ({ ...x, volume: v }))}>
-                      {v}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label className="cnl-field is-wide">
-                Catatan kebutuhan
-                <textarea value={f.message} onChange={set("message")} placeholder="Contoh: kedai kopi 2 outlet, fokus promo akhir pekan dan kontrol stok bahan…" />
-              </label>
-            </div>
-            <div className="cnl-dialog-foot">
-              <small>{state === "failed" ? "Gagal memproses simulasi. Coba lagi." : "Simulasi lokal · tidak ada data dikirim ke server."}</small>
-              <Pill label={state === "busy" ? "Memproses…" : "Kirim Simulasi"} type="submit" disabled={state === "busy"} />
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
   )
 }
 
@@ -2848,14 +2339,12 @@ export default function CairnAgentsLanding({
   brand = "AI Headquarters",
   logo,
   nav = DEFAULT_NAV,
-  login = { label: "Preview Publik", href: "/preview" },
-  action = { label: "Jadwalkan Demo" },
-  announcement = { label: "Tech League 2026 · Agen AI UMKM", href: "/preview" },
+  login = { label: "Masuk", href: "/login" },
+  action = { label: "Daftar", href: "/login" },
+  announcement = { label: "Tech League 2026 · Agen AI UMKM", href: "#product" },
   title = "Ruang kerja agen AI\nuntuk promo & stok UMKM.",
   subtitle = "Ubah rencana promo menjadi harga aman margin, cek stok dan draf PO dengan persetujuan pemilik.",
-  primaryAction = { label: "Jadwalkan Demo" },
-  scenarios = DEFAULT_SCENARIOS,
-  liveCalls = 1284,
+  primaryAction = { label: "Coba Demo", href: "/dashboard" },
   logosLabel = "Preset demo & jenis UMKM yang didukung arsitektur",
   logos = DEFAULT_LOGOS as CnlLogo[],
   canvas = DEFAULT_CANVAS as CnlCanvas,
@@ -2870,10 +2359,6 @@ export default function CairnAgentsLanding({
   images,
   palette = "fog",
   scheme = "auto",
-  height = "100svh",
-  volumes = DEFAULT_VOLUMES,
-  onTalk,
-  onSubscribe,
   className,
   style,
 }: CairnAgentsLandingProps) {
@@ -2881,7 +2366,6 @@ export default function CairnAgentsLanding({
   const img = { ...DEFAULT_IMAGES, ...(images || {}) }
   const reduced = useReduced()
   const rootRef = React.useRef(null as HTMLDivElement | null)
-  const [talk, setTalk] = React.useState(false)
 
   const go = React.useCallback(
     (href: string | undefined, e?: React.MouseEvent) => {
@@ -2898,15 +2382,6 @@ export default function CairnAgentsLanding({
   useIso(() => {
     const r = rootRef.current
     if (!r) return
-    const absTop = (el: HTMLElement) => {
-      let y = 0
-      let n: HTMLElement | null = el
-      while (n) {
-        y += n.offsetTop
-        n = n.offsetParent as HTMLElement | null
-      }
-      return y
-    }
     const ctx = gsap.context(() => {
       const mm = gsap.matchMedia()
       mm.add("(prefers-reduced-motion: no-preference)", () => {
@@ -2917,40 +2392,12 @@ export default function CairnAgentsLanding({
           .from(q(".cnl-nav"), { y: -24, autoAlpha: 0, duration: 1, clearProps: "transform,opacity,visibility" })
           .from(q("[data-line]"), { yPercent: 115, rotate: 2.5, duration: 1.3, stagger: 0.1 }, 0.1)
           .from(q(".cnl-hero-copy [data-intro]"), { y: 18, autoAlpha: 0, duration: 1.1, stagger: 0.08 }, 0.3)
-          .from(q("[data-hero-stage]"), { y: 110, autoAlpha: 0, scale: 0.94, duration: 1.6 }, 0.35)
-
-        // the hero window opens to full bleed as you scroll to it
-        const hv = r.querySelector(".cnl-hero-vista") as HTMLElement | null
-        if (hv) {
-          const st = { start: 0, end: () => Math.max(220, absTop(hv) - window.innerHeight * 0.08), scrub: 0.6 }
-          gsap.to(hv, { "--cnl-in": "0px", "--cnl-r": "0px", ease: "none", scrollTrigger: st })
-          gsap.fromTo(hv.querySelector("[data-vista-media]"), { scale: 1.16 }, { scale: 1, ease: "none", scrollTrigger: st })
-          gsap.to(hv.querySelector("[data-chat]"), { y: -50, ease: "none", scrollTrigger: { trigger: hv, start: "top 40%", end: "bottom top", scrub: true } })
-          // a little depth under the pointer
-          const drift = hv.querySelector("[data-vista-drift]")
-          const xTo = gsap.quickTo(drift, "x", { duration: 1.2, ease: "power3.out" })
-          const yTo = gsap.quickTo(drift, "y", { duration: 1.2, ease: "power3.out" })
-          const bubbles = Array.from(hv.querySelectorAll("[data-depth]")) as HTMLElement[]
-          const move = (e: PointerEvent) => {
-            if (e.pointerType !== "mouse") return
-            const b = hv.getBoundingClientRect()
-            const nx = (e.clientX - b.left) / b.width - 0.5
-            const ny = (e.clientY - b.top) / b.height - 0.5
-            xTo(nx * -26)
-            yTo(ny * -16)
-            bubbles.forEach((el) => {
-              const d = Number(el.dataset.depth || 1)
-              gsap.to(el, { xPercent: nx * d * 3, yPercent: ny * d * 4, duration: 1, ease: "power3.out", overwrite: "auto" })
-            })
-          }
-          hv.addEventListener("pointermove", move)
-          return () => hv.removeEventListener("pointermove", move)
-        }
+          // the live demo only fades up once; no scroll scrub or pointer parallax moves its controls
+          .from(q("[data-hero-stage]"), { y: 24, autoAlpha: 0, duration: 0.8, clearProps: "transform,opacity,visibility" }, 0.3)
       })
       mm.add("(prefers-reduced-motion: no-preference)", () => {
         // every other window opens out of a smaller frame and drifts as it passes
         ;(Array.from(r.querySelectorAll(".cnl-vista")) as HTMLElement[])
-          .filter((v) => !v.classList.contains("cnl-hero-vista"))
           .forEach((v) => {
             const pc = v.closest(".cnl-canvas-pin") as HTMLElement | null
             const big = v.classList.contains("cnl-cta-vista")
@@ -2999,23 +2446,16 @@ export default function CairnAgentsLanding({
   } as React.CSSProperties
 
   return (
-    <div ref={rootRef} className={"cnl-root" + (className ? " " + className : "")} data-scheme={scheme} style={vars}>
+    <div ref={rootRef} className={"cnl-root hq-jakarta" + (className ? " " + className : "")} data-scheme={scheme} style={vars}>
       <style>{CNL_CSS}</style>
-      <Nav brand={brand} logo={logo} nav={nav} login={login} action={action} onAction={() => setTalk(true)} onNav={go} reduced={reduced} />
+      <Nav brand={brand} logo={logo} nav={nav} login={login} action={action} onNav={go} reduced={reduced} />
       <main>
         <Hero
           announcement={announcement}
           title={title}
           subtitle={subtitle}
           primary={primaryAction}
-          onPrimary={() => setTalk(true)}
-          image={img.hero}
-          tones={pal.ridges}
-          height={height}
-          scenarios={scenarios.length ? scenarios : DEFAULT_SCENARIOS}
-          brand={brand}
           reduced={reduced}
-          liveCalls={liveCalls}
           onNav={go}
         />
         {logos && logos.length ? <Logos logos={logos} label={logosLabel} /> : null}
@@ -3025,10 +2465,9 @@ export default function CairnAgentsLanding({
         {stats && stats.items.length ? <Stats kicker={stats.kicker} title={stats.title} items={stats.items} reduced={reduced} /> : null}
         {quotes && quotes.items.length ? <Quotes kicker={quotes.kicker} items={quotes.items} /> : null}
         {afterStatsSlot}
-        {cta ? <Cta data={cta} image={img.cta} tones={pal.ridges} onSubscribe={onSubscribe} onTalk={() => setTalk(true)} reduced={reduced} /> : null}
+        {cta ? <Cta data={cta} image={img.cta} tones={pal.ridges} reduced={reduced} /> : null}
       </main>
       {footer ? <Footer brand={brand} logo={logo} data={footer} onNav={go} /> : null}
-      {talk ? <TalkDialog brand={brand} volumes={volumes} onClose={() => setTalk(false)} onTalk={onTalk} /> : null}
     </div>
   )
 }

@@ -1,12 +1,7 @@
 import type { Metadata } from "next";
-import {
-  IBM_Plex_Serif,
-  Instrument_Serif,
-  Inter,
-  JetBrains_Mono,
-  Manrope,
-} from "next/font/google";
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { FRAME_REDIRECT_SCRIPT, FrameGuard } from "@/components/FrameGuard";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -14,11 +9,11 @@ const inter = Inter({
   weight: ["400", "500", "600", "700"],
 });
 
-const instrumentSerif = Instrument_Serif({
-  variable: "--font-instrument-serif",
+// Landing type; the dashboard keeps Inter and JetBrains Mono.
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
   subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
+  weight: ["400", "500", "600", "700", "800"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -27,18 +22,6 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600"],
 });
 
-// Fonts of the three ported showcase sections (ProductShowcaseSections / nalarx-sections.css).
-const nxManrope = Manrope({
-  variable: "--font-nx-manrope",
-  subsets: ["latin"],
-});
-
-const nxPlexSerif = IBM_Plex_Serif({
-  variable: "--font-nx-plex",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
-  style: ["normal", "italic"],
-});
 
 export const metadata: Metadata = {
   title: "AI Headquarters | Ruang Kerja Agen AI End-to-End untuk UMKM",
@@ -61,10 +44,13 @@ export default function RootLayout({
   return (
     <html
       lang="id"
-      className={`${inter.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} ${nxManrope.variable} ${nxPlexSerif.variable} h-full scroll-smooth antialiased`}
+      className={`${inter.variable} ${jakarta.variable} ${jetbrainsMono.variable} h-full scroll-smooth antialiased`}
     >
-      <body className="min-h-full bg-[var(--hq-bg)] text-[var(--hq-ink)] font-sans selection:bg-[var(--hq-agent)] selection:text-white">
-        {children}
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: FRAME_REDIRECT_SCRIPT }} />
+      </head>
+      <body className="min-h-full bg-[var(--hq-bg)] text-[var(--hq-ink)] font-sans">
+        <FrameGuard>{children}</FrameGuard>
       </body>
     </html>
   );

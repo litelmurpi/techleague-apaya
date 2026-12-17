@@ -4,11 +4,11 @@
  */
 import { Pointer, Stage, Stop, type Scene } from "./stage-player";
 
-const label = (chip: Element | null) => chip?.querySelector<HTMLElement>(".nx-chip-label") ?? null;
+const EASE = "cubic-bezier(.16,1,.3,1)";
 
 function typingBubble(s: Stage, before: Element | null, parent: Element) {
   const dots = document.createElement("div");
-  dots.className = "nx-typing";
+  dots.className = "ob-typing";
   dots.setAttribute("aria-hidden", "true");
   dots.innerHTML = "<i></i><i></i><i></i>";
   parent.insertBefore(dots, before);
@@ -16,9 +16,9 @@ function typingBubble(s: Stage, before: Element | null, parent: Element) {
   return dots;
 }
 
-/* ---------- section 1: cards replay their cascade while on screen ---------- */
+/* ---------- section 1: each sheet replays its cascade while on screen ---------- */
 
-/** Re-arms every [data-on] block of a section-1 card (workers posts, vault log, 4-step flow). */
+/** Re-arms every [data-on] block of a sheet (data rows, agent posts, approval steps). */
 export const pillarReplay: Scene = async (s) => {
   await s.wait(7000);
   const blocks = s.qa<HTMLElement>('[data-on="true"]');
@@ -30,78 +30,71 @@ export const pillarReplay: Scene = async (s) => {
 
 /* ---------- section 2: a thread plays message by message ---------- */
 
-const THREAD_AT = [0, 650, 1500, 2400, 3200];
-
-/** Plays the open tab's chat one message at a time; resolves when the thread is complete. */
+/** Plays the open tab's thread one row at a time, typing dots before each agent reply. */
 export async function playThread(s: Stage) {
-  const sc = s.q<HTMLElement>(".gl-wa-chat .overflow-y-auto");
+  const sc = s.q<HTMLElement>(".ob-thread");
   if (!sc) return;
   const rows = Array.from(sc.children) as HTMLElement[];
   s.hide(...rows);
   const toBottom = () => sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
-  let t = 0;
-  for (let i = 0; i < rows.length; i++) {
-    const at = THREAD_AT[i] ?? THREAD_AT[THREAD_AT.length - 1] + (i - THREAD_AT.length + 1) * 850;
-    const fromUser = i === 0 || rows[i].classList.contains("justify-end");
-    if (!fromUser && at - t > 500) {
-      await s.wait(at - t - 480);
-      const dots = typingBubble(s, rows[i], sc);
+  await s.wait(300);
+  for (const row of rows) {
+    const me = row.classList.contains("is-me");
+    const sys = row.classList.contains("is-sys");
+    if (!me && !sys) {
+      const dots = typingBubble(s, row, sc);
       toBottom();
-      await s.wait(480);
+      await s.wait(700);
       dots.remove();
     } else {
-      await s.wait(Math.max(0, at - t));
+      await s.wait(sys ? 380 : 650);
     }
-    t = at;
-    s.show(rows[i], { y: 10, x: fromUser ? 6 : -6, ms: 380 });
+    s.show(row, { y: 10, x: me ? 6 : 0, ms: 380 });
     toBottom();
+    await s.wait(sys ? 250 : 450);
   }
 }
 
 /* ---------- section 3: gallery stages ---------- */
 
-/** Cards 01 and 07: the feed streams in newest-first, then the pointer approves a pending item. */
+/** Cards 01 and 07: the newest rows stream in, then the pointer approves the pending item. */
 function feedScene(approved: string): Scene {
   return async (s) => {
-    const feed = s.q(".st-ag-feed");
+    const feed = s.q(".ob-feed");
     if (!feed) return;
-    const items = Array.from(feed.children) as HTMLElement[];
-    const fresh = items.slice(0, 3);
+    const fresh = (Array.from(feed.children) as HTMLElement[]).slice(0, 3);
     s.hide(...fresh);
     await s.wait(700);
     for (let i = fresh.length - 1; i >= 0; i--) {
       s.show(fresh[i], { y: -12, scale: 0.97, ms: 520 });
-      await s.wait(1300);
+      await s.wait(1200);
     }
-    const chip = feed.querySelector<HTMLElement>('.st-pill[data-tone="warn"]');
-    if (!chip) return;
+    const pill = feed.querySelector<HTMLElement>('.ob-pill[data-tone="warn"]');
+    if (!pill) return;
     const ptr = new Pointer(s);
     await ptr.enter(0.9, 0.95);
-    await ptr.moveTo(chip);
+    await ptr.moveTo(pill);
     await s.wait(250);
-    await ptr.click(chip);
-    s.m.attr(chip, "data-tone", "ok");
-    s.m.attr(chip, "title", approved);
-    const l = label(chip);
-    if (l) s.m.text(l, approved);
-    s.animate(chip, [{ transform: "scale(.86)" }, { transform: "scale(1.06)" }, { transform: "none" }], { duration: 420 });
+    await ptr.click(pill);
+    s.m.attr(pill, "data-tone", "ok");
+    s.m.text(pill, approved);
+    s.animate(pill, [{ transform: "scale(.86)" }, { transform: "scale(1.06)" }, { transform: "none" }], { duration: 420 });
     await s.wait(900);
     await ptr.leave();
     await s.wait(2200);
   };
 }
 
-/** Card 02: the question is typed and sent, the agent trace runs, the answer fills in. */
+/** Card 02: the question is typed and sent, the trace counts up, the answer fills in. */
 const chatScene: Scene = async (s) => {
-  const ta = s.q<HTMLTextAreaElement>("textarea");
-  const send = s.q(".nx-composer-send");
-  const [ask, answer] = s.qa(".nx-message-scroller-message");
+  const ta = s.q<HTMLTextAreaElement>(".ob-composer textarea");
+  const send = s.q(".ob-send");
+  const [ask, answer] = s.qa(".ob-msg");
   if (!ask || !answer) return;
   const question = ask.textContent?.trim() ?? "";
-  const settled = s.q(".nx-trace-settled", answer);
-  const time = s.q(".nx-trace-time", answer);
-  const md = s.q(".nx-md-next", answer);
-  const parts = md ? (Array.from(md.children) as HTMLElement[]) : [];
+  const state = s.q(".ob-trace-state", answer);
+  const time = s.q(".ob-trace-time", answer);
+  const parts = s.qa(".ob-answer-body > *", answer);
   const rows = s.qa("tbody tr", answer);
   s.hide(ask, answer);
   const ptr = new Pointer(s);
@@ -117,181 +110,172 @@ const chatScene: Scene = async (s) => {
   s.show(ask, { y: 12, x: 6 });
   await ptr.leave();
   await s.wait(500);
-  const settledText = settled?.textContent ?? "";
-  if (settled) s.m.text(settled, "Menjalankan…");
-  if (time) s.m.text(time, "· 0s");
+  const done = state?.textContent ?? "";
+  if (state) s.m.text(state, "Menjalankan…");
+  if (time) s.m.text(time, "0 dtk");
   parts.forEach((p) => s.fade(p));
   rows.forEach((r) => s.fade(r));
-  s.show(answer, { y: 10, x: -6 });
+  s.show(answer, { y: 10 });
   for (let sec = 1; sec <= 4; sec++) {
     await s.wait(520);
-    if (time) time.textContent = `· ${sec}s`;
+    if (time) time.textContent = `${sec} dtk`;
   }
-  if (settled) settled.textContent = settledText;
+  if (state) state.textContent = done;
   for (const p of parts) {
     s.show(p, { y: 6, ms: 380 });
     await s.wait(420);
   }
   for (const r of rows) {
-    s.show(r, { y: 4, x: -4, ms: 300 });
+    s.show(r, { y: 4, ms: 300 });
     await s.wait(220);
   }
   await s.wait(3200);
 };
 
-/** Card 03: the pointer reloads the evaluation; KPIs and charts rebuild in turn. */
+/** Card 03: the pointer reloads the evaluation; tiles, the line and the bars rebuild in turn. */
 const dashScene: Scene = async (s) => {
-  const refresh = s.q(".fd-refresh");
-  const cards = s.qa(".fd-card");
+  const refresh = s.q(".ob-refresh");
+  const label = s.q(".ob-refresh span");
+  const tiles = s.qa(".ob-kpi, .ob-panel");
   const ptr = new Pointer(s);
   await s.wait(600);
   await ptr.enter(0.85, 0.9);
   await ptr.moveTo(refresh);
   await ptr.click(refresh);
-  const prev = refresh?.textContent ?? "";
-  if (refresh) s.m.text(refresh, "Memuat…");
-  cards.forEach((c) => s.fade(c));
+  const prev = label?.textContent ?? "";
+  if (label) s.m.text(label, "Memuat…");
+  tiles.forEach((c) => s.fade(c));
   await s.wait(450);
-  if (refresh) refresh.textContent = prev;
-  cards.forEach((c, i) => {
+  if (label) label.textContent = prev;
+  tiles.forEach((c, i) => {
     s.m.style(c, { opacity: "" });
     s.animate(c, [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], {
       duration: 520,
       delay: i * 90,
-      easing: "cubic-bezier(.16,1,.3,1)",
+      easing: EASE,
       fill: "backwards",
     });
   });
-  for (const line of s.qa<SVGGeometryElement>(".fd-plot svg path")) {
-    let len = 0;
-    try {
-      len = line.getTotalLength();
-    } catch {
-      continue;
-    }
-    if (!len) continue;
+  for (const line of s.qa<SVGGeometryElement>(".ob-chart .ob-line")) {
+    const len = line.getTotalLength();
     s.animate(line, [{ strokeDasharray: `${len}`, strokeDashoffset: `${len}` }, { strokeDasharray: `${len}`, strokeDashoffset: "0" }], {
       duration: 1100,
       delay: 300,
-      easing: "cubic-bezier(.16,1,.3,1)",
+      easing: EASE,
       fill: "backwards",
     });
   }
-  s.qa(".fd-regions i").forEach((bar, i) =>
-    s.animate(bar, [{ transform: "scaleX(0)", transformOrigin: "0 50%" }, { transform: "none", transformOrigin: "0 50%" }], {
-      duration: 700,
-      delay: 500 + i * 80,
-      easing: "cubic-bezier(.16,1,.3,1)",
-      fill: "backwards",
-    }),
+  s.qa(".ob-bars i").forEach((bar, i) =>
+    s.animate(bar, [{ transform: "scaleX(0)" }, { transform: "none" }], { duration: 700, delay: 500 + i * 80, easing: EASE, fill: "backwards" }),
   );
   await s.wait(1500);
-  for (const kpi of s.qa(".fd-kpi").slice(1, 4)) {
+  for (const kpi of s.qa(".ob-kpi").slice(0, 3)) {
     await ptr.moveTo(kpi, 0.5, 0.45);
-    s.m.style(kpi, { "box-shadow": "0 0 0 1.5px var(--line-strong, rgba(0,0,0,.25))", transition: "box-shadow .25s ease" });
+    s.m.cls(kpi, "is-hot", true);
     await s.wait(700);
-    kpi.style.boxShadow = "";
+    kpi.classList.remove("is-hot");
   }
   await ptr.leave();
   await s.wait(1800);
 };
 
-/** Card 04: the agent cursor writes the seven blocks of the summary into the document. */
+/** Card 04: the agent cursor writes the summary blocks into the document, then the poster lands. */
 const docScene: Scene = async (s) => {
-  const cursor = s.q(".agent-cursor");
+  const cursor = s.q(".ob-cursor");
   const space = cursor?.offsetParent as HTMLElement | null;
-  const blocks = s.qa('.doc-page [data-block-id^="n"]');
-  const status = s.q(".nx-doc-status span:last-child");
-  const added = s.qa("span").find((el) => /blok ditambahkan$/.test(el.textContent ?? ""));
-  const addedRow = added?.parentElement ?? null;
+  const blocks = s.qa(".ob-doc [data-block]");
+  const status = s.q(".ob-doc-status");
+  const added = s.q(".ob-doc-added");
+  const poster = s.q(".ob-poster");
   if (!cursor || !space || !blocks.length) return;
   s.hide(...blocks);
-  s.hide(addedRow);
+  s.hide(added);
+  s.fade(poster);
   const statusText = status?.textContent ?? "";
   const put = (el: Element, fx = 1, fy = 0, h?: number) => {
     const p = Stage.pointIn(space, el, fx, fy);
-    const height = h ?? Math.min(28, Math.max(16, el.getBoundingClientRect().height / (Stage.scaleOf(space) || 1)));
+    const height = h ?? Math.min(26, Math.max(16, el.getBoundingClientRect().height / (Stage.scaleOf(space) || 1)));
     s.m.style(cursor, { transform: `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`, height: `${height.toFixed(0)}px` });
   };
   await s.wait(500);
-  const title = s.q(".doc-page .doc-title");
+  const title = s.q(".ob-doc h4");
   if (title) put(title, 1, 0.15);
   s.m.cls(cursor, "is-on", true);
   if (status) s.m.text(status, "Mengedit…");
   await s.wait(700);
   for (const b of blocks) {
-    s.m.style(b, { display: "" });
-    s.m.cls(b, "agent-editing", true);
     s.show(b, { y: 6, scale: 1, ms: 360 });
-    if (b.tagName === "P" && b.children.length === 0) {
+    if (b.tagName === "P") {
       const full = b.textContent ?? "";
-      cursor.classList.add("is-typing");
       for (let i = 0; i <= full.length; i += 6) {
         s.m.text(b, full.slice(0, i));
         put(b, 1, 1, 18);
-        await s.wait(30);
+        await s.wait(28);
       }
       s.m.text(b, full);
-      cursor.classList.remove("is-typing");
     } else {
       put(b, 1, 0.1);
-      await s.wait(620);
+      await s.wait(560);
     }
-    put(b, 1, 0.1);
-    b.classList.remove("agent-editing");
   }
   s.m.cls(cursor, "is-on", false);
   if (status) status.textContent = statusText;
-  s.show(addedRow, { y: 8 });
+  s.show(added, { y: 8 });
+  if (poster) {
+    s.m.style(poster, { opacity: "" });
+    s.animate(poster, [{ opacity: 0, transform: "translateY(14px) rotate(-2deg) scale(.96)" }, { opacity: 1, transform: "none" }], {
+      duration: 640,
+      easing: EASE,
+    });
+  }
   await s.wait(3200);
 };
 
-/** Card 05: list -> detail drawer -> run -> notification toasts. */
-const autoScene: Scene = async (s) => {
-  const list = s.q(".st-auto-list");
-  const detail = s.q(".st-auto-detail");
-  const notes = s.qa(".st-note");
-  if (!list || !detail) return;
-  s.m.style(list, { opacity: "1", transform: "none" });
-  s.m.style(detail, { opacity: "0", transform: "translateX(24px)" });
-  s.hide(...notes);
+/** Card 05: Trigger Now lights the workflow node by node, then the findings land in Inbox. */
+const flowScene: Scene = async (s) => {
+  const trigger = s.q(".ob-trigger-now");
+  const nodes = s.qa(".ob-node[data-step]");
+  const wires = s.qa(".ob-wire");
+  const toasts = s.qa(".ob-toast");
+  if (!trigger || !nodes.length) return;
+  s.hide(...toasts);
+  nodes.forEach((n) => s.m.attr(n, "data-state", "idle"));
+  wires.forEach((w) => s.m.cls(w, "is-live", false));
   const ptr = new Pointer(s);
   await s.wait(700);
-  await ptr.enter(0.8, 0.9);
-  const row = s.qa("[title]", list).find((el) => el.getAttribute("title") === "Cek stok harian") ?? null;
-  await ptr.moveTo(row, 0.3, 0.5);
-  await ptr.click(row?.closest("div") ?? row);
-  list.style.opacity = "0";
-  list.style.transform = "scale(0.98)";
-  detail.style.opacity = "1";
-  detail.style.transform = "none";
-  await s.wait(900);
-  const run = s.q(".nx-btn.accent", detail);
-  await ptr.moveTo(run);
-  await ptr.click(run);
-  await s.wait(500);
+  await ptr.enter(0.85, 0.9);
+  await ptr.moveTo(trigger);
+  await ptr.click(trigger);
   await ptr.leave();
-  for (const n of notes) {
-    s.show(n, { y: -12, scale: 0.98, ms: 480 });
+  const steps = Array.from(new Set(nodes.map((n) => n.dataset.step))).sort();
+  for (const step of steps) {
+    const now = nodes.filter((n) => n.dataset.step === step);
+    now.forEach((n) => n.setAttribute("data-state", "run"));
+    wires.filter((w) => w.getAttribute("data-to") === step).forEach((w) => w.classList.add("is-live"));
+    await s.wait(1000);
+    now.forEach((n) => n.setAttribute("data-state", n.dataset.end ?? "done"));
+  }
+  for (const t of toasts) {
+    s.show(t, { y: -12, scale: 0.98, ms: 480 });
     await s.wait(900);
   }
   await s.wait(2600);
 };
 
-/** Card 06: each phone fills message by message, the agent typing before it answers. */
-const waScene: Scene = async (s) => {
-  const phones = s.qa(".st-wa-phone").map((p) => s.qa('[data-wa="msg"]', p));
-  phones.flat().forEach((m) => s.hide(m));
+/** Card 06: both chats fill message by message, the agent typing before it answers. */
+const imScene: Scene = async (s) => {
+  const chats = s.qa(".ob-im").map((p) => s.qa('[data-wa="msg"]', p));
+  chats.flat().forEach((m) => s.hide(m));
   await s.wait(500);
-  const longest = Math.max(...phones.map((p) => p.length));
+  const longest = Math.max(...chats.map((p) => p.length));
   for (let i = 0; i < longest; i++) {
-    const wave = phones.map((p) => p[i]).filter(Boolean);
-    const agent = wave.filter((m) => m.style.alignSelf === "flex-start");
+    const wave = chats.map((p) => p[i]).filter(Boolean);
+    const agent = wave.filter((m) => !m.classList.contains("is-me"));
     const dots = agent.map((m) => typingBubble(s, m, m.parentElement!));
     if (dots.length) await s.wait(650);
     dots.forEach((d) => d.remove());
     for (const m of wave) {
-      s.show(m, { y: 10, x: m.style.alignSelf === "flex-end" ? 6 : -6, ms: 360 });
+      s.show(m, { y: 10, x: m.classList.contains("is-me") ? 6 : 0, ms: 360 });
       await s.wait(140);
     }
     await s.wait(620);
@@ -299,14 +283,6 @@ const waScene: Scene = async (s) => {
   await s.wait(3000);
 };
 
-export const GALLERY_SCENES: Scene[] = [
-  feedScene("Disetujui"),
-  chatScene,
-  dashScene,
-  docScene,
-  autoScene,
-  waScene,
-  feedScene("APPROVED"),
-];
+export const GALLERY_SCENES: Scene[] = [feedScene("Disetujui"), chatScene, dashScene, docScene, flowScene, imScene, feedScene("APPROVED")];
 
 export { Stop };
