@@ -32,7 +32,7 @@ Gunakan preset **Kedai Kopi Senja** dan prompt *“Siapkan promo wisuda untuk 50
 
 POS sederhana, mutasi stok, dashboard analytics dan event-driven automation melengkapi seluruh alur promo. Jobdesk awal di atas tetap berlaku. Berikut pembagian tambahan yang disetujui Ilyas untuk tiga builder (Azfa, Ilyas, Revaldy); penerimaan tim, estimasi dan checkpoint perlu diselaraskan bersama.
 
-| Anggota | Tambahan tanggung jawab (disetujui Ilyas) |
+| Anggota | Tambahan tanggung jawab |
 |---|---|
 | Azfa | Kontrak threshold/trigger bisnis dan tools Finance, Ops, Creative, serta aturan keputusan dan validasi hasil. Menentukan kondisi bisnis yang layak memicu pekerjaan agent, termasuk tugas operasional staf dan tool yang boleh digunakan staf. |
 | Ilyas | Satu HQ Gemini untuk chat dan event/job; routing event ke agent, context, tool execution, AI job runner yang mengambil tugas via kontrak backend dan mengembalikan hasil/trace/status; pengujian AI, penanganan gagal, serta benchmark dan integrasi forecasting TimesFM 2.5 untuk Finance/Ops. Satu Asisten AI staf dengan prompt/context/tool allowlist terbatas dan uji penolakan akses. |
