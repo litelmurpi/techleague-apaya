@@ -115,6 +115,43 @@ Satu memory bisnis persisten di PostgreSQL/Neon yang menghubungkan data aktual, 
 
 Ilyas lead Context Graph runtime, memory retrieval, pattern/learning job dan testing; Sandy menyediakan data canonical, event, persistence dan role enforcement; Azfa menetapkan metric, coverage/trigger/rule dan validasi insight. Wasima menguji outcome dan integrasi UI existing. Fitur wajib; builder menyelaraskan skema/kontrak teknis tanpa membuka ulang scope.
 
+#### Arsitektur memory dan manfaat bagi pengguna
+
+Context Graph merupakan pusat pengetahuan operasional yang digunakan HQ, Finance, Ops, Creative dan Staff sesuai hak akses. Tujuannya agar agen memiliki kontinuitas pekerjaan setelah reload/restart, memahami karakter kedai dari bukti aktual, dan bisa menghubungkan rekomendasi sebelumnya ke hasilnya. Sumber data tepercaya tetap satu database PostgreSQL/Neon; hubungan graph diproyeksikan melalui ID, versi, foreign key dan typed context links yang diperlukan.
+
+| Lapisan memory | Isi dan siklus hidup | Contoh penggunaan |
+|---|---|---|
+| Business knowledge | Menu, BOM, biaya, stok, supplier, kebijakan owner, transaksi dan periode analytics. Fakta terbaru dibaca dari sumber committed; snapshot lama dipertahankan melalui history/ledger. | Ops membaca stok dan kebutuhan resep terkini, Finance memakai HPP yang sah, Creative memakai nama/harga promo tervalidasi. |
+| Conversation & working memory | Thread terisolasi, plan/version, pending action, job/run/subrun, hasil tool dan artifact refs yang persisten. | HQ melanjutkan setelah pilihan harga atau server restart; spesialis menerima handoff bertipe dan relevan. |
+| Decision & learning memory | Observasi pola berversi, keputusan owner, rekomendasi, hasil aktual/evaluasi dan source refs. | Finance mengevaluasi pola demand, Ops mengenali episode stok, HQ membandingkan outcome promo sebelum menyusun rencana baru. |
+
+```mermaid
+flowchart LR
+    POS[POS / business writes] --> DB[(Neon)]
+    DB --> REL[Business facts + typed relations]
+    DB --> EVT[Committed events]
+    EVT --> JOB[Event / cron job runner]
+    JOB --> CALC[Deterministic metrics & pattern analysis]
+    CALC --> INS[Versioned insights]
+    REL --> CTX[Scoped context retrieval]
+    INS --> DB
+    DB --> CTX
+    CTX --> HQ[HQ / specialist agent]
+    HQ --> ART[Decision, result, outcome references]
+    ART --> DB
+```
+
+Minimum **P0 learning loop**:
+
+- Daily/monthly report: hitung pola permintaan weekday/weekend dari histori kalender tertutup yang cukup, mean penjualan, sample count, coverage dan periode. Jika data belum cukup, tampilkan status insufficient data. Label fixture sebagai sintetis.
+- Stock event: hubungkan item, BOM, stock movement, threshold approved, episode stok menipis, forecast dan hasil pemeriksaan/penerimaan. Deduplikasi satu episode terbuka, tandai recovery ketika stok berubah; kebutuhan pembelian dibaca dari data terbaru.
+- Evaluasi promo: simpan plan/version, keputusan harga owner, rekomendasi, target vs realisasi, revenue/COGS/profit yang tervalidasi. Pada promo baru yang relevan, HQ/Finance/Ops mengambil evaluasi sebelumnya dan memeriksa biaya, kapasitas dan kebijakan terbaru sebelum membuat rekomendasi.
+- Job/agent experience: simpan hasil/trace dan outcome references melalui service authorized; setiap insight memiliki jenis, subject, period, source ID/version/hash, method, revision/status dan tingkat coverage. Saat terjadi void, koreksi atau perubahan sumber, mark stale dan recompute idempotent setelah event committed; insight lama tetap riwayat, tidak menjadi nilai aktual.
+
+Context retrieval mengumpulkan fakta terkini, insight tervalidasi dan artifact terkait sesuai task, periode, outlet, role dan batas jumlah hasil. HQ mendelegasikan referensi yang diperlukan. Shared memory tidak membuka akses chat lintas thread, data owner kepada staf, atau kewenangan transaksi baru. Owner policy hanya dapat diubah secara eksplisit melalui backend, dan setiap aksi pembelian tetap melalui HITL. Tidak diperlukan embedding, training ulang model, atau database graph kedua untuk P0. Library memory semantik dan visualisasi graph berada di roadmap setelah MVP jika dibutuhkan.
+
+Implementasi dan pengujian mengikuti kontrak v0.2 API bersama (PR #1), AT-22–24, dan tanggung jawab tim di jobdesk.
+
 ### Forecasting terencana dan batas MVP
 
 TimesFM 2.5 200M menjadi tanggung jawab integrasi dan benchmark Ilyas untuk rencana forecasting kebutuhan/penjualan yang mendukung Finance dan Ops, setelah POS, riwayat data serta event/job foundation tersedia. Uji terhadap baseline moving average dan Ridge Hidji pada split waktu, catat cakupan data, MAE, bias serta latensi dan kebutuhan hosting. Pilihan hasil bergantung bukti, bukan popularitas model. Data realisasi dan forecast disajikan terpisah; forecast tidak mencatat penjualan, mutasi stok atau PO sebagai fakta. Agen boleh menyiapkan rekomendasi/draf sesuai policy dan menunggu approval owner.
@@ -427,7 +464,7 @@ Tenggat resmi lomba adalah **6 Januari 2027 pukul 23.59 WIB** (pendaftaran regul
 | **Frontend & UX** | Landing page `/` + demo dashboard, switcher/onboarding coffee shop, HQ Workspace + *Live Agent Trace*, kartu *trade-off* & approval, tampilan Poster, Evaluasi *closed-loop*, Audit Log, dan tab Data Usaha. |
 | **QA & Rilis** | Fixture 2 preset coffee shop, suite tes Vitest (`AT-01`–`AT-24` dan regresi `AT-15R`), uji multi-browser/incognito, konsistensi commit–deployment–video, dan latihan Q&A Final. |
 
-Pembagian kerja tiga builder dan tanggung jawab awal anggota keempat dirinci dalam [JOBDESK-TIM.md](JOBDESK-TIM.md). Draft kontrak API bersama v0.1 disiapkan terpisah untuk review tim sebelum integrasi; mencakup interface, role dan dataset/BOM. Ilyas telah membangun landing dan dashboard demo yang tersedia pada branch dev; tugas berikutnya memanfaatkan UI tersebut dan menyambungkan data server, termasuk modul POS dan analytics.
+Pembagian kerja tiga builder dan tanggung jawab awal anggota keempat dirinci dalam [JOBDESK-TIM.md](JOBDESK-TIM.md). Draft kontrak API bersama v0.2 disiapkan terpisah untuk review tim sebelum integrasi; mencakup interface, role dan dataset/BOM. Ilyas telah membangun landing dan dashboard demo yang tersedia pada branch dev; tugas berikutnya memanfaatkan UI tersebut dan menyambungkan data server, termasuk modul POS dan analytics.
 
 | PIC | Tambahan tanggung jawab terhadap baseline GitHub v1.1 |
 |---|---|
