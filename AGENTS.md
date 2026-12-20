@@ -4,7 +4,7 @@
 
 1. Inspect the current branch/worktree and Git status. Read [project status](docs/PROJECT-STATUS.md), [PRD](docs/PRD-AI-Headquarters-Tech-League-2026.md), and [team responsibilities](docs/JOBDESK-TIM.md). If this checkout is behind `dev`, inspect the latest shared status before making decisions; preserve local changes.
 2. Read the relevant shared API and OpenAPI contract under `docs/api/` when available. While [PR #1](https://github.com/litelmurpi/techleague-apaya/pull/1) is pending, treat it as a proposal. Confirm unresolved API/schema/tool changes with the responsible builder.
-3. Identify the task, owner, acceptance, dependencies and actual code paths. Reuse existing deterministic engine and UI; choose the smallest complete change. Read installed Next.js version docs before framework changes. Use Karpathy Guidelines/Ponytail when available; apply the underlying principles on every coding task.
+3. Identify the task, owner, acceptance, dependencies and actual code paths. Reuse existing deterministic engine and UI; choose the smallest complete change. Read installed Next.js version docs before framework changes. Use Karpathy Guidelines/Ponytail when available; apply the underlying principles on every coding task. For UI work, read [DESIGN.md](docs/DESIGN.md), reuse `src/app/globals.css` semantic tokens and shared UI components, and update DESIGN.md only for significant design changes or changes to shared tokens, component conventions, or layout patterns. Routine styling and minor fixes follow the existing guide without requiring a documentation edit. Use Modern Web Guidance and Ilyas UI/UX when installed.
 
 ## Shared living documentation — required
 
@@ -28,3 +28,21 @@ Use one current row per workstream. Append a short dated entry only for material
 [Graphify](https://github.com/Graphify-Labs/graphify) is an optional local developer index. When installed, query the graph for relevant code relationships and confirm against actual source and canonical documentation. Refresh the local code graph after meaningful changes and refresh semantic docs after important decisions. Use an ignore configuration excluding private docs/data and secrets. The shared project status is authoritative for team progress; generated graph files are local and may lag a branch. Do not commit generated graphs or put live business data in the developer index.
 
 Product AI uses a separately scoped business graph as documented in [project status](docs/PROJECT-STATUS.md#connected-business-context). Ilyas owns retrieval/runtime integration, Sandy owns canonical data and persistence, Azfa owns business tool rules. Agent role/tenant authorization and fresh committed business facts govern every retrieval.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

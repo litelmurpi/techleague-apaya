@@ -6,10 +6,10 @@
   --hqc-raise: var(--d-soft);
   --hqc-raise-2: var(--d-soft-2);
   --hqc-ease: cubic-bezier(0.2, 0, 0, 1);
-  --hqc-agent-HQ: #7c4dcc;
-  --hqc-agent-FINANCE: #4f5fd0;
-  --hqc-agent-OPS: #0f7c6e;
-  --hqc-agent-CREATIVE: #be185d;
+  --hqc-agent-HQ: var(--d-agent-hq);
+  --hqc-agent-FINANCE: var(--d-agent-finance);
+  --hqc-agent-OPS: var(--d-agent-ops);
+  --hqc-agent-CREATIVE: var(--d-agent-creative);
   display: grid;
   grid-template-columns: 64px 288px minmax(0, 1fr);
   height: 100dvh;
@@ -18,12 +18,6 @@
   font-size: 14px;
   line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
-}
-:root[data-theme="dark"] .hqc {
-  --hqc-agent-HQ: #c4a5ff;
-  --hqc-agent-FINANCE: #a5b4fc;
-  --hqc-agent-OPS: #5eead4;
-  --hqc-agent-CREATIVE: #f9a8d4;
 }
 :where(.hqc) :is(p, ul, ol) { margin: 0; padding: 0; }
 :where(.hqc) :is(ul, ol) { list-style: none; }

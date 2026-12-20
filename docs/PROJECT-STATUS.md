@@ -42,5 +42,6 @@ Ilyas leads graph retrieval, shared context packing and insight/learning executi
 | 20 Dec 2026 | Ilyas local AI foundation reported ready with 99/99 tests; live provider and integration remain pending. | Review and test cross-builder boundary. |
 | 20 Dec 2026 | Shared living status and root agent rules published to dev. | Every builder updates the relevant row after progress/change/task completion. |
 | 20 Dec 2026 | PRD v1.7 locks shared Context Graph, persistent memory and evidence-backed learning within existing P0 groups. | Deliver role-scoped storage/retrieval, insight jobs and outcome reuse (AT-22–24); align exact implementation contracts in PR #1. |
+| 20 Dec 2026 | UI design foundation on `feat/design-foundation`: shared CSS tokens, DESIGN.md and builder guidance. UI branch: 78/78 tests and TypeScript check passed; landing and owner dashboard light/dark browser checks passed. | Prioritize system architecture and integration. Evolve shared design tokens and guide with significant changes, then polish the UI when core flows are functional. |
 
 This file is a compact team handoff. Each builder can maintain private detailed notes separately. Update evidence and blockers as they change; avoid including private data, direct API keys, transcripts or unverified claims.
