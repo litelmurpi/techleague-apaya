@@ -19,7 +19,7 @@ export function cx(...c: (string | false | null | undefined)[]) {
 
 export function Panel({ className, children, ...rest }: ComponentProps<"section">) {
   return (
-    <section className={cx("rounded-[14px] border border-[var(--d-line)] bg-[var(--d-surface)]", className)} {...rest}>
+    <section className={cx("rounded-[var(--hq-radius-panel)] border border-[var(--d-line)] bg-[var(--d-surface)]", className)} {...rest}>
       {children}
     </section>
   );
@@ -59,8 +59,8 @@ export function Btn({
     <button
       type="button"
       className={cx(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[9px] font-medium transition-[background-color,color,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
-        size === "sm" ? "h-8 px-2.5 text-[13px]" : "h-10 px-3.5 text-[14px]",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[var(--hq-radius-control)] font-medium transition-[background-color,color,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0",
+        size === "sm" ? "h-[var(--hq-control-height-sm)] px-2.5 text-[13px]" : "h-[var(--hq-control-height)] px-3.5 text-[14px]",
         BTN[variant],
         className
       )}
@@ -107,10 +107,10 @@ export function StatusBadge({ status, label }: { status: DraftStatus | string; l
 }
 
 export const AGENT_META: Record<AgentKey, { label: string; color: string }> = {
-  HQ: { label: "HQ", color: "#111211" },
-  FINANCE: { label: "Finance", color: "#157f3b" },
-  OPS: { label: "Ops", color: "#2a6ee0" },
-  CREATIVE: { label: "Creative", color: "#be185d" },
+  HQ: { label: "HQ", color: "var(--d-agent-hq)" },
+  FINANCE: { label: "Finance", color: "var(--d-agent-finance)" },
+  OPS: { label: "Ops", color: "var(--d-agent-ops)" },
+  CREATIVE: { label: "Creative", color: "var(--d-agent-creative)" },
 };
 
 export function AgentChip({ agent }: { agent: AgentKey }) {
@@ -134,7 +134,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 export const inputCls =
-  "h-10 w-full min-w-0 rounded-[9px] border border-[var(--d-line-strong)] bg-[var(--d-surface)] px-3 text-[15px] tabular-nums text-[var(--d-ink)] outline-none transition-[border-color,box-shadow] placeholder:text-[var(--d-faint)] focus:border-[var(--d-agent)] focus:shadow-[0_0_0_3px_rgba(42,110,224,0.15)] disabled:bg-[var(--d-soft)] disabled:text-[var(--d-mute)]";
+  "h-[var(--hq-control-height)] w-full min-w-0 rounded-[var(--hq-radius-control)] border border-[var(--d-line-strong)] bg-[var(--d-surface)] px-3 text-[15px] tabular-nums text-[var(--d-ink)] outline-none transition-[border-color,box-shadow] placeholder:text-[var(--d-faint)] focus:border-[var(--d-agent)] focus:shadow-[0_0_0_3px_var(--d-focus-ring)] disabled:bg-[var(--d-soft)] disabled:text-[var(--d-mute)]";
 
 export function Empty({ icon: Icon, title, action }: { icon: LucideIcon; title: string; action?: ReactNode }) {
   return (

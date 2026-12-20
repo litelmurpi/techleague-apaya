@@ -2,6 +2,7 @@
 /* generated 1:1 port ships its own scoped utilities in nalarx-sections.css */
 @source not "../components/landing/ProductShowcaseSections.tsx";
 
+/* Evolving landing/dashboard baseline. Keep shared tokens and docs/DESIGN.md in sync as UI matures. */
 :root {
   --hq-bg: #f7f7f5;
   --hq-surface: #ffffff;
@@ -16,6 +17,11 @@
   /* neutral ink accent: the site has no orange theme colour */
   --hq-accent: #111211;
   --hq-agent: #2a6ee0;
+  --hq-landing-accent: #3f423e;
+  --hq-radius-panel: 14px;
+  --hq-radius-control: 9px;
+  --hq-control-height: 2.5rem;
+  --hq-control-height-sm: 2rem;
   --hq-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* next/font sets --font-inter / --font-jakarta / --font-jetbrains-mono on <html> */
   --font-sans: var(--font-inter);
@@ -63,6 +69,10 @@ body {
   outline: 2px solid var(--hq-agent);
   outline-offset: 3px;
   border-radius: 6px;
+}
+
+:root[data-theme="dark"] :focus-visible {
+  outline-color: var(--d-agent);
 }
 
 /* Remove native disclosure marker globally per UI preference */
@@ -116,12 +126,12 @@ details > summary::marker {
 
 /* Dashboard + login workspace tokens (light canvas, dark rail) */
 :root {
-  --d-canvas: #f7f7f5;
-  --d-surface: #ffffff;
+  --d-canvas: var(--hq-bg);
+  --d-surface: var(--hq-surface);
   --d-soft: #efefec;
   --d-soft-2: #e5e5e1;
-  --d-ink: #111211;
-  --d-mute: #5c5f5b;
+  --d-ink: var(--hq-ink);
+  --d-mute: var(--hq-mute);
   --d-faint: #6f726d;
   --d-line: rgba(17, 18, 17, 0.09);
   --d-line-strong: rgba(17, 18, 17, 0.16);
@@ -130,6 +140,13 @@ details > summary::marker {
   --d-rail-ink: #e8e9e6;
   --d-rail-mute: #9a9d98;
   --d-agent: #2566d4;
+  --d-agent-hq: var(--d-ink);
+  --d-agent-finance: #157f3b;
+  --d-agent-ops: var(--hq-agent);
+  --d-agent-creative: #be185d;
+  --d-rail-width: 248px;
+  --d-header-height: 3.5rem;
+  --d-focus-ring: rgba(42, 110, 224, 0.15);
   --d-ok: #127234;
   --d-ok-bg: #e6f4eb;
   --d-warn: #8f5300;
@@ -139,7 +156,7 @@ details > summary::marker {
   --d-on-ink: #ffffff;
   --d-ink-hover: #2a2b2a;
   --d-ink-disabled: #9a9c98;
-  --d-agent-solid: #2a6ee0;
+  --d-agent-solid: var(--hq-agent);
   --d-agent-solid-hover: #1f5cc4;
   --d-stale: #a4470f;
   --d-stale-bg: #fdeee3;
@@ -166,6 +183,10 @@ details > summary::marker {
   --d-rail: #070708;
   --d-rail-2: #171717;
   --d-agent: #86adff;
+  --d-agent-finance: #5fd68f;
+  --d-agent-ops: var(--d-agent);
+  --d-agent-creative: #f9a8d4;
+  --d-focus-ring: rgba(134, 173, 255, 0.18);
   --d-ok: #5fd68f;
   --d-ok-bg: rgba(95, 214, 143, 0.13);
   --d-warn: #f3c46e;

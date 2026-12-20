@@ -98,7 +98,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   if (!state) {
     return (
       <div className="flex min-h-dvh bg-[var(--d-canvas)]" aria-busy="true">
-        <div className="hidden w-[248px] shrink-0 bg-[var(--d-rail)] lg:block" />
+        <div className="hidden w-[var(--d-rail-width)] shrink-0 bg-[var(--d-rail)] lg:block" />
         <div className="flex-1 p-6">
           <div className="h-8 w-48 rounded-md bg-[var(--d-soft-2)] d-pulse" />
           <div className="mt-6 h-28 rounded-[14px] bg-[var(--d-soft)] d-pulse" />
@@ -115,7 +115,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const rail = (
     <nav aria-label="Navigasi dashboard" className="flex h-full flex-col gap-1 text-[var(--d-rail-ink)]">
-      <div className="flex h-14 items-center gap-2.5 px-4">
+      <div className="flex h-[var(--d-header-height)] items-center gap-2.5 px-4">
         <BrandMark />
         <span className="text-[15px] font-semibold tracking-[-0.01em]">AI Headquarters</span>
         <button
@@ -265,7 +265,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="d-app flex min-h-dvh bg-[var(--d-canvas)] text-[var(--d-ink)]">
-      <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 bg-[var(--d-rail)] lg:block">{rail}</aside>
+      <aside className="sticky top-0 hidden h-dvh w-[var(--d-rail-width)] shrink-0 bg-[var(--d-rail)] lg:block">{rail}</aside>
 
       <div
         className={cx("fixed inset-0 z-50 lg:hidden", drawer ? "pointer-events-auto" : "pointer-events-none")}
@@ -285,7 +285,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--d-line)] bg-[var(--d-canvas)]/92 px-4 py-2 backdrop-blur-md sm:px-6 lg:flex-nowrap lg:py-0">
+        <header className="sticky top-0 z-30 flex min-h-[var(--d-header-height)] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--d-line)] bg-[var(--d-canvas)]/92 px-4 py-2 backdrop-blur-md sm:px-6 lg:flex-nowrap lg:py-0">
           <button
             type="button"
             onClick={() => setDrawer(true)}
