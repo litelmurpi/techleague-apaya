@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "AI Headquarters - Builder HTTP API",
-    "version": "0.1.0-draft",
-    "description": "PROPOSED for team review. Routes are planned; server implementations are not verified. Typed HTTP boundary for coffee-shop MVP. Companion API-CONTRACT.md provides ownership, BOM, internal tools/jobs, business invariants and team review agenda. Field names, cookie name, idempotency header, status casing and SSE framing are draft choices for team sign-off. No private data or keys."
+    "version": "0.2.0-draft",
+    "description": "PROPOSED for team review. Routes are planned; server implementations are not verified. Typed HTTP boundary for coffee-shop MVP. Companion API-CONTRACT.md provides ownership, BOM, internal tools/jobs, business invariants and team review agenda. Field names, cookie name, idempotency header, status casing and SSE framing are draft choices for team sign-off. No private data or keys. PRD v1.7: mandatory connected context memory and closed-loop learning. HTTP responses carry role-scoped insight/provenance/outcome references; internal memory write/retrieval and invalidation contracts are defined in API-CONTRACT.md."
   },
   "servers": [
     {
@@ -2258,7 +2258,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Proposed interface; exact DTOs require builder review. Return scoped current/historical-labeled insights with provenance; actual metrics remain sourced from committed POS.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -2301,6 +2301,13 @@
                               "status"
                             ]
                           }
+                        },
+                        "insights": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BusinessInsight"
+                          },
+                          "description": "Owner-authorized current insights, and historical only when explicitly labeled."
                         }
                       },
                       "required": [
@@ -3474,7 +3481,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Deduplicate POS/manual source; actual metrics computed by engine.",
+        "description": "Deduplicate POS/manual source; actual metrics computed by engine. Persist outcome linked to plan and previous decision; idempotent learning memory update via internal job/service.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3505,6 +3512,9 @@
                           ]
                         },
                         "resultRef": {
+                          "$ref": "#/components/schemas/SourceRef"
+                        },
+                        "outcomeRef": {
                           "$ref": "#/components/schemas/SourceRef"
                         }
                       },
@@ -3746,7 +3756,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Proposed interface; exact DTOs require builder review. Include relevant validated insight summaries and source references.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4495,7 +4505,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Recover persisted, role-scoped run after stream disconnect; same clientMessageId cannot duplicate logical run.",
+        "description": "Recover persisted, role-scoped run after stream disconnect; same clientMessageId cannot duplicate logical run. Only allowed role-scoped context references; no cross-thread or financial leakage to staff.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -4656,6 +4666,15 @@
           },
           "asOf": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "actual",
+              "synthetic",
+              "forecast"
+            ],
+            "description": "Provenance of referenced fact or artifact. Prediction or fixture data must never be interpreted as actual."
           }
         },
         "required": [
@@ -5198,6 +5217,13 @@
             "items": {
               "$ref": "#/components/schemas/SourceRef"
             }
+          },
+          "insightRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "description": "Owner-authorized insights or episodes related to the finding."
           }
         },
         "required": [
@@ -5306,6 +5332,20 @@
                 "type": "null"
               }
             ]
+          },
+          "contextRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "description": "Validated business context used in the plan; owner only."
+          },
+          "outcomeRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "description": "Links to historical or realized evaluation and decision outcomes."
           }
         },
         "required": [
@@ -5478,6 +5518,13 @@
                 "type": "null"
               }
             ]
+          },
+          "insights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessInsight"
+            },
+            "description": "Relevant owner-authorized observations for this report period, with coverage and freshness."
           }
         },
         "required": [
@@ -5972,6 +6019,13 @@
                 "type": "null"
               }
             ]
+          },
+          "contextRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "description": "Role-scoped context evidence used by this run. Staff must not receive financial, owner-private, cross-thread or cross-outlet refs."
           }
         },
         "required": [
@@ -6403,6 +6457,341 @@
               "message"
             ],
             "additionalProperties": false
+          }
+        ]
+      },
+      "InsightPeriod": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "endExclusive": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "timezone": {
+            "type": "string",
+            "examples": [
+              "Asia/Jakarta"
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "endExclusive",
+          "timezone"
+        ],
+        "description": "Closed business date range, start inclusive and end exclusive; separate from existing UI date filter."
+      },
+      "DemandPatternValue": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "WEEKDAY_WEEKEND_DEMAND"
+            ]
+          },
+          "weekendDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weekdayDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weekendUnits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weekdayUnits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weekendMeanUnits": {
+            "type": "number"
+          },
+          "weekdayMeanUnits": {
+            "type": "number"
+          },
+          "relativeLiftPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "weekendDays",
+          "weekdayDays",
+          "weekendUnits",
+          "weekdayUnits",
+          "weekendMeanUnits",
+          "weekdayMeanUnits",
+          "relativeLiftPct"
+        ]
+      },
+      "StockEpisodeValue": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "STOCK_SHORTAGE_EPISODE"
+            ]
+          },
+          "itemId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Unit"
+          },
+          "openedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "episodeStatus": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "RECOVERED"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "itemId",
+          "available",
+          "threshold",
+          "unit",
+          "openedAt",
+          "closedAt",
+          "episodeStatus"
+        ]
+      },
+      "PromoOutcomeValue": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PROMO_OUTCOME"
+            ]
+          },
+          "planRef": {
+            "$ref": "#/components/schemas/SourceRef"
+          },
+          "targetUnits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "actualUnits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "actualRevenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualCogsIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualGrossProfitIdr": {
+            "type": "integer"
+          },
+          "outcomeRef": {
+            "$ref": "#/components/schemas/SourceRef"
+          }
+        },
+        "required": [
+          "kind",
+          "planRef",
+          "targetUnits",
+          "actualUnits",
+          "actualRevenueIdr",
+          "actualCogsIdr",
+          "actualGrossProfitIdr",
+          "outcomeRef"
+        ]
+      },
+      "BusinessInsight": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "WEEKDAY_WEEKEND_DEMAND",
+              "STOCK_SHORTAGE_EPISODE",
+              "PROMO_OUTCOME"
+            ]
+          },
+          "subjectRef": {
+            "$ref": "#/components/schemas/SourceRef"
+          },
+          "period": {
+            "$ref": "#/components/schemas/InsightPeriod"
+          },
+          "asOf": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "metricVersion": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DemandPatternValue"
+              },
+              {
+                "$ref": "#/components/schemas/StockEpisodeValue"
+              },
+              {
+                "$ref": "#/components/schemas/PromoOutcomeValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Typed value kind matches outer kind. Null if insufficient data; values with stale status are historical only."
+          },
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "actual",
+              "synthetic",
+              "forecast"
+            ]
+          },
+          "sourceRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "description": "Versioned authorized evidence references; may not expose private rows."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CURRENT",
+              "STALE",
+              "SUPERSEDED",
+              "INSUFFICIENT_DATA"
+            ]
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "supersedesId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subjectRef",
+          "period",
+          "asOf",
+          "metricVersion",
+          "method",
+          "value",
+          "sampleCount",
+          "coverage",
+          "sourceKind",
+          "sourceRefs",
+          "status",
+          "revision"
+        ],
+        "description": "Owner-authorized evidence-backed insight projection. Does not grant authority to update memory or business records; source revisions validated by backend.",
+        "examples": [
+          {
+            "id": "synthetic-insight-senja",
+            "kind": "WEEKDAY_WEEKEND_DEMAND",
+            "subjectRef": {
+              "entityType": "outlet",
+              "id": "synthetic-senja",
+              "sourceKind": "synthetic"
+            },
+            "period": {
+              "start": "2026-11-18",
+              "endExclusive": "2026-12-20",
+              "timezone": "Asia/Jakarta"
+            },
+            "asOf": "2026-12-19T17:10:00Z",
+            "metricVersion": "demand-v1",
+            "method": "closed-day means",
+            "value": {
+              "kind": "WEEKDAY_WEEKEND_DEMAND",
+              "weekendDays": 9,
+              "weekdayDays": 23,
+              "weekendUnits": 563,
+              "weekdayUnits": 1328,
+              "weekendMeanUnits": 62.5556,
+              "weekdayMeanUnits": 57.7391,
+              "relativeLiftPct": 8.3417
+            },
+            "sampleCount": 32,
+            "coverage": 1,
+            "sourceKind": "synthetic",
+            "sourceRefs": [
+              {
+                "entityType": "sales_history",
+                "id": "synthetic-32-day-senja",
+                "sourceKind": "synthetic"
+              }
+            ],
+            "status": "CURRENT",
+            "revision": 1,
+            "supersedesId": null
           }
         ]
       }
