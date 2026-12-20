@@ -2,7 +2,7 @@
 
 Tech League 2026 · Software Development · 4 anggota
 
-Pembagian kerja ini mengikuti [PRD v1.5](PRD-AI-Headquarters-Tech-League-2026.md). Landing page dan dashboard demo telah dibangun Ilyas pada branch dev; perlu integrasi server, Gemini, dan fitur operasional. Prioritas tim adalah menyambungkan dashboard, agent, dan database sampai pemilik bisa menyetujui draf pembelian di aplikasi dan melihat kembali hasilnya setelah halaman dimuat ulang.
+Pembagian kerja ini mengikuti [PRD v1.6](PRD-AI-Headquarters-Tech-League-2026.md). Landing page dan dashboard demo telah dibangun Ilyas pada branch dev; perlu integrasi server, Gemini, dan fitur operasional. Prioritas tim adalah menyambungkan dashboard, agent, dan database sampai pemilik bisa menyetujui draf pembelian di aplikasi dan melihat kembali hasilnya setelah halaman dimuat ulang.
 
 | Anggota | Tanggung jawab | Hasil yang bisa diperiksa |
 |---|---|---|
@@ -35,13 +35,15 @@ POS sederhana, mutasi stok, dashboard analytics dan event-driven automation mele
 | Anggota | Tambahan tanggung jawab |
 |---|---|
 | Azfa | Kontrak threshold/trigger bisnis dan tools Finance, Ops, Creative, serta aturan keputusan dan validasi hasil. Menentukan kondisi bisnis yang layak memicu pekerjaan agent, termasuk tugas operasional staf dan tool yang boleh digunakan staf. |
-| Ilyas | Satu HQ Gemini untuk chat dan event/job; routing event ke agent, context, tool execution, AI job runner yang mengambil tugas via kontrak backend dan mengembalikan hasil/trace/status; pengujian AI, penanganan gagal, serta benchmark dan integrasi forecasting TimesFM 2.5 untuk Finance/Ops. Satu Asisten AI staf dengan prompt/context/tool allowlist terbatas dan uji penolakan akses. |
-| Revaldy (Sandy) | Transaksi POS/mutasi stok, penerbitan event bisnis, dispatcher/scheduler, durable job/status/retry/dedup, sumber data outlet dan penyimpanan hasil lewat kontrak yang digunakan AI job runner Ilyas. Juga halaman POS khusus, dashboard analytics, Inbox, tampilan hasil automasi, workspace staf (stok, promo aktif, tugas/notifikasi, chat staf), persistence tugas/notifikasi, enforcement role/outlet di server dan QA lintas role modul tambahan. POS belum menjadi tugas eksplisit pada jobdesk GitHub v1.1. |
+| Ilyas | Satu HQ untuk chat dan event/job, Gemini sebagai provider integrasi pertama dan konfigurasi provider/model per agent sejak MVP, HQ menggunakan model reasoning tertinggi tersedia dan tervalidasi; routing event ke agent, context, tool execution, AI job runner yang mengambil tugas via kontrak backend dan mengembalikan hasil/trace/status; pengujian AI, penanganan gagal, serta benchmark dan integrasi forecasting TimesFM 2.5 untuk Finance/Ops. Satu Asisten AI staf dengan prompt/context/tool allowlist terbatas dan uji penolakan akses. |
+| Revaldy (Sandy) | Transaksi POS/mutasi stok berbasis BOM canonical (resep/komponen, snapshot HPP/resep, reversal), penerbitan event bisnis, dispatcher/scheduler, durable job/status/retry/dedup, sumber data outlet dan penyimpanan hasil lewat kontrak yang digunakan AI job runner Ilyas. Juga halaman POS khusus, dashboard analytics, Inbox, tampilan hasil automasi, workspace staf (stok, promo aktif, tugas/notifikasi, chat staf), persistence tugas/notifikasi, enforcement role/outlet di server dan QA lintas role modul tambahan. POS belum menjadi tugas eksplisit pada jobdesk GitHub v1.1. |
 | Wasima | Menjalankan tanggung jawab awal GitHub pada tabel di atas, termasuk QA demo dan materi lomba. |
 | PIC belum ditetapkan | Integrasi transport/provider email opt-in. Ilyas menangani eksekusi agent pelaporan, Azfa menangani aturan dan tools, Revaldy menangani riwayat data serta jadwal. |
 
 Revaldy memiliki cakupan full-stack paling luas; gunakan UI existing dan irisan POS → mutasi → analytics → event/job sebagai prioritas integrasi. Azfa dan Ilyas menguji modul AI sendiri; Wasima tetap menjalankan QA demo sesuai jobdesk awal. Estimasi waktu tiap builder belum tersedia.
 
 Alur lintas PIC: POS/event atau cron (Revaldy) → kondisi trigger bisnis (Azfa) → job tersimpan (Revaldy) → AI job runner dan HQ (Ilyas) → tools (Azfa/Ilyas) → simpan hasil, dashboard/Inbox dan approval owner (Revaldy). Staf menggunakan POS sebagai halaman awal; owner masuk dashboard. Tugas sederhana seperti pemeriksaan fisik stok mengalir dari temuan Ops ke tugas/notifikasi staf; hasil pemeriksaan kembali ke owner. Azfa mengatur kapan tugas dibuat, Ilyas menjalankan agent dan chatbot staf, Sandy menyimpan dan menampilkan tugas serta memastikan otorisasi. Forecasting TimesFM 2.5 dibangun Ilyas, data berasal dari histori POS/stock milik outlet, aturan penggunaan hasil ditetapkan bersama Azfa. Diagram di PRD §5 merinci alur.
+
+Draft Shared Builder API Contract v0.1 disiapkan untuk review tim. Pembagian PIC tetap seperti di atas; kontrak detail diselaraskan bersama tim.
 
 Baseline pembagian awal tersedia pada [jobdesk GitHub v1.1](https://github.com/litelmurpi/techleague-apaya/blob/c12b98d39699884ce7504b7661b590cb06f9fed7/JOBDESK-TIM.md).

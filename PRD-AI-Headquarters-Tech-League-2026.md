@@ -2,8 +2,8 @@
 
 | Atribut | Keterangan |
 |---|---|
-| Versi | 1.5 · Scope MVP v1.4, workspace per role, alur operasional dan pembagian builder |
-| Tanggal | 20 Desember 2026 (revisi v1.5: workspace pemilik/staf, AI job runner, TimesFM dan operasional) |
+| Versi | 1.6 · Scope MVP terkunci, multi-model, shared business context, BOM dan kontrak integrasi |
+| Tanggal | 20 Desember 2026 (revisi v1.6: multi-model per agent, connected business context, BOM backend, kontrak builder) |
 | Produk | Aplikasi web **AI Headquarters** — asisten perencanaan, pengadaan, promosi & evaluasi *end-to-end* untuk coffee shop |
 | Studi kasus utama | Pemilik coffee shop independen (1–3 outlet), dengan *Kedai Kopi Senja*, preset coffee shop kedua yang direncanakan, serta input coffee shop mandiri |
 | Rilis target | Tech League 2026 — cabang Software Development (GDG on Campus IPB) |
@@ -45,13 +45,13 @@ PRD ini menyelaraskan visi tim (**platform *end-to-end* untuk operasional dan pr
 
 ### Satu aplikasi, dua workspace
 
-Owner dan staf menggunakan aplikasi web, database, dan sistem Gemini yang sama. Setelah login, pemilik masuk Dashboard Analytics; staf masuk halaman POS khusus yang juga dapat diakses owner. Navigasi dan data server mengikuti role serta membership outlet. Pemilih role untuk simulasi hanya tersedia pada demo terisolasi.
+Owner dan staf menggunakan aplikasi web, database, dan sistem AI orchestration yang sama, dengan model per agent. Setelah login, pemilik masuk Dashboard Analytics; staf masuk halaman POS khusus yang juga dapat diakses owner. Navigasi dan data server mengikuti role serta membership outlet. Pemilih role untuk simulasi hanya tersedia pada demo terisolasi.
 
 | Pemilik (navigasi manajemen) | Staf (navigasi operasional) |
 |---|---|
 | Dashboard Analytics, POS, Chat HQ, Persetujuan, Promo & Poster, Evaluasi, Otomasi, Data Usaha, Audit Log | POS, Stok Bahan, Promo Aktif, Tugas & Notifikasi, Asisten AI |
 
-POS mempunyai halaman transaksi khusus dengan katalog/menu dan keranjang pesanan, cocok untuk tablet maupun desktop. Pada staf, satu Asisten AI berbentuk chatbot dengan akses tool baca operasional yang terbatas (menu/resep, ketersediaan bahan, promo aktif, tugas sendiri); akses yang sama dapat dibuka dari POS sebagai panel jika dibutuhkan. Tidak ada pemilihan agent Finance/Creative/All Bots untuk staf. Gemini hanya menerima context yang diperlukan sesuai izin server.
+POS mempunyai halaman transaksi khusus dengan katalog/menu dan keranjang pesanan, cocok untuk tablet maupun desktop. Pada staf, satu Asisten AI berbentuk chatbot dengan akses tool baca operasional yang terbatas (menu/resep, ketersediaan bahan, promo aktif, tugas sendiri); akses yang sama dapat dibuka dari POS sebagai panel jika dibutuhkan. Tidak ada pemilihan agent Finance/Creative/All Bots untuk staf. Model Asisten AI staf hanya menerima context yang diperlukan sesuai izin server.
 
 **Tugas & Notifikasi staf:** daftar tindakan operasional singkat seperti periksa stok susu secara fisik, cek penerimaan bahan atau lengkapi catatan stok. Owner atau aturan Ops yang diizinkan dapat menyiapkan tugas untuk outlet/staf terkait. Staf melihat detail, mencatat hasil dan menandai selesai; perubahan stok tetap melalui layanan pencatatan yang berizin. Simpan status terbuka/selesai, waktu, pelaksana dan catatan secukupnya; notifikasi temuan terkait outlet. Tugas otomatis yang sama dideduplikasi berdasarkan episode/event. Tidak perlu modul manajemen proyek atau workflow tugas kompleks.
 
@@ -105,7 +105,7 @@ Hanya diintegrasikan setelah checkpoint **23 Desember** (seluruh acceptance P0 h
 |---|---|---|---|
 | **P1-1** | **Slider *What-If* Interaktif** | UI/UX (10%) & Live Demo Final (30%). | Geser harga jual atau target unit langsung memperbarui margin, kebutuhan stok, dan estimasi total PO secara deterministik (tanpa panggil LLM) dan tetap berstatus simulasi sampai dipilih pemilik. |
 | **P1-2** | **Automations lanjutan · Jadwal kustom + `Trigger Now`** | Agen AI & Otonomi (25%). | P0 memiliki event stok dan laporan harian/bulanan dasar; P1 memperluas konfigurasi jadwal/Trigger Now, berjalan sesuai waktu WIB dengan deduplikasi per slot jadwal, mencatat temuan ke Inbox/Approval Queue, menyediakan tombol **`Trigger Now`**, dan semua pembelian tetap lewat HITL P0. |
-| **P1-3** | **Mode Komunikasi Agen (Personal & Multi-Mention)** | Agen AI (25%) & Live Demo Q&A. | Pengguna bisa membuka chat personal `@Finance`, `@Ops`, `@Creative` atau menandai beberapa bot sekaligus untuk analisis read-only dengan isolasi tool per peran. HQ tetap menjadi chat utama yang mendelegasikan tahap bisnis melalui satu orkestrator Gemini. Tiga bot dapat dipilih bersama melalui Multi-Mention. |
+| **P1-3** | **Mode Komunikasi Agen (Personal & Multi-Mention)** | Agen AI (25%) & Live Demo Q&A. | Pengguna bisa membuka chat personal `@Finance`, `@Ops`, `@Creative` atau menandai beberapa bot sekaligus untuk analisis read-only dengan isolasi tool per peran. HQ tetap menjadi chat utama yang mendelegasikan tahap bisnis melalui satu orkestrator HQ dengan model spesialis yang dapat berbeda. Tiga bot dapat dipilih bersama melalui Multi-Mention. |
 | **P1-4** | **Agen `@Market` (8–12 Persona Sintetis) & Impor CSV** | Diferensiasi & Kemudahan Onboarding Coffee Shop. | Persona sintetis menghasilkan umpan balik kualitatif berlabel jelas **Simulasi Sintetis** (tidak dipakai sebagai tingkat konversi nyata atau input jumlah PO); impor CSV memvalidasi kolom/satuan dan mencegah duplikasi entitas. |
 
 
@@ -115,7 +115,7 @@ TimesFM 2.5 200M menjadi tanggung jawab integrasi dan benchmark Ilyas untuk renc
 
 Referensi implementasi: [TimesFM repo](https://github.com/google-research/timesfm), [checkpoint 2.5 200M](https://huggingface.co/google/timesfm-2.5-200m-pytorch). Bobot 2.5 Apache-2.0; pin versi model/package yang telah dites. TimesFM 3.0 di luar pilihan self-host karena lisensi bobot non-commercial/non-production. Forecasting slice dilanjutkan setelah fondasi P0 terbukti; hasil model belum diuji, dan stabilitas POS/HITL tidak digantungkan pada model baru.
 
-**MVP lock:** pelanggan coffee shop; alur promo dan lima kelompok fitur P0, POS sederhana, analytics, event-driven/cron dasar, laporan periodik, draft approval, satu HQ Gemini, serta rencana forecasting di atas. Personal/Multi-Mention, What-If, automations lanjutan dan Market/CSV sesuai prioritas P1. Simulasi 20–30 persona, market intel/geospatial, dan ekspansi fitur dari blueprint lama tidak dimasukkan ke MVP sekarang. Persona sintetis tetap ide lanjutan P1-4 (versi ringan 8–12), perlu validasi kualitatif dan tidak dianggap konversi nyata. Perubahan besar sesudah lock dicatat sebagai CR dan disepakati user/tim.
+**MVP lock:** pelanggan coffee shop; alur promo dan lima kelompok fitur P0, POS sederhana, analytics, event-driven/cron dasar, laporan periodik, draft approval, satu HQ orchestrator multi-model/multi-provider per agent (Gemini integrasi pertama), serta rencana forecasting di atas. Personal/Multi-Mention, What-If, automations lanjutan dan Market/CSV sesuai prioritas P1. Simulasi 20–30 persona, market intel/geospatial, dan ekspansi fitur dari blueprint lama tidak dimasukkan ke MVP sekarang. Persona sintetis tetap ide lanjutan P1-4 (versi ringan 8–12), perlu validasi kualitatif dan tidak dianggap konversi nyata. Perubahan besar sesudah lock dicatat sebagai CR dan disepakati user/tim.
 ### P2 · Di Luar Cakupan Lomba (Roadmap Pasca-Lomba)
 
 Google Places API real-time (kendala privasi nama pengulas & ToS), Vision AI audit etalase, AI image generation (lambat, mahal, rawan typo Rupiah), ekstraksi OCR nota (`Documents`), kanal WhatsApp/Telegram nyata, integrasi POS eksternal, pembayaran/transfer bank, pengiriman PO langsung ke sistem supplier, reservasi stok lintas promo simultan, serta perluasan target keluar coffee shop ke UMKM produk lain dan UMKM jasa murni berbasis slot jadwal (barbershop, bengkel, klinik).
@@ -125,7 +125,7 @@ Google Places API real-time (kendala privasi nama pengulas & ToS), Vision AI aud
 ## 5. Siklus end-to-end, perilaku agen, dan permukaan UI
 ### Siklus operasional berbasis event (P0 tambahan)
 
-POS internal sederhana menyediakan pintu masuk transaksi harian. Owner/staff berizin memilih menu dan jumlah, mencatat penjualan, dan membatalkan transaksi melalui koreksi yang diaudit. Backend menghitung harga/modal dan komponen resep pada versi transaksi, menulis transaksi, mutasi stok, audit, dan event secara atomik. Event hanya diproses setelah commit. Penerimaan barang atau penyesuaian stok dicatat eksplisit oleh pengguna berizin.
+POS internal sederhana menyediakan pintu masuk transaksi harian. Owner/staff berizin memilih menu dan jumlah, mencatat penjualan, dan membatalkan transaksi melalui koreksi yang diaudit. Backend menghitung harga/modal dan komponen resep pada versi transaksi, menulis transaksi, mutasi stok, audit, dan event secara atomik. **BOM wajib pada backend:** menu/varian memiliki komponen bahan/SKU, kuantitas satuan baku dan versi resep. POS menghitung HPP serta mutasi stok dari BOM; snapshot resep dan HPP disimpan per sale line. Pembatalan mengembalikan stok dari snapshot transaksi asal. Data Finance/Ops dan proyeksi staf memakai sumber yang sama sesuai izin. Event hanya diproses setelah commit. Penerimaan barang atau penyesuaian stok dicatat eksplisit oleh pengguna berizin.
 
 Dashboard Analytics membaca data transaksi dan inventory terbaru, termasuk omzet, unit terjual, HPP/laba kotor, status stok, rencana dan tugas agen. User dapat memberi tujuan melalui HQ/chat, atau mengaktifkan pekerjaan otomatis. Event stok rendah dan jadwal ringkasan memicu pemeriksaan relevan; tidak setiap transaksi memerlukan panggilan model. Agen dapat menghitung/merangkum, membuat temuan dan draf pengadaan, tetapi owner tetap menyetujui PO, perubahan kebijakan, dan transaksi material sesuai peran. Hasil otomatis ditampilkan di dashboard/Inbox/Approval Queue pemilik; tugas dan notifikasi operasional yang relevan tampil pada workspace staf. Target automasi laporan harian/bulanan dapat mengirim ringkasan via email ke owner yang mengaktifkan jadwal dan memverifikasi penerima. Dashboard tetap menyimpan laporan dan status pengiriman; provider, format, dan waktu jadwal disepakati saat implementasi. Tidak mengirim sebelum dikonfigurasi dan diotorisasi.
 
@@ -143,7 +143,7 @@ flowchart TD
   RULE -->|Layak diproses| JOB["Job durable, dedup (Revaldy)"]
   RULE -->|Tidak perlu agent| AN
   JOB --> RUN["AI job runner (Ilyas)"]
-  CHAT["Tujuan owner dari Chat HQ"] --> HQ["HQ Gemini (Ilyas)"]
+  CHAT["Tujuan owner dari Chat HQ"] --> HQ["HQ Orchestrator (Ilyas, model per agent)"]
   RUN --> HQ
   HQ --> TOOL["Tool Finance / Ops / Creative (Azfa + Ilyas)"]
   DATA["Riwayat POS dan stok"] --> FC["Forecast TimesFM 2.5 / baseline (Ilyas)"]
@@ -156,7 +156,7 @@ flowchart TD
   SAVE --> MAIL["Email laporan jika opt-in dan penerima terverifikasi"]
 ```
 
-Revaldy menyediakan event bisnis committed, scheduler/dispatcher, penyimpanan job beserta status, attempt, idempotency dan hasil. Ilyas membangun runner yang mengambil job melalui kontrak backend, memvalidasi context outlet, menjalankan HQ dan tools, serta mengembalikan hasil/trace atau kegagalan terstruktur untuk disimpan. Azfa mendefinisikan kondisi bisnis, input/output tools dan batas tindakan. Proses yang gagal dapat diulang secara aman tanpa menduplikasi draf, laporan atau efek transaksi. Email memakai layanan delivery terotorisasi; PIC integrasi provider masih harus disepakati.
+Satu HQ mengoordinasikan model per agent; HQ menggunakan model reasoning tier tertinggi yang tersedia dan lolos evaluasi, model spesialis fleksibel sesuai kuota dan biaya. Job yang jenisnya pasti dapat langsung merutekan agent relevan sehingga tidak memerlukan panggilan model HQ tambahan. Shared business context menghubungkan transaksi, BOM, stok, supplier, plan, job, laporan dan forecast melalui referensi canonical data/versi. Riwayat thread sementara terisolasi, shared artifacts sesuai otorisasi. Revaldy menyediakan event bisnis committed, scheduler/dispatcher, penyimpanan job beserta status, attempt, idempotency dan hasil. Ilyas membangun runner yang mengambil job melalui kontrak backend, memvalidasi context outlet, menjalankan HQ dan tools, serta mengembalikan hasil/trace atau kegagalan terstruktur untuk disimpan. Azfa mendefinisikan kondisi bisnis, input/output tools dan batas tindakan. Proses yang gagal dapat diulang secara aman tanpa menduplikasi draf, laporan atau efek transaksi. Email memakai layanan delivery terotorisasi; PIC integrasi provider masih harus disepakati.
 
 
 ```mermaid
@@ -288,7 +288,7 @@ Tim menggunakan **monolit TypeScript terpadu** (satu repositori, satu runtime, s
 | **Full-Stack Web & API** | **Next.js (App Router) + TypeScript** | Satu kodebase untuk UI, API routes, orkestrator agen, dan render poster; mudah dijalankan juri (`npm install && npm run dev`). |
 | **UI & Aksesibilitas** | **Tailwind CSS + shadcn/ui + Lucide Icons** | Komponen responsif, ramah keyboard, dan konsisten untuk antarmuka operasional coffee shop. |
 | **Orkestrasi Agent & Validasi** | **Vercel AI SDK (`ai` + `@ai-sdk/google`) + Zod** | *Tool calling* bertipe ketat dengan Zod, pembatasan langkah (`maxSteps`), dan *streaming* jejak agen real-time tanpa boilerplate SSE manual. |
-| **Model LLM** | **Google Gemini API (`gemini-2.5-flash`)** | Latensi rendah (< 2 detik token pertama), akurat untuk *tool calling* & Bahasa Indonesia, hemat kuota, selaras dengan ekosistem GDG. |
+| **Model LLM** | **Gemini API sebagai integrasi awal (kandidat `gemini-3.5-flash-lite`; baseline lama `gemini-2.5-flash` deprecated), multi-model/multi-provider per agent sejak MVP** | HQ, Finance, Ops, Creative dan Asisten Staf memiliki model terkonfigurasi server sesuai kompleksitas, tool calling, bahasa, biaya, latensi serta kuota. Pilihan model/provider aktual diuji sebelum rilis; distribusi beban, retry/backoff dan limiter mempertahankan pekerjaan otomatis saat batas kuota tercapai. |
 | **Database** | **PostgreSQL di Neon (Serverless Postgres)** | Transaksi ACID penuh (`SELECT ... FOR UPDATE`, `UNIQUE`) untuk HITL & audit. **Kritis untuk lomba:** Neon *auto-wake* instan dan **tidak menonaktifkan database permanen setelah 7 hari idle** (aman sepanjang 6–19 Januari). |
 | **ORM & Migrasi** | **Drizzle ORM** | Zero-cold-start di serverless, sintaks dekat SQL (mudah menulis row locking transaksi), 100% type-safe. |
 | **Render Poster Promo (Creative)** | **`next/og` (`ImageResponse` / Satori)** + font lokal `.ttf` | Render poster promo PNG tajam dalam < 1 detik, biaya API Rp0, 0% risiko typo angka Rupiah, dan mendukung branding nama coffee shop secara dinamis. |
@@ -399,7 +399,7 @@ Tenggat resmi lomba adalah **6 Januari 2027 pukul 23.59 WIB** (pendaftaran regul
 |---|---|
 | **13–14 Des** | Kunci PIC peran, setup repo + Next.js + Drizzle + Neon + Vercel staging, siapkan skrip seed preset coffee shop (*Kedai Kopi Senja* dan target *Kedai Kopi Pagi*), dan jalankan wawancara awal 3–5 pemilik kedai kopi. |
 | **15–19 Des** | Bangun skema DB generik UMKM, fungsi deterministik Finance/Ops/Evaluasi + unit test Vitest, generator poster dinamis `next/og`, CRUD ringan Data Usaha + buat usaha mandiri, serta endpoint approval transaksional + audit log. |
-| **20–23 Des** | Sambungkan HQ Orchestrator (Vercel AI SDK + Gemini `2.5-flash`) dengan streaming *Live Agent Trace*, alur revisi, tab Evaluasi *closed-loop*, landing page publik `/`, dan sesi demo terisolasi. **Checkpoint 23 Desember:** seluruh acceptance P0 hijau di staging. Jika belum hijau, **jangan mulai P1**. |
+| **20–23 Des** | Sambungkan HQ Orchestrator (Vercel AI SDK, Gemini integrasi awal dan model per agent yang ditetapkan tim) dengan streaming *Live Agent Trace*, alur revisi, tab Evaluasi *closed-loop*, landing page publik `/`, dan sesi demo terisolasi. **Checkpoint 23 Desember:** seluruh acceptance P0 hijau di staging. Jika belum hijau, **jangan mulai P1**. |
 | **24–28 Des** | Integrasikan modul P1 sesuai prioritas (`P1-1` Slider *What-If* → `P1-2` Automations/`Trigger Now` → `P1-3` Mode Personal/Multi-Mention → `P1-4` jika sempat), lalu uji regresi P0 penuh. **Checkpoint 28 Desember:** kunci daftar fitur final untuk aplikasi, proposal, dan video; potong P1 yang belum stabil ke roadmap. |
 | **29 Des–3 Jan** | Uji pengguna (baseline manual vs agent pada 3–5 responden), uji beban/rate-limit sesi demo, selesaikan Proposal PDF (≤ 10 halaman isi), Poster lomba (1080×1350 + QR ke `/`), Surat Orisinalitas, dan README 9 bagian. **Bekukan fitur internal pada 3 Januari.** |
 | **4–6 Jan** | Pastikan pendaftaran tim & berkas administrasi beres (maks. 4 Jan). Rekam video satu take 90–180 detik dari versi deployment & commit final. Uji seluruh tautan & QR dari perangkat/browser lain. **Target internal submit: 5 Januari 2027** (batas resmi 6 Januari 2027, 23.59 WIB). |
@@ -413,12 +413,12 @@ Tenggat resmi lomba adalah **6 Januari 2027 pukul 23.59 WIB** (pendaftaran regul
 | **Frontend & UX** | Landing page `/` + demo dashboard, switcher/onboarding coffee shop, HQ Workspace + *Live Agent Trace*, kartu *trade-off* & approval, tampilan Poster, Evaluasi *closed-loop*, Audit Log, dan tab Data Usaha. |
 | **QA & Rilis** | Fixture 2 preset coffee shop, suite tes Vitest (`AT-01`–`AT-21` dan regresi `AT-15R`), uji multi-browser/incognito, konsistensi commit–deployment–video, dan latihan Q&A Final. |
 
-Pembagian kerja tiga builder dan tanggung jawab awal anggota keempat dirinci dalam [JOBDESK-TIM.md](JOBDESK-TIM.md). Ilyas telah membangun landing dan dashboard demo yang tersedia pada branch dev; tugas berikutnya memanfaatkan UI tersebut dan menyambungkan data server, termasuk modul POS dan analytics.
+Pembagian kerja tiga builder dan tanggung jawab awal anggota keempat dirinci dalam [JOBDESK-TIM.md](JOBDESK-TIM.md). Draft kontrak API bersama v0.1 disiapkan terpisah untuk review tim sebelum integrasi; mencakup interface, role dan dataset/BOM. Ilyas telah membangun landing dan dashboard demo yang tersedia pada branch dev; tugas berikutnya memanfaatkan UI tersebut dan menyambungkan data server, termasuk modul POS dan analytics.
 
 | PIC | Tambahan tanggung jawab terhadap baseline GitHub v1.1 |
 |---|---|
 | Azfa | Aturan trigger/threshold bisnis, definisi serta validasi tools untuk pekerjaan otomatis dan aturan tugas operasional staf. |
-| Ilyas | Orkestrasi Gemini reusable, routing/context, AI job runner, integrasi/benchmark TimesFM 2.5, chatbot staf dengan akses tool sesuai role dan pengujian AI dari chat maupun pekerjaan otomatis. |
+| Ilyas | Orkestrasi reusable (Gemini pertama, multi-model per agent), routing/context, AI job runner, integrasi/benchmark TimesFM 2.5, chatbot staf dengan akses tool sesuai role dan pengujian AI dari chat maupun pekerjaan otomatis. |
 | Revaldy (Sandy) | POS, mutasi stok, event dispatcher/scheduler, job persistence, penyimpanan hasil, POS UI, analytics, Inbox, tampilan hasil automasi, workspace staf, penyimpanan tugas/notifikasi dan role enforcement. |
 | Wasima | Integrasi frontend, QA demo dan materi lomba sesuai tanggung jawab awal. |
 
