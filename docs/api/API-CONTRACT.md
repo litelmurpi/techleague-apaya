@@ -1,6 +1,23 @@
 # Shared builder API contract — draft for team review
 
-Status: Proposed contract v0.1 (20 Des 2026); agree on 21 Des with Ilyas, Azfa, Revaldy and Wasima before cross-module coding. Existing app has browser simulation and DB schema, no verified server route implementation. Routes and types below are proposed unless already specified by [PRD](PRD-AI-Headquarters-Tech-League-2026.md). Role/tools, job contracts and implementation interfaces are summarized below; [jobdesk](JOBDESK-TIM.md).
+Status: Proposed contract v0.1 (20 Des 2026); agree on 21 Des with Ilyas, Azfa, Revaldy and Wasima before cross-module coding. Existing app has browser simulation and DB schema, no verified server route implementation. Routes and types below are proposed unless already specified by [PRD](../PRD-AI-Headquarters-Tech-League-2026.md). Role/tools, job contracts and implementation interfaces are summarized below; [jobdesk](../JOBDESK-TIM.md).
+
+## Contract artifacts and Swagger UI
+
+- [OpenAPI 3.1.1](openapi.json) is the machine-readable draft for the HTTP boundary (39 paths, 45 operations). It specifies method, input/response schema, example, errors, session-cookie security, role/owner and priority metadata. Proposed field names, cookie, idempotency header, statuses and SSE framing need builder review; this is a design contract, with no verified route execution yet.
+- [Swagger UI](swagger.html) renders the OpenAPI file as interactive documentation. Local preview uses the official Swagger UI distribution pinned at 5.36.0. The browser loads only the spec and viewer from a dedicated local folder; remote schema validation and Try it out are disabled while routes are still proposed.
+- This Markdown contract remains the narrative reference for ownership, mandatory BOM, business invariants, tool/service/job contracts and the review agenda. HTTP payload and status definitions live in OpenAPI; change both documents if affected and regenerate/check consumer DTOs against the reviewed spec. Do not publish the private dataset link or secrets.
+
+Preview locally on Windows PowerShell from the repo root:
+
+```powershell
+$preview = Join-Path $env:TEMP 'aihq-swagger-preview'
+New-Item -ItemType Directory -Path $preview -Force | Out-Null
+Copy-Item -LiteralPath docs/api/openapi.json,docs/api/swagger.html -Destination $preview -Force
+python -m http.server 8876 --bind 127.0.0.1 --directory $preview
+```
+
+Open [Swagger UI local](http://127.0.0.1:8876/swagger.html). Re-copy files after edits. This standalone preview requires network for the pinned Swagger UI assets and exposes only the copied public contract files on loopback. Validate the contract with `npx --yes @redocly/cli@2.97.0 lint --extends minimal docs/api/openapi.json`. Chat SSE is a text stream with typed message envelopes referenced through `x-event-schema`; the linter may flag that extension-only schema as unused.
 
 ## 1. Interface ownership and trust boundary
 
@@ -62,7 +79,7 @@ Common conventions:
 | GET /api/suppliers | itemId, cursor | scoped active quotes, packs/MOQ/lead time/cost/version | Sandy; owner only |
 | POST/PATCH /api/catalog, /api/inventory-items, /api/suppliers | entity fields/version | validated record, audit/version | Sandy; owner only; stock mutation via movement service |
 | GET/PATCH /api/policy | version, fields (margin, spending, permitted triggers etc.) | policy metadata/version | Sandy; owner only |
-| POST /api/pos/sales | cart[{offerId,qty,approved selling price/discount}], optional promoRef, idempotency key | saleId/status, lines and receipt summary, server values; BOM version/recipe+HPP snapshot, stock/movement refs | Sandy; owner/staff assigned outlet; server prices/policy |
+| POST /api/pos/sales | cart[{offerId,qty,approved selling price/discount}], optional promoRef, idempotency key | saleId/status, role-safe lines and receipt summary; BOM version/recipe/HPP snapshot and stock/movement refs persisted by server; staff response excludes financial costs | Sandy; owner/staff assigned outlet; server prices/policy |
 | POST /api/pos/sales/[id]/void | reason, version, idempotency key | reversal reference/status | Sandy; owner or specifically authorized staff; rule TBD, snapshot reversal |
 | POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
 | GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
