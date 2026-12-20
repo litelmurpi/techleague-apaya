@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin } from "../umkm-engine";
+import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, formatRupiah, rankQuotes } from "../umkm-engine";
 import type { Role } from "../workspace-model";
 import type { AgentRole } from "./models";
 
@@ -8,6 +8,12 @@ const baseUnit = z.enum(["g", "ml", "pcs"]);
 const inputUnit = z.enum(["g", "kg", "ml", "L", "pcs", "cup", "pack", "box"]);
 const fixtureSchema = z.object({
   synthetic: z.literal(true),
+  referencePricesIdr: z.record(z.string(), z.number().int().positive()).optional(),
+  history: z.object({
+    workspaceId: z.string(),
+    rows: z.array(z.object({ date: z.iso.date(), offerId: z.string(), qtySold: z.number().int().nonnegative(),
+      revenueIdr: z.number().int().nonnegative(), cogsIdr: z.number().int().nonnegative(), source: z.literal("synthetic") })),
+  }).optional(),
   workspace: z.object({
     id: z.string().min(1),
     name: z.string().min(1),
@@ -50,16 +56,16 @@ export const marginInputSchema = z.strictObject({
 export type MarginInput = z.infer<typeof marginInputSchema>;
 
 export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
-  const { workspace } = fixtureSchema.parse(fixture);
+  const { workspace, referencePricesIdr, history } = fixtureSchema.parse(fixture);
   const { workspaceId, actorRole, agent } = scope;
-  if (workspaceId !== workspace.id) throw new Error("Fixture workspace access denied.");
+  if (workspaceId !== workspace.id || (history && history.workspaceId !== workspaceId)) throw new Error("Fixture workspace access denied.");
   if ((actorRole !== "OWNER" && actorRole !== "STAFF") ||
       (actorRole === "STAFF" ? agent !== "STAFF" : !["HQ", "FINANCE", "OPS", "CREATIVE"].includes(agent))) {
     throw new Error("Agent access denied.");
   }
 
-  const sourceHash = createHash("sha256").update(JSON.stringify(workspace)).digest("hex");
-  const sourceRef = (entityType: "workspace" | "offer", id: string) => ({
+  const sourceHash = createHash("sha256").update(JSON.stringify({ workspace, referencePricesIdr, history })).digest("hex");
+  const sourceRef = (entityType: "workspace" | "offer" | "item" | "sales_history", id: string) => ({
     entityType, id, sourceKind: "synthetic" as const, sourceHash,
   });
 
@@ -70,7 +76,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       return {
         name: workspace.name,
         outletName: workspace.outletName,
-        offers: workspace.offers.map(({ id, name }) => ({ id, name })),
+        offers: workspace.offers.map(({ id, name }) => ({ id, name, referencePriceIdr: referencePricesIdr?.[id] ?? null })),
         ...(["HQ", "FINANCE", "OPS"].includes(agent) ? { policy: { ...workspace.policy } } : {}),
         sourceRefs: [sourceRef("workspace", workspace.id)],
       };
@@ -94,6 +100,59 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
         data: { offerId, name: offer.name, components },
         sourceRefs: [sourceRef("offer", offerId)],
       };
+    },
+    getOfferCost(offerId: string) {
+      if (agent !== "FINANCE") return { status: "forbidden" as const };
+      const offer = workspace.offers.find(item => item.id === offerId);
+      if (!offer) return { status: "not_found" as const };
+      const cost = calculateOfferHpp(offer, workspace.items);
+      const sourceRefs = [sourceRef("offer", offerId)];
+      return cost.ok ? { status: "ok" as const, data: cost, sourceRefs }
+        : { status: "missing_data" as const, issues: cost.issues, sourceRefs };
+    },
+    getSalesSummary(start: string, endExclusive: string) {
+      if (agent !== "FINANCE") return { status: "forbidden" as const };
+      const timeRange = z.tuple([z.iso.date(), z.iso.date()]).safeParse([start, endExclusive]);
+      if (!timeRange.success || start >= endExclusive) return { status: "invalid_input" as const };
+      const days = (Date.parse(endExclusive) - Date.parse(start)) / 86_400_000;
+      if (days > 366) return { status: "invalid_input" as const };
+      if (!history) return { status: "missing_data" as const };
+      const rows = history.rows.filter(row => row.date >= start && row.date < endExclusive);
+      const keys = new Set(rows.map(row => `${row.date}:${row.offerId}`));
+      const offers = new Set(workspace.offers.map(offer => offer.id));
+      if (keys.size !== rows.length || rows.some(row => !offers.has(row.offerId))) return { status: "invalid_input" as const };
+      const observedDays = new Set(rows.map(row => row.date)).size;
+      const coverage = offers.size ? rows.length / (days * offers.size) : 0;
+      const sum = rows.reduce((totals, row) => ({ units: totals.units + row.qtySold,
+        revenueIdr: totals.revenueIdr + row.revenueIdr, cogsIdr: totals.cogsIdr + row.cogsIdr }), { units: 0, revenueIdr: 0, cogsIdr: 0 });
+      const sourceRefs = [sourceRef("sales_history", workspaceId)];
+      return { status: coverage === 1 ? "ok" as const : "missing_data" as const,
+        data: { ...sum, grossProfitIdr: sum.revenueIdr - sum.cogsIdr, start, endExclusive, observedDays, coverage, sourceKind: "synthetic" as const }, sourceRefs };
+    },
+    getInventoryStatus(itemId: string) {
+      if (!["OPS", "STAFF"].includes(agent)) return { status: "forbidden" as const };
+      const item = workspace.items.find(entry => entry.id === itemId);
+      if (!item) return { status: "not_found" as const };
+      const sourceRefs = [sourceRef("item", itemId)];
+      return { status: item.stock === null ? "missing_data" as const : "ok" as const,
+        data: { itemId, name: item.name, unit: item.baseUnit, available: item.stock }, sourceRefs };
+    },
+    compareSupplierQuotes(itemId: string, shortage: number) {
+      if (agent !== "OPS") return { status: "forbidden" as const };
+      if (!Number.isFinite(shortage) || shortage <= 0) return { status: "invalid_input" as const };
+      const item = workspace.items.find(entry => entry.id === itemId);
+      if (!item) return { status: "not_found" as const };
+      const sourceRefs = [sourceRef("item", itemId)];
+      const quotes = rankQuotes(item, shortage, workspace.quotes);
+      return { status: quotes.length ? "ok" as const : "missing_data" as const, data: quotes, sourceRefs };
+    },
+    previewPromo(offerId: string, priceIdr: number) {
+      if (agent !== "CREATIVE") return { status: "forbidden" as const };
+      if (!Number.isSafeInteger(priceIdr) || priceIdr <= 0) return { status: "invalid_input" as const };
+      const offer = workspace.offers.find(entry => entry.id === offerId);
+      if (!offer) return { status: "not_found" as const };
+      return { status: "ok" as const, data: { offerId, name: offer.name, priceIdr, previewOnly: true,
+        copy: `${offer.name} • ${formatRupiah(priceIdr)} — ${workspace.name}` }, sourceRefs: [sourceRef("offer", offerId)] };
     },
     evaluateMargin(input: z.infer<typeof marginInputSchema>) {
       if (agent !== "FINANCE") return { status: "forbidden" as const };

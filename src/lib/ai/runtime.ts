@@ -3,14 +3,13 @@ import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import { createFixtureContext, marginInputSchema, type MarginInput } from "./context";
 import { runFinanceCheck } from "./finance";
-import type { ResolvedAgentModel } from "./models";
+import { runReadOnlyAgent, type ModelResolver } from "./read-only";
 
-type Resolver = (role: "HQ" | "FINANCE" | "OPS") => ResolvedAgentModel;
 type Trace = Awaited<ReturnType<typeof runFinanceCheck>>["trace"][number] | {
   agent: "HQ" | "OPS";
   provider: string;
   modelId: string;
-  tool: "delegate_finance" | "check_stock";
+  tool: "delegate_finance" | "check_stock" | "delegate_read";
   status: string;
   durationMs: number;
 };
@@ -27,7 +26,7 @@ const selectPriceSchema = z.strictObject({
   version: z.number().int().positive(), priceIdr: z.number().int().positive().safe(),
 });
 
-export function createPromoSession(readFixture: () => unknown, workspaceId: string, resolve: Resolver) {
+export function createPromoSession(readFixture: () => unknown, workspaceId: string, resolve: ModelResolver) {
   let pending: PromoPlan | undefined;
   let busy = false;
 
@@ -100,9 +99,10 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
         if (hq.role !== "HQ") throw new Error("HQ model mismatch.");
         const signal = AbortSignal.timeout(45_000);
         const requests: MarginInput[] = [];
+        const readRequests: ("FINANCE" | "OPS" | "CREATIVE")[] = [];
         await generateText({
           model: hq.model,
-          instructions: "Anda HQ coffee shop. Jika user meminta pengecekan promo, delegasikan Finance dengan menu ID, harga jual per unit dan target yang eksplisit. Jika ada data ambigu atau tidak diberikan, jangan menebak. Jangan memilih harga baru, menyetujui PO atau mengubah data.",
+          instructions: "Anda HQ coffee shop. Untuk rencana promo lintas agent gunakan delegate_finance dengan menu ID, harga jual per unit dan target eksplisit. Untuk pertanyaan informasi satu divisi gunakan delegate_read. Jika ambigu jangan menebak. Jangan memilih harga baru, menyetujui PO atau mengubah data.",
           prompt: `Katalog dan kebijakan: ${JSON.stringify(hqContext.getOutletContext())}\nTujuan: ${message}`,
           tools: {
             delegate_finance: tool({
@@ -114,9 +114,24 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
                 return { status: "accepted_for_validation" };
               },
             }),
+            delegate_read: tool({
+              description: "Delegasikan pertanyaan read-only ke satu divisi yang relevan.",
+              inputSchema: z.strictObject({ agent: z.enum(["FINANCE", "OPS", "CREATIVE"]) }),
+              execute: async ({ agent }) => {
+                const started = Date.now();
+                readRequests.push(agent);
+                trace.push({ agent: "HQ", provider: hq.provider, modelId: hq.modelId, tool: "delegate_read", status: "ok", durationMs: Date.now() - started });
+                return { status: "accepted_for_validation" };
+              },
+            }),
           }, stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal,
         });
-        if (requests.length !== 1) return { status: "AWAITING_INPUT" as const, reason: "NEEDS_ONE_CLEAR_PROMO", trace };
+        if (requests.length + readRequests.length !== 1) return { status: "AWAITING_INPUT" as const, reason: "NEEDS_ONE_CLEAR_REQUEST", trace };
+        if (readRequests.length === 1) {
+          const role = readRequests[0];
+          const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, actorRole: "OWNER", agent: role }), resolve, message, signal);
+          return { ...result, trace: [...trace, ...result.trace] };
+        }
         const result = await evaluatePlan(fixture, requests[0], signal);
         return { ...result, trace: [...trace, ...result.trace] };
       } catch {
