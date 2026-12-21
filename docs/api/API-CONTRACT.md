@@ -1,0 +1,193 @@
+# Shared builder API contract — draft for team review
+
+Status: Proposed contract v0.2 (20 Des 2026) aligned to PRD v1.7; P0 scope accepted by Ilyas, review concrete DTOs on 21 Des before cross-module coding. Existing app has browser simulation and DB schema, no verified server route implementation. Routes and types below are proposed unless already specified by [PRD](../PRD-AI-Headquarters-Tech-League-2026.md). Role/tools, job contracts and implementation interfaces are summarized below; [jobdesk](../JOBDESK-TIM.md).
+
+## Contract artifacts and Swagger UI
+
+- [OpenAPI 3.1.1](openapi.json) is the machine-readable draft for the HTTP boundary (39 paths, 45 operations). It specifies method, input/response schema, example, errors, session-cookie security, role/owner and priority metadata. v0.2 adds role-filtered context/insight/outcome metadata to existing HTTP responses; shared memory writes remain internal trusted services. Proposed field names, cookie, idempotency header, statuses and SSE framing need builder review; this is a design contract, with no verified route execution yet.
+- [Swagger UI](swagger.html) renders the OpenAPI file as interactive documentation. Local preview uses the official Swagger UI distribution pinned at 5.36.0. The browser loads only the spec and viewer from a dedicated local folder; remote schema validation and Try it out are disabled while routes are still proposed.
+- This Markdown contract remains the narrative reference for ownership, mandatory BOM, business invariants, tool/service/job contracts and the review agenda. HTTP payload and status definitions live in OpenAPI; change both documents if affected and regenerate/check consumer DTOs against the reviewed spec. Do not publish the private dataset link or secrets.
+
+Preview locally on Windows PowerShell from the repo root:
+
+```powershell
+$preview = Join-Path $env:TEMP 'aihq-swagger-preview'
+New-Item -ItemType Directory -Path $preview -Force | Out-Null
+Copy-Item -LiteralPath docs/api/openapi.json,docs/api/swagger.html -Destination $preview -Force
+python -m http.server 8876 --bind 127.0.0.1 --directory $preview
+```
+
+Open [Swagger UI local](http://127.0.0.1:8876/swagger.html). Re-copy files after edits. This standalone preview requires network for the pinned Swagger UI assets and exposes only the copied public contract files on loopback. Validate the contract with `npx --yes @redocly/cli@2.97.0 lint --extends minimal docs/api/openapi.json`. Chat SSE is a text stream with typed message envelopes referenced through `x-event-schema`; the linter may flag that extension-only schema as unused.
+
+## 1. Interface ownership and trust boundary
+
+```mermaid
+flowchart LR
+    UI[Wasima: existing frontend wiring] --> AUTH[Sandy: session / scoped API]
+    UI --> CHAT[Ilyas: /api/chat]
+    CHAT --> AUTH
+    CHAT --> R[Ilyas: model runtime]
+    R --> T[Azfa: typed business tools]
+    T --> DATA[Sandy: data / artifact services]
+    POS[Sandy: POS] --> DATA
+    DATA --> J[Sandy: event / job queue]
+    J --> RUN[Ilyas: job runner]
+    RUN --> R
+    R --> DATA
+    DATA --> UI
+```
+
+Azfa defines tool contracts, data requirements and rules; Ilyas registers and executes those tools; Revaldy provides trusted scoped repositories and persistence/authorization; Wasima consumes public UI contracts, owns original frontend wiring and QA. Sandy owns new POS/staff UI. Shared DTO/type schemas live in a small shared TypeScript module, candidate `src/lib/contracts/`, agreed naming/location before coding; Zod for external input, typed service results. Public API is HTTP; internal same-process service contracts are TS calls. If runner is a separate process, authenticated internal routes can implement the same contract. LLM has no direct DB/SQL, unauthenticated service endpoint, role assignment, approval or payment access.
+
+Common conventions:
+- Signed HTTP-only cookie session; validate membership and active outlet on every request. An ID or outlet path parameter is a selector, never authority. Staff projection excludes HPP/margin/laba/supplier quote, private owner reports and finance traces. CSRF/Origin checks for cookie-auth writes, input schemas and server-side privileges.
+- IDs opaque strings from service; timestamps ISO 8601 UTC, business days in outlet timezone; positive integer IDR for prices, base-unit g/ml/pcs for stock; quantities validated and decimal as domain requires. Null unknown, zero separate. Consistent enum/status. Version and sourceHash for mutable plans/drafts.
+- Success JSON `{data,requestId}`; errors `{error:{code,message,fieldErrors?,retryAt?,currentVersion?},requestId}`. 400 invalid input, 401 unauthenticated, 403 unauthorized, 404 scoped absent, 409 stale/conflict/idempotency mismatch, 422 missing/blocking business data when appropriate, 429 rate limited, 503 upstream unavailable. Errors do not reveal other outlets. Domain blocked/awaiting_input are valid workflow outcomes as typed results. Sensitive detail filtered.
+- Owner writes/transactions require idempotency key (header or field, decide one). Repeat same scope/key+same payload returns original effect, conflicting payload 409. Atomic service writes/audit and cross-outlet deny. Demo public landing uses existing non-LLM simulation, no real data; ephemeral demo isolated/reset only caller workspace.
+
+## 2. Shared dataset and mandatory BOM backend contract
+
+**Shared team test data:** folder Data Sintesis Kopi Senja (Google Drive, shared separately by Ilyas to team), or AI-HQ-Senja-Pagi-Team-Data-v1.zip. Download/use the folder for backend, business tools, AI and QA. Data sintetis Senja/Pagi. Dataset is distributed outside Git; ask Ilyas for the team folder link/access. Shared folder verified 20 Des; owner controls access.
+
+| File/subfolder | Builder uses it for |
+|---|---|
+| kedai-kopi-senja.json, kedai-kopi-pagi.json | Outlet/recipe/policy test baseline used by all builders |
+| backend/catalog-offers.csv, backend/inventory-items.csv, backend/offer-components.csv | **Mandatory BOM**: menu/variant ID -> ingredient/SKU ID, recipe version, per-unit qty in base unit; master costs from inventory |
+| backend/supplier-quotes.csv, backend/policies.csv, backend/demo-opening-stock.csv | Current quote, margin/budget and canonical demo stock |
+| backend/pos-sales.csv, backend/pos-sale-lines.csv, backend/stock-movements.csv, backend/history-opening-stock.csv | 1.891 synthetic sales/lines and 8.403 stock movements from 32-day history; HPP/recipe snapshots, reconciliation |
+| daily-sales.csv, daily-stock.csv, history-summary.json, backend/reconciliation.json | Actual-like synthetic aggregates as expected outputs for analytics, report and forecasting |
+| backend/actors.csv, agent-scenarios.json, operational-scenarios.json | Role and integration/failure scenario fixtures |
+
+**Mandatory backend BOM / recipe (Revaldy, with Azfa business rules):**
+
+1. Persist menu/variant and component/SKU recipe in catalog_offers + offer_components + inventory_items (existing schema), scoped by outlet; use offerVersion and quantities in g/ml/pcs. Normalize logical fixture IDs into DB UUIDs within outlet; validate that all referenced items belong to same outlet. Missing/incompatible unit/quantity or cost is explicitly rejected/clarified as appropriate.
+2. At POS sale, read server-authoritative recipe version and selling price/discount policy, calculate HPP and required quantities via deterministic shared engine/domain rules. Multiply per-unit quantities by units sold, aggregate same item from all cart lines. Atomically save sale/lines, recipe and HPP snapshot, stock movements, audit and outbox event; stock cannot be deducted twice on retry. Ensure concurrent requests cannot oversell existing available stock. No agent/model arithmetic or raw SQL from model.
+3. Void/reversal restores quantities from original sale-line recipe snapshot, not current BOM. Menu edits increment version; previous sale costs/usage remain historical. Receipts/adjustments through authorized movement service; PO approval alone does not change stock.
+4. Finance, Ops, Staff (filtered) and connected business graph must read the same canonical BOM and actual inventory data. Staff view excludes ingredient unit cost/HPP/margin/supplier finance. Reports and forecasts consume committed sales/stock data; source forecast distinct from actual.
+5. Acceptance fixture: Paket Wisuda one unit = 300 ml oat + 1 espresso base + 1 cup; HPP Rp12.500. Starting oat 5.000 ml, POS sale 1 leaves 4.700 ml; retry remains 4.700; authorized void restores 5.000. 50-unit promo requires 15 L, shortage 10 L and expected PO draft Rp240.000. Reconcile 32-day history to provided summary. Keep PRD demo stock separate from historical closing snapshot. Source data/code already exists for cost/stock calculations; Sandy must supply persistence/services and Azfa confirm formula/edge policy. No successful backend implementation claimed.
+
+## 2.1. Public API proposal (all builders)
+
+| Route/method | Request / query (minimum) | Response | PIC / permission |
+|---|---|---|---|
+| POST /api/auth/login; POST /api/auth/logout | login credentials; logout session | session cookie + scoped actor / revoke | Sandy; validate credential and demo mode |
+| GET /api/session | none | actor role, permitted outlets, activeOutlet, display info, demo flag | Sandy; authenticated |
+| POST /api/session/outlet | outletId | selected outlet/context | Sandy; membership only |
+| POST /api/demo; POST /api/demo/reset | presetKey or custom fixture reference, reset own scope | ephemeral workspace/session and preset catalog | Sandy; isolated demo; no actual business data |
+| GET /api/catalog | filter, cursor | role-scoped menu, current price, recipe version and operational fields | Sandy; owner/staff projection |
+| GET /api/inventory | filter, cursor | itemId, unit, available, asOf, version; owner-only cost/threshold fields as applicable | Sandy |
+| GET /api/suppliers | itemId, cursor | scoped active quotes, packs/MOQ/lead time/cost/version | Sandy; owner only |
+| POST/PATCH /api/catalog, /api/inventory-items, /api/suppliers | entity fields/version | validated record, audit/version | Sandy; owner only; stock mutation via movement service |
+| GET/PATCH /api/policy | version, fields (margin, spending, permitted triggers etc.) | policy metadata/version | Sandy; owner only |
+| POST /api/pos/sales | cart[{offerId,qty,approved selling price/discount}], optional promoRef, idempotency key | saleId/status, role-safe lines and receipt summary; BOM version/recipe/HPP snapshot and stock/movement refs persisted by server; staff response excludes financial costs | Sandy; owner/staff assigned outlet; server prices/policy |
+| POST /api/pos/sales/[id]/void | reason, version, idempotency key | reversal reference/status | Sandy; owner or specifically authorized staff; rule TBD, snapshot reversal |
+| POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
+| GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
+| GET /api/dashboard/analytics | period | actual revenue/COGS/grossProfit/units, coverage, stock alerts/job state | Sandy; owner only |
+| GET /api/inbox; GET /api/tasks | cursor/status | role-scoped findings, report/draft refs or staff tasks | Sandy; owner/staff filtered |
+| POST /api/tasks/[id]/complete | observed result/note, version, idempotency | task status/actor/time, no implicit stock change | Sandy; assigned staff or owner |
+| GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
+| GET /api/drafts; GET /api/purchase-orders; GET /api/audit | cursor/status/filter | draft, PO or audit projection | Sandy; owner |
+| POST /api/drafts/[id]/approve; /reject; /revise | draft version, allowed revision inputs or reason, idempotency key | status; approve returns unique PO/audit ref; revise supersedes prior draft | Sandy; owner; revalidate sourceHash/TTL/budget/outlet |
+| POST /api/plans/[id]/evaluation | version, actual units source/period or POS reference, idempotency | actual metrics, variance, coverage | Sandy; owner; dedupe POS/manual |
+| GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
+| GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
+| GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | schedule config / version; Trigger Now idempotency | schedule/status/jobs/nextDueAt | Sandy; owner; custom schedule/trigger P1 |
+| GET /api/posters/[id] | artifact ID | authorized PNG/preview/version metadata | Sandy service, Azfa creative tool + Ilyas integration; owner; active safe projection for staff |
+| POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
+
+For simplicity, grouped route rows can be separate endpoints or a minimal existing service method. Concrete route names and data schema to be approved tomorrow. Do not build endpoints outside MVP solely because named here; P1 actions need stable P0. Include owner onboarding/edit custom coffee shop data and staff navigation on same app; membership management scope for MVP remains agreed with Sandy. Model configuration server-only and not part of owner settings UI.
+
+## 3. Chat API (Ilyas ↔ Wasima/Sandy)
+
+`POST /api/chat` proposed JSON:
+```json
+{
+  "conversationId": "existing-thread-or-null",
+  "message": "Siapkan promo 50 paket harga Rp18000",
+  "target": { "mode": "HQ", "agents": [] },
+  "planRef": null,
+  "clientMessageId": "stable-client-uuid"
+}
+```
+Owner P0 HQ (target default HQ); Staff server enforces staff mode regardless of client, reject owner-only targeting; P1 `PERSONAL` exactly one specialist, `MULTI_MENTION` distinct 2–3. Thread isolation is the provisional default, subject to team review. Continuation from pricing card uses structured action `{type:"SELECT_PRICE",planId,version,priceIdr}` instead of free text authority; server revalidates plan, state and current costs. Include conversation ID+clientMessageId and idempotency; user message <=500 chars. Provider chosen at server role config, not request.
+
+Response proposal streaming SSE typed event envelopes (same structured DTOs can be adapted to AI SDK stream), field common `{type,runId,seq,createdAt}`; negotiate transport/AI SDK framing with Wasima. Before start regular HTTP error; after start error event+terminal status. Sequence monotonic per run, stable traceId per actual tool step. Example:
+```text
+run.started     {runId, conversationId, status:RUNNING}
+agent.started   {subRunId, agent, modelId}
+tool.started    {traceId, agent, tool, status:"running"}
+tool.completed  {traceId, resultRef, safeSummary, durationMs, status:"ok"}
+card.upsert     {cardId, kind, typedPayload, sourceRefs}
+message.delta   {messageId, agent, textDelta}
+run.updated     {status:"AWAITING_INPUT", pendingAction:{type:"SELECT_PRICE",planId,version,options:[...]}}
+run.finished    {status:"AWAITING_INPUT", messageId, resultRefs}
+```
+Existing `Card`, `TraceStep`, `ChatMessage` from src/lib/workspace-model.ts reuse via adapter where compatible; extend metadata/Staff model and legacy ALL migration when needed. Do not send raw prompt/chain of thought, secret or forbidden tool fields. Final message and plan/run metadata persisted by service. Proposed GET /api/chat/conversations/[id]/messages and GET /api/chat/runs/[id] for reload/reconnect; if stream abort after service writes, client recovers persisted state and same clientMessageId does not create duplicate logical run. User retry revalidates stale plan. Existing 45s interactive / 8 steps / 15 runs per hour per session/IP targets; check root/subtask budget with model latency. Async result status separate from queued AI jobs.
+
+## 4. Internal builder service contracts (Sandy ↔ Ilyas ↔ Azfa)
+
+These are trust-bound TS interfaces by default. Jobs are durable, quota and recovery policies are summarized below.
+
+| Operation | Input / result minimum | Test/invariant |
+|---|---|---|
+| getScopedContext | trusted ActorScope + requested entity refs -> typed scoped views, sourceRefs, policy/version | deny other outlet, staff field filter, latest source |
+| getOffer/Stock/Quotes/SalesSummary | scoped IDs/period -> typed domain DTOs | source provenance, valid units/dates; latest/closed period |
+| calculate/validate tool | input Zod role schema + scoped DTO -> result envelope | Azfa rules and engine, no SQL/side effects by model except authorized artifact service |
+| getRelatedContext | scoped entity, relation allowlist, bounded result -> nodes/edges and source refs | connected business graph derives from canonical DB; no cross-tenant/global graph |
+| getContextForTask / listRelevantInsights | trusted scope + task, subject refs, period/asOf and bounded limit -> fresh facts, current/historical insights and typed outcome/plan refs | same tenant/role allowlist, source/version/coverage, thread isolation; staff operational view only |
+| upsertInsight / recordOutcome | trusted verified calculation or outcome, period, metricVersion, sourceRefs/hash, run/job ref -> typed versioned artifact/insight ref | idempotent revision; committed canonical facts only, invalidation on correction; no arbitrary LLM write or owner policy change |
+| savePlan/Artifact | typed data, source/version, run/job ref, idempotency scope -> plan/version/draft/report/task/forecast ref | atomic writes, repeat returns same artifact, no approve tool |
+| enqueue/claim/renew/finishJob | trusted evt/slot/lease scoped envelope -> job state/attempt/result ref | exclusive lease/token, expiry/retry, stale claim rejected |
+| forecast adapter | series refs/values/dates/unit/cutoff/horizon -> forecast artifact result + model/version/coverage | chronological validation, actual/predicted separated, fallback valid |
+| delivery service | reportId, approved schedule, verified recipientRef/idempotency -> delivery status | report persistence independent, provider transport PIC TBD |
+
+Event envelope draft `{eventId,type,workspaceId,outletId,source:{entityType,id,version},occurredAt,payloadRef,policyVersion}`. Internal job includes `jobId,jobType,sourceRef,slot/period,scope,attempt,leaseToken,leaseUntil,dedupeKey,nextAttemptAt`; runner does not assume role OWNER. Job lifecycle: QUEUED → RUNNING → COMPLETED, RETRY_DELAYED, WAITING_OWNER/BLOCKED, FAILED or CANCELLED; stale claim is rejected and recovered by persisted lease. Retry makes no duplicate effects. Provider rate limits use Retry-After or bounded backoff; fallback only validated role model, same permission and authorized budget. Date/period dedupe, stock-threshold episode dedupe and forecast cutoff/version dedupe are separate keys. Approval/draft schema gap: existing po_drafts.promo_plan_id NOT NULL; stock/forecast procurement requires general sourceRef contract. Sandy and Azfa agree shape before automated draft writes.
+
+### Shared Context Graph and evidence-backed learning (mandatory P0)
+
+The team builds a connected business and agent memory layer over canonical Neon/PostgreSQL. It links data facts, conversations, plans, jobs/runs, decisions/results and validated prior outcomes. Existing P0 workflows remain intact. Ilyas owns context retrieval, memory orchestration and insight/learning jobs; Sandy owns scoped persistence, data/relations, event and service interfaces; Azfa owns metric definitions, coverage/threshold/trigger rules and insight validation. Wasima tests visible outputs and denial cases. No new graph database or graph visualization is required for MVP.
+
+| Store | Required fields / relation |
+|---|---|
+| Thread/message | workspace/outlet and authorized participant, threadId, messageId, role, createdAt; link only to authorized plan/run. Raw conversation history stays per thread until explicit policy change. |
+| Run/job/artifact (reuse existing and planned tables) | source/task scope, runId/parentRunId, threadId or jobId, role/task/status, timestamps/model, sourceRefs, typed resultRefs, pendingAction/version, sanitized trace. Link persisted approval/evaluation/receipt outcome to original plan and recommendation. |
+| Business insight | scope, stable insightId, kind, subjectRef, periodStart/endExclusive, asOf, metricVersion/method, typed value, sampleCount/coverage, sourceKind, sourceRefs/version/hash, revision, status, supersedesId, producerRunId. CURRENT/STALE/SUPERSEDED/INSUFFICIENT_DATA. Use existing source records instead of duplicating every sale. |
+| Context link (only when existing FK insufficient) | scoped fromRef, allowlisted relationType, toRef, source/version/visibility; unique in scope. No cross-tenant references. |
+
+`getContextForTask` supplies role-filtered facts, relevant current insight refs, linked historical artifact refs and missing issues given task type, subject/plan/thread/job refs and optional period. Scope role/outlet is trusted session or lease, never model supplied. `getRelatedContext` follows authorized typed edges (proposed bounded depth 2 and max 20 result refs); `listRelevantInsights` queries current insights and explicitly requested historical results. `upsertInsight` is a trusted internal calculation operation; it validates source scope, metricVersion, result and sourceHash, deduplicates by scope/kind/subject/period/metricVersion, and returns stable ref/revision. `recordOutcome` uses existing authorized artifact/evaluation/receipt/approval references and preserves actual vs predicted/synthetic source; no free-form LLM financial facts or arbitrary memory writes. Correction event invalidates relevant insight revision and enqueues one recompute for the affected period. Stale insights are historical only, current actual facts are read before decisions. Source revisions are immutable for audit. An unclosed/insufficient period must produce insufficient-data state and never a fabricated number. Existing approval and policy controls apply unchanged.
+
+Minimum insight kinds and data flow:
+
+- `WEEKDAY_WEEKEND_DEMAND`: daily closed-period calculation; use fully observed local days, mean units per weekday/weekend and sample counts; compute relative lift only when weekday mean is positive. Proposed minimum coverage is 28 closed days with at least four observed weekend and ten observed weekdays; Azfa validates thresholds as implementation detail. Synthetic Senja 32-day expected example: nine weekend days / 563 units, 23 weekdays / 1,328 units, means 62.5556 and 57.7391, relative difference +8.3417% (observed fixture only, not proof of real customer behavior).
+- `STOCK_SHORTAGE_EPISODE`: deterministic threshold/recovery from committed stock movements; link item, threshold, open/closed event refs and outcome/staff task/receipt. Dedup active episode; current stock always read directly.
+- `PROMO_OUTCOME`: committed evaluation links target/actual units, revenue/COGS/profit, source, plan version and previous recommendation/owner decision. Future HQ/Finance/Ops retrieve applicable prior outcomes and revalidate current cost/stock/policy. Forecast refs remain predictions with versions/cutoff, not observed sales.
+
+POS transaction atomically persists sale/BOM snapshot, movements and outbox event. Context read sees committed current values on next query; no whole-graph rebuild or model call per sale. Closed-period insight refresh reuses daily/monthly scheduler; campaign evaluation updates outcome refs, correction invokes recomputation with stable job keys. Staff can access operational data/tugas only: no financial insights, owner reports, private thread/history or supplier costs via graph, run refs or stream. HQ delegates only permitted context, Finance reads numeric observations/outcomes, Ops reads operational stock/forecasts/episode outcomes, Creative receives safe validated promo inputs. Scope is fixed; exact internal service exports and DB columns are coordinated during implementation.
+
+Shared HTTP contract additions are projections on existing analytics/report/plan/evaluation/run routes (`BusinessInsight`, `SourceRef.sourceKind`, context and outcome refs). No public generic memory writer or raw graph query. Owner insight summaries return typed values, period, source and revision; staff run context refs must be role filtered. Model/tool memory retrieval uses same internal service scope. Public OpenAPI documents DTOs and the current routes, including provenance on persisted result refs. Internal methods above are TypeScript contracts and do not require new publicly exposed endpoints.
+
+AT-22: after restart retrieve relevant eligible prior outcome + fresh canonical data; deny other tenant and Staff finance access. AT-23: deterministic closed-period calculation with coverage, replay same revision, correction stale/recompute, missing history explicit. AT-24: new promo reuses prior outcome with current facts; no approval or inventory mutation without authorized service. Verify on synthetic Senja/Pagi and DB integration before marking done.
+
+### Multi-model orchestration and tools ownership
+
+HQ uses the highest available authorized reasoning tier, with configurable model per agent (Finance/Ops/Creative/Staff) from MVP. Gemini is first integration; exact providers/models depend on available API, quota, cost and role evaluation. Chat requests can be routed by HQ; deterministic event/job types route directly to the relevant role without redundant HQ model call. Shared business graph uses source-linked entities, refs, current versions and role-filtered queries from canonical backend data. Thread memory initially isolated; shared plans and validated business artifacts are reusable across agent roles. HQ delegates typed subtasks and receives typed results; no model can grant itself permissions.
+
+| Role | Initial tool contracts |
+|---|---|
+| HQ | get_outlet_context, get_related_context, delegate_agent; scoped goal, state and result refs |
+| Finance | get_offer_cost, evaluate_margin, propose_pricing_options, get_sales_summary, get_campaign_evaluation, get_demand_forecast; deterministic outputs from service/engine |
+| Ops | get_inventory_status, check_stock, compare_supplier_quotes, get_demand_forecast, prepare_po_draft, prepare_staff_task; authorized draft/task only |
+| Creative | generate_promo_poster on validated plan/version; personal preview read-only |
+| Staff | get_staff_context, get_menu_recipe, get_operational_stock, get_active_promotions, get_my_tasks; operational projection only |
+| TimesFM | Numeric history/cutoff/horizon input; versioned forecast with coverage/status and validated baseline fallback |
+
+Each tool returns a typed status/data/sourceRefs/issues envelope; LLM input cannot supply actor scope, cost/threshold as trusted authority, or a free SQL query. Tool wrapper validates ownership, state, fresh source, and policy. Azfa owns rules and input/output semantics, Ilyas execution, Sandy canonical persistence; the initial signatures and exact DTOs will be frozen together.
+
+## 5. Implementation alignment 21 Dec — v0.2 contract and fixed P0 scope
+
+1. **Azfa + Ilyas:** approve prompt/role tool input/output and canonical metric definitions, margin and stock/purchasing state rules, direct job triggers, threshold/lead time/safety-stock, draft/tugas generation, forecast use; which tools ready first, mock signatures and acceptance; define insight metrics, coverage, correction eligibility and outcome validation.
+2. **Sandy + Ilyas:** session/ActorScope DTO, repositories/graph projection, persistence plan/result/threads/run, SSE/reload dependency, POS sale/void/receipt snapshot, draft-without-promo schema, event/claim/lease/retry contracts, report/forecast/task storage, safe staff field projection, email opt-in/verification and PIC transport. Confirm host scheduler and worker interface; sign off minimal service type exports including scoped memory retrieval, versioned insight, outcome links and invalidation.
+3. **Wasima + Sandy/Ilyas:** UI streaming event schema and card adapter, role navigation, existing UI bindings, empty/loading/denied/error/reconnect states, fixture shared, UI QA acceptance and mobile.
+4. **All:** model config/credentials/approved data tier/budget, shared chronology/timezone/cutoff, job defaults/priority, thread cross-context (default isolated), Graphify vs product connected graph, P0/P1, integration branch strategy, acceptance ownership and checkpoint.
+5. Evidence of agreement: annotate each interface Accepted/Changed/Blocked and its owner in this spec, fix spec/plan/task and memory, publish sanitized shared contract only with Ilyas permission. Test contract with fixtures/mocks before integration. API names/DTOs remain draft until each owner agrees; no need wait for whole backend to begin isolated foundation after Ilyas authorizes.
