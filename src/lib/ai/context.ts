@@ -6,7 +6,7 @@ import type { AgentRole } from "./models";
 
 const baseUnit = z.enum(["g", "ml", "pcs"]);
 const inputUnit = z.enum(["g", "kg", "ml", "L", "pcs", "cup", "pack", "box"]);
-const fixtureSchema = z.object({
+export const fixtureSchema = z.object({
   synthetic: z.literal(true),
   referencePricesIdr: z.record(z.string(), z.number().int().positive()).optional(),
   history: z.object({
@@ -16,6 +16,7 @@ const fixtureSchema = z.object({
   }).optional(),
   workspace: z.object({
     id: z.string().min(1),
+    outletId: z.string().min(1).optional(),
     name: z.string().min(1),
     outletName: z.string().min(1),
     policy: z.object({
@@ -44,9 +45,23 @@ const fixtureSchema = z.object({
 
 type FixtureScope = {
   workspaceId: string;
+  outletId?: string;
   actorRole: Role;
   agent: AgentRole;
 };
+
+export type ScopedFixture = z.infer<typeof fixtureSchema> & { outletId: string; sourceHash: string };
+
+/** Single tenant/outlet gate for every fixture reader. Legacy fixtures without outletId use workspace.id as their one canonical outlet. */
+export function parseScopedFixture(fixture: unknown, scope: { workspaceId: string; outletId?: string }): ScopedFixture {
+  const parsed = fixtureSchema.parse(fixture);
+  const { workspace, referencePricesIdr, history } = parsed;
+  if (scope.workspaceId !== workspace.id || (history && history.workspaceId !== workspace.id)) throw new Error("Fixture workspace access denied.");
+  const outletId = workspace.outletId ?? workspace.id;
+  if (scope.outletId !== undefined && scope.outletId !== outletId) throw new Error("Fixture outlet access denied.");
+  const sourceHash = createHash("sha256").update(JSON.stringify({ workspace, referencePricesIdr, history })).digest("hex");
+  return { ...parsed, outletId, sourceHash };
+}
 
 export const marginInputSchema = z.strictObject({
   offerId: z.string().min(1),
@@ -56,15 +71,13 @@ export const marginInputSchema = z.strictObject({
 export type MarginInput = z.infer<typeof marginInputSchema>;
 
 export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
-  const { workspace, referencePricesIdr, history } = fixtureSchema.parse(fixture);
+  const { workspace, referencePricesIdr, history, sourceHash } = parseScopedFixture(fixture, scope);
   const { workspaceId, actorRole, agent } = scope;
-  if (workspaceId !== workspace.id || (history && history.workspaceId !== workspaceId)) throw new Error("Fixture workspace access denied.");
   if ((actorRole !== "OWNER" && actorRole !== "STAFF") ||
       (actorRole === "STAFF" ? agent !== "STAFF" : !["HQ", "FINANCE", "OPS", "CREATIVE"].includes(agent))) {
     throw new Error("Agent access denied.");
   }
 
-  const sourceHash = createHash("sha256").update(JSON.stringify({ workspace, referencePricesIdr, history })).digest("hex");
   const sourceRef = (entityType: "workspace" | "offer" | "item" | "sales_history", id: string) => ({
     entityType, id, sourceKind: "synthetic" as const, sourceHash,
   });

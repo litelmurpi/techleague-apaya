@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
-import { createFixtureContext, marginInputSchema, type MarginInput } from "./context";
+import { createFixtureContext, marginInputSchema, parseScopedFixture, type MarginInput } from "./context";
 import { runFinanceCheck } from "./finance";
+import { canonicalId, type MemoryStore, type PromoOutcomeSummary } from "./memory";
 import { runReadOnlyAgent, type ModelResolver } from "./read-only";
 
 type Trace = Awaited<ReturnType<typeof runFinanceCheck>>["trace"][number] | {
@@ -26,28 +27,55 @@ const selectPriceSchema = z.strictObject({
   version: z.number().int().positive(), priceIdr: z.number().int().positive().safe(),
 });
 
-export function createPromoSession(readFixture: () => unknown, workspaceId: string, resolve: ModelResolver) {
+const priorText = (priors: PromoOutcomeSummary[]) =>
+  priors.length ? `\nHasil promo menu ini sebelumnya (historis, advisory; bukan izin mengulang): ${JSON.stringify(priors)}` : "";
+
+export function createPromoSession(
+  readFixture: () => unknown,
+  workspaceId: string,
+  resolve: ModelResolver,
+  options: { memoryStore?: MemoryStore; outletId?: string } = {},
+) {
   let pending: PromoPlan | undefined;
   let busy = false;
 
   const contextFor = (fixture: unknown, agent: "HQ" | "FINANCE" | "OPS") =>
-    createFixtureContext(fixture, { workspaceId, actorRole: "OWNER", agent });
+    createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent });
+
+  /** Typed outcome refs for one offer, projected for the receiving agent. Memory denial is an explicit failure, never an empty history. */
+  function priorsFor(fixture: unknown, agentRole: "HQ" | "FINANCE" | "OPS", offerId: string): { ok: true; priors: PromoOutcomeSummary[] } | { ok: false; reason: string } {
+    if (!options.memoryStore) return { ok: true, priors: [] };
+    if (!canonicalId.safeParse(offerId).success) return { ok: false, reason: "INVALID_OFFER_ID" };
+    const { outletId } = parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
+    const listed = options.memoryStore.listPromoOutcomeSummaries({ workspaceId, outletId, actorRole: "OWNER", agentRole }, { offerId, limit: 5 });
+    return listed.status === "ok" ? { ok: true, priors: listed.data ?? [] } : { ok: false, reason: `MEMORY_${listed.status.toUpperCase()}` };
+  }
 
   async function evaluatePlan(fixture: unknown, input: MarginInput, signal: AbortSignal, previous?: PromoPlan) {
     const trace: Trace[] = [];
+    const financePriors = priorsFor(fixture, "FINANCE", input.offerId);
+    if (!financePriors.ok) return { status: "FAILED" as const, reason: financePriors.reason, trace };
+    const opsPriors = priorsFor(fixture, "OPS", input.offerId);
+    if (!opsPriors.ok) return { status: "FAILED" as const, reason: opsPriors.reason, trace };
+    const priorOutcomes = options.memoryStore ? { priorOutcomes: financePriors.priors } : {};
+
     const finance = resolve("FINANCE");
     const context = contextFor(fixture, "FINANCE");
-    const result = await runFinanceCheck(finance, context, `Periksa margin sesuai input terverifikasi: ${JSON.stringify(input)}`, input, signal);
+    // Priors ride in Finance's structured outlet context, not the 500-char user message.
+    const financeContext = financePriors.priors.length
+      ? { ...context, getOutletContext: () => ({ ...context.getOutletContext(), priorPromoOutcomes: financePriors.priors }) }
+      : context;
+    const result = await runFinanceCheck(finance, financeContext, `Periksa margin sesuai input terverifikasi: ${JSON.stringify(input)}`, input, signal);
     trace.push(...result.trace);
     if (!("result" in result) || result.result?.status !== "ok") {
-      return { status: result.status, reason: "MARGIN_CHECK_INCOMPLETE", trace, finance: result };
+      return { status: result.status, reason: "MARGIN_CHECK_INCOMPLETE", trace, finance: result, ...priorOutcomes };
     }
     const margin = result.result.data;
     const plan = { id: previous?.id ?? randomUUID(), version: (previous?.version ?? 0) + 1,
       sourceHash: context.sourceHash, input, options: margin.options.map(option => option.priceIdr) };
     if (!margin.passes) {
       pending = plan;
-      return { status: "AWAITING_INPUT" as const, finance: result, trace,
+      return { status: "AWAITING_INPUT" as const, finance: result, trace, ...priorOutcomes,
         pendingAction: { type: "SELECT_PRICE" as const, planId: plan.id, version: plan.version, options: plan.options } };
     }
 
@@ -59,7 +87,7 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
       await generateText({
         model: ops.model,
         instructions: "Anda Ops Agent. Panggil check_stock dengan input rencana terverifikasi persis. Hasil adalah simulasi kebutuhan dan estimasi supplier. Jangan mengubah stok, menyetujui PO, atau membuat pesanan.",
-        prompt: `Rencana terverifikasi: ${JSON.stringify(input)}`,
+        prompt: `Rencana terverifikasi: ${JSON.stringify(input)}${priorText(opsPriors.priors)}`,
         tools: {
           check_stock: tool({
             description: "Periksa stok dan estimasi kebutuhan pembelian sesuai rencana Finance.",
@@ -79,11 +107,11 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
         stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal,
       });
     } catch {
-      return { status: "FAILED" as const, reason: "OPS_MODEL_OR_TOOL_FAILED", finance: result, trace };
+      return { status: "FAILED" as const, reason: "OPS_MODEL_OR_TOOL_FAILED", finance: result, trace, ...priorOutcomes };
     }
-    if (stockResults.length !== 1) return { status: "FAILED" as const, reason: "STOCK_CHECK_INCOMPLETE", finance: result, trace };
+    if (stockResults.length !== 1) return { status: "FAILED" as const, reason: "STOCK_CHECK_INCOMPLETE", finance: result, trace, ...priorOutcomes };
     const stock = stockResults[0];
-    return { status: stock.status === "ok" ? "COMPLETED" as const : "AWAITING_INPUT" as const, finance: result, stock, trace };
+    return { status: stock.status === "ok" ? "COMPLETED" as const : "AWAITING_INPUT" as const, finance: result, stock, trace, ...priorOutcomes };
   }
 
   return {
@@ -94,16 +122,27 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
       const trace: Trace[] = [];
       try {
         const fixture = readFixture();
+        try {
+          parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
+        } catch {
+          return { status: "FAILED" as const, reason: "FIXTURE_SCOPE_DENIED", trace };
+        }
         const hqContext = contextFor(fixture, "HQ");
         const hq = resolve("HQ");
         if (hq.role !== "HQ") throw new Error("HQ model mismatch.");
         const signal = AbortSignal.timeout(45_000);
         const requests: MarginInput[] = [];
         const readRequests: ("FINANCE" | "OPS" | "CREATIVE")[] = [];
+        const outlet = hqContext.getOutletContext();
+        // Prior outcomes reach HQ only when the request names exactly one catalog offer.
+        const text = message.toLowerCase();
+        const inPlay = outlet.offers.filter(offer => text.includes(offer.name.toLowerCase()) || text.includes(offer.id.toLowerCase()));
+        const hqPriors = inPlay.length === 1 ? priorsFor(fixture, "HQ", inPlay[0].id) : { ok: true as const, priors: [] };
+        if (!hqPriors.ok) return { status: "FAILED" as const, reason: hqPriors.reason, trace };
         await generateText({
           model: hq.model,
           instructions: "Anda HQ coffee shop. Untuk rencana promo lintas agent gunakan delegate_finance dengan menu ID, harga jual per unit dan target eksplisit. Untuk pertanyaan informasi satu divisi gunakan delegate_read. Jika ambigu jangan menebak. Jangan memilih harga baru, menyetujui PO atau mengubah data.",
-          prompt: `Katalog dan kebijakan: ${JSON.stringify(hqContext.getOutletContext())}\nTujuan: ${message}`,
+          prompt: `Katalog dan kebijakan: ${JSON.stringify(outlet)}${priorText(hqPriors.priors)}\nTujuan: ${message}`,
           tools: {
             delegate_finance: tool({
               description: "Teruskan rencana promo yang eksplisit ke Finance Agent.", inputSchema: marginInputSchema,
@@ -129,7 +168,7 @@ export function createPromoSession(readFixture: () => unknown, workspaceId: stri
         if (requests.length + readRequests.length !== 1) return { status: "AWAITING_INPUT" as const, reason: "NEEDS_ONE_CLEAR_REQUEST", trace };
         if (readRequests.length === 1) {
           const role = readRequests[0];
-          const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, actorRole: "OWNER", agent: role }), resolve, message, signal);
+          const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent: role }), resolve, message, signal);
           return { ...result, trace: [...trace, ...result.trace] };
         }
         const result = await evaluatePlan(fixture, requests[0], signal);
