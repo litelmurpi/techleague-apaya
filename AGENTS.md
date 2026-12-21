@@ -3,7 +3,7 @@
 ## Before each task
 
 1. Inspect the current branch/worktree and Git status. Read [project status](docs/PROJECT-STATUS.md), [PRD](docs/PRD-AI-Headquarters-Tech-League-2026.md), and [team responsibilities](docs/JOBDESK-TIM.md). If this checkout is behind `dev`, inspect the latest shared status before making decisions; preserve local changes.
-2. Read the relevant shared API and OpenAPI contract under `docs/api/` when available. While [PR #1](https://github.com/litelmurpi/techleague-apaya/pull/1) is pending, treat it as a proposal. Confirm unresolved API/schema/tool changes with the responsible builder.
+2. Read the relevant shared API and OpenAPI contract under `docs/api/`. [PR #1](https://github.com/litelmurpi/techleague-apaya/pull/1) merged the shared contract into dev. Confirm unresolved API/schema/tool changes with the responsible builder.
 3. Identify the task, owner, acceptance, dependencies and actual code paths. Reuse existing deterministic engine and UI; choose the smallest complete change. Read installed Next.js version docs before framework changes. Use Karpathy Guidelines/Ponytail when available; apply the underlying principles on every coding task. For UI work, read [DESIGN.md](docs/DESIGN.md), reuse `src/app/globals.css` semantic tokens and shared UI components, and update DESIGN.md only for significant design changes or changes to shared tokens, component conventions, or layout patterns. Routine styling and minor fixes follow the existing guide without requiring a documentation edit. Use Modern Web Guidance and Ilyas UI/UX when installed.
 
 ## Shared living documentation — required
