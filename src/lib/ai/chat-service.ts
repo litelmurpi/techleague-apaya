@@ -2,11 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { formatRupiah } from "../umkm-engine";
 import { presetKedaiKopiSenja, type Role } from "../workspace-model";
-import { createLocalChatSession } from "./chat";
-import { parseScopedFixture } from "./context";
-import { canonicalId, createMemoryStore, type MemoryStore } from "./memory";
+import { createFixtureContext, parseScopedFixture } from "./context";
+import { createForecastRunner } from "./forecast";
+import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } from "./memory";
 import { createModelResolver } from "./models";
-import type { ModelResolver } from "./read-only";
+import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
+import { runReadOnlyAgent, type ForecastRunner, type ModelResolver, type SpecialistRole } from "./read-only";
 import { createPromoSession } from "./runtime";
 
 export type ActorAuth = { actorId: string; workspaceId: string; outletId: string; role: Role };
@@ -127,11 +128,17 @@ export type ChatStore = ReturnType<typeof createChatStore>;
 
 const STAFF_FORBIDDEN_KEY = /cost|hpp|margin|supplier|quote|price|cogs|revenue|profit|policy|budget|spending|total|limit|draft|pack/i;
 
-/** Staff projection removes every financial or owner-private field, at any depth. */
+/** An active promotion row (get_active_promotions): its selling price is public to staff (AT-21). */
+const isActivePromotion = (value: object) => "posterStatus" in value && value.posterStatus === "ACTIVE" && "offerId" in value;
+
+/** Staff projection removes every financial or owner-private field, at any depth; only an active promo's selling price survives. */
 function sanitizeForStaff(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeForStaff);
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !STAFF_FORBIDDEN_KEY.test(key)).map(([key, entry]) => [key, sanitizeForStaff(entry)]));
+  const promo = isActivePromotion(value);
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, entry]) => !STAFF_FORBIDDEN_KEY.test(key) || (promo && key === "priceIdr" && typeof entry === "number"))
+    .map(([key, entry]) => [key, sanitizeForStaff(entry)]));
 }
 
 const toRef = (ref: unknown): SourceRef | null => {
@@ -145,7 +152,7 @@ const refsOf = (value: unknown): SourceRef[] =>
 type RawTrace = { agent: string; modelId?: string; tool: string; status: string; durationMs: number };
 type RawResult = {
   status: "AWAITING_INPUT" | "COMPLETED" | "FAILED"; reason?: string; trace?: RawTrace[];
-  finance?: unknown; stock?: unknown; pendingAction?: PendingAction;
+  finance?: unknown; stock?: unknown; poDraft?: unknown; poster?: unknown; pendingAction?: PendingAction;
   results?: { tool: string; result: unknown }[]; replies?: { agent: string; results?: { tool: string; result: unknown }[] }[];
 };
 
@@ -160,6 +167,24 @@ function projectResult(result: RawResult, role: Role) {
   if (role === "OWNER" && stock?.data) {
     cards.push({ cardId: randomUUID(), kind: "stock", typedPayload: { status: stock.status, ...stock.data, simulationOnly: true }, sourceRefs: refsOf(stock) });
   }
+  const poDraft = result.poDraft as { status?: string; data?: { draft?: PoDraftRecord | null } } | undefined;
+  const draft = role === "OWNER" ? poDraft?.data?.draft : null;
+  if (draft) {
+    cards.push({ cardId: randomUUID(), kind: "PO_DRAFT", typedPayload: {
+      status: poDraft!.status, draftId: draft.id, version: draft.version, draftStatus: draft.status, poApproved: false,
+      totalIdr: draft.totalIdr, expiresAt: draft.expiresAt, sourceRef: draft.sourceRef, items: draft.items,
+    }, sourceRefs: [{ entityType: "po_draft", id: draft.id }] });
+  }
+  const posterResult = result.poster as { status?: string; data?: { poster?: PosterRecord; outdatedPosterIds?: string[] } } | undefined;
+  const poster = role === "OWNER" ? posterResult?.data?.poster : null;
+  if (poster) {
+    // Explicit allowlist: the poster card never carries cost, margin or supplier fields.
+    cards.push({ cardId: randomUUID(), kind: "PROMO_POSTER", typedPayload: {
+      posterId: poster.id, status: poster.status, mimeType: poster.mimeType, pngBase64: poster.pngBase64, width: poster.width, height: poster.height,
+      planId: poster.planId, planVersion: poster.planVersion, offerId: poster.offerId, priceIdr: poster.priceIdr, copy: poster.copy,
+      outdatedPosterIds: posterResult!.data!.outdatedPosterIds ?? [],
+    }, sourceRefs: refsOf(posterResult) });
+  }
   const reads = [...(result.results ?? []).map(entry => ({ agent: null as string | null, ...entry })),
     ...(result.replies ?? []).flatMap(reply => (reply.results ?? []).map(entry => ({ agent: reply.agent, ...entry })))];
   for (const read of reads) {
@@ -173,19 +198,21 @@ function projectResult(result: RawResult, role: Role) {
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
+      + (draft ? ` Draft PO v${draft.version} menunggu persetujuan owner.` : "") + (poster ? " Poster promo PNG siap ditinjau." : "")
     : "Selesai. Lihat kartu hasil.";
   return { cards, text };
 }
 
-type LocalChat = ReturnType<typeof createLocalChatSession>;
 type PromoChat = ReturnType<typeof createPromoSession>;
-type LiveSession = { local: LocalChat; promo?: PromoChat };
+type LiveSession = { promo?: PromoChat; history: Map<SpecialistRole, string[]>; busy: boolean };
 
 export type ChatDeps = ChatSessionResolver & {
   readFixture: (actor: ActorAuth) => unknown;
   modelResolver: ModelResolver;
   chatStore?: ChatStore;
   memoryStore?: MemoryStore;
+  artifactStore?: PromoArtifactStore;
+  forecastRunner?: ForecastRunner;
   clock?: () => Date;
   rateLimit?: { limit: number; windowMs: number };
 };
@@ -202,7 +229,7 @@ function crossOrigin(request: Request) {
   if (request.headers.get("sec-fetch-site") === "cross-site") return true;
   const origin = request.headers.get("origin");
   if (!origin) return false;
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? new URL(request.url).host;
+  const host = request.headers.get("x-forwarded-host")?.split(",")[0].trim() || request.headers.get("host") || new URL(request.url).host;
   try {
     return new URL(origin).host !== host;
   } catch {
@@ -213,7 +240,10 @@ function crossOrigin(request: Request) {
 export function createChatHandlers(deps: ChatDeps) {
   const chatStore = deps.chatStore ?? createChatStore();
   const memoryStore = deps.memoryStore ?? createMemoryStore();
+  const artifactStore = deps.artifactStore ?? createPromoArtifactStore();
+  const forecastRunner = deps.forecastRunner ?? createForecastRunner();
   const clock = deps.clock ?? (() => new Date());
+  const clockMs = () => clock().getTime();
   const { limit, windowMs } = deps.rateLimit ?? { limit: 15, windowMs: 60 * 60 * 1000 };
   // ponytail: live sessions (pending price plans) are process-local; after restart SELECT_PRICE returns 409 and the owner restarts the plan. Persist plans with Sandy's store when it lands.
   const sessions = new Map<string, LiveSession>();
@@ -230,11 +260,42 @@ export function createChatHandlers(deps: ChatDeps) {
     if (existing) return existing;
     const readFixture = () => deps.readFixture(actor);
     const created: LiveSession = {
-      local: createLocalChatSession(readFixture, { workspaceId: actor.workspaceId, actorRole: actor.role }, deps.modelResolver),
-      promo: actor.role === "OWNER" ? createPromoSession(readFixture, actor.workspaceId, deps.modelResolver, { memoryStore, outletId: actor.outletId }) : undefined,
+      promo: actor.role === "OWNER"
+        ? createPromoSession(readFixture, actor.workspaceId, deps.modelResolver, { memoryStore, outletId: actor.outletId, artifactStore, clock: clockMs })
+        : undefined,
+      history: new Map(), busy: false,
     };
     sessions.set(conversationId, created);
     return created;
+  }
+
+  /** Staff, PERSONAL and MULTI_MENTION routes: read-only specialists with role-scoped business tools from the shared artifact store. */
+  async function runSpecialists(session: LiveSession, actor: ActorAuth, message: string, target: MessageRequest["target"], runId: string): Promise<RawResult> {
+    if (session.busy) return { status: "FAILED", reason: "SESSION_BUSY", trace: [] };
+    session.busy = true;
+    try {
+      const fixture = deps.readFixture(actor);
+      const { workspaceId, outletId, actorId, role } = actor;
+      const agents: SpecialistRole[] = role === "STAFF" ? ["STAFF"] : target?.agents ?? [];
+      const signal = AbortSignal.timeout(45_000);
+      const replies = [];
+      for (const agent of agents) {
+        const context = createFixtureContext(fixture, { workspaceId, outletId, actorRole: role, agent });
+        const history = session.history.get(agent) ?? [];
+        const result = await runReadOnlyAgent(agent, context, deps.modelResolver, message, signal, history, {
+          fixture, workspaceId, outletId, actorId, artifactStore, memoryStore, forecastRunner, clock: clockMs,
+          ...(agent === "FINANCE" ? { trustedScope: createTrustedScope({ workspaceId, outletId, agentRole: "FINANCE", runId }) } : {}),
+        });
+        if (result.status !== "FAILED") session.history.set(agent, [...history, message].slice(-3));
+        replies.push({ agent, ...result });
+        if (signal.aborted) break;
+      }
+      const status = replies.length !== agents.length || replies.some(reply => reply.status === "FAILED") ? "FAILED" as const
+        : replies.some(reply => reply.status === "AWAITING_INPUT") ? "AWAITING_INPUT" as const : "COMPLETED" as const;
+      return { status, replies, trace: replies.flatMap(reply => reply.trace) };
+    } finally {
+      session.busy = false;
+    }
   }
 
   function replay(run: StoredRun) {
@@ -320,19 +381,20 @@ export function createChatHandlers(deps: ChatDeps) {
     };
 
     async function execute() {
-      const session = sessionFor(thread, actor);
-      emit({ type: "run.started", conversationId: thread, status: "RUNNING" });
       const messageId = randomUUID();
-      let result: RawResult;
+      let finished = false;
       try {
-        if ("action" in input) result = await session.promo!.selectPrice(input.action) as RawResult;
-        else if (actor.role === "OWNER" && (input.target?.mode ?? "HQ") === "HQ") result = await session.promo!.start(input.message) as RawResult;
-        else result = await session.local.send(input.message, actor.role === "OWNER" ? input.target : undefined) as RawResult;
-      } catch {
-        result = { status: "FAILED", reason: "RUN_FAILED", trace: [] };
-      }
+        emit({ type: "run.started", conversationId: thread, status: "RUNNING" });
+        const session = sessionFor(thread, actor);
+        let result: RawResult;
+        try {
+          if ("action" in input) result = await session.promo!.selectPrice(input.action) as RawResult;
+          else if (actor.role === "OWNER" && (input.target?.mode ?? "HQ") === "HQ") result = await session.promo!.start(input.message) as RawResult;
+          else result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId);
+        } catch {
+          result = { status: "FAILED", reason: "RUN_FAILED", trace: [] };
+        }
 
-      try {
         let currentAgent: string | null = null;
         for (const step of result.trace ?? []) {
           const agent = step.agent as Agent;
@@ -356,13 +418,20 @@ export function createChatHandlers(deps: ChatDeps) {
         run.cards = visibleCards;
         run.pendingAction = pendingAction;
         run.resultRefs = [...new Map(visibleCards.flatMap(card => card.sourceRefs).map(ref => [`${ref.entityType}:${ref.id}`, ref])).values()];
-        run.status = result.status;
-        emit({ type: "run.finished", status: result.status, messageId, resultRefs: run.resultRefs });
+        // Persist the reply before the terminal event so a reload after run.finished always finds it.
         chatStore.appendMessage(scope, thread, { id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(), resultRefs: run.resultRefs, cards: visibleCards });
+        run.status = result.status;
+        finished = true;
+        emit({ type: "run.finished", status: result.status, messageId, resultRefs: run.resultRefs });
       } catch {
-        run.status = "FAILED";
-        emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
-        emit({ type: "run.finished", status: "FAILED", messageId, resultRefs: [] });
+        if (!finished) {
+          run.status = "FAILED";
+          run.pendingAction = null;
+          run.cards = [];
+          run.resultRefs = [];
+          emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
+          emit({ type: "run.finished", status: "FAILED", messageId, resultRefs: [] });
+        }
       } finally {
         run.finishedAt = clock().toISOString();
         chatStore.saveRun(scope, run);
@@ -372,7 +441,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const stream = new ReadableStream<Uint8Array>({
       start(streamController) {
         controller = streamController;
-        void execute().finally(() => {
+        void execute().catch(() => undefined).finally(() => {
           try {
             controller?.close();
           } catch {

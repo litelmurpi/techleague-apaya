@@ -1,4 +1,7 @@
-﻿import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import { normalizeQty } from "../umkm-engine";
 import { parseScopedFixture } from "./context";
@@ -131,7 +134,11 @@ export function createForecastRunner({ externalRunner }: { externalRunner?: Exte
     const fallback = observedDays >= 14 ? "seasonal_naive_7d" : "moving_average_7d";
     let modelUsed = preferredModel ?? fallback;
     const base = { ...identity, forecastId: randomUUID(), sourceKind: "forecast" as const, inputSourceKind: sourceKind, coverage };
-    if (observedDays < 7) return forecastArtifactSchema.parse({ ...base, modelUsed, status: "INSUFFICIENT_DATA", predictions: [] });
+    if (observedDays < 7) {
+      const fallbackReason = modelUsed === "timesfm_2_5" ? "INSUFFICIENT_HISTORY" : undefined;
+      if (fallbackReason) modelUsed = fallback;
+      return forecastArtifactSchema.parse({ ...base, modelUsed, fallbackReason, status: "INSUFFICIENT_DATA", predictions: [] });
+    }
     const request = { ...identity, series: sorted, sourceKind, preferredModel };
     let fallbackReason: string | undefined;
     if (modelUsed === "timesfm_2_5") {
@@ -143,8 +150,8 @@ export function createForecastRunner({ externalRunner }: { externalRunner?: Exte
             ...(p.upper === undefined ? {} : { upper: Math.max(0, p.upper) }),
           }));
           return forecastArtifactSchema.parse({ ...base, modelUsed, status: "COMPLETED", predictions });
-        } catch {
-          fallbackReason = "TimesFM runner failed or returned invalid predictions";
+        } catch (error) {
+          fallbackReason = error instanceof TimesFmRunnerError ? error.reason : "TimesFM runner failed or returned invalid predictions";
         }
       } else fallbackReason = externalRunner ? "TimesFM requires complete daily history" : "TimesFM runner unavailable";
       modelUsed = fallback;
@@ -153,13 +160,61 @@ export function createForecastRunner({ externalRunner }: { externalRunner?: Exte
   };
 }
 
+export class TimesFmRunnerError extends Error {
+  constructor(readonly reason: "TIMESFM_UNAVAILABLE" | "TIMESFM_TIMEOUT" | "TIMESFM_FAILED", message: string = reason) {
+    super(message);
+  }
+}
+
+const finiteList = z.array(z.number().finite());
+const timesFmOutputSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), modelVersion: z.literal("google/timesfm-2.5-200m-pytorch"), device: z.enum(["cuda", "cpu"]),
+    durationMs: z.number().nonnegative(), point: finiteList, lower: finiteList, upper: finiteList }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+const benchmarkDir = path.join("docs", "local", "forecast-benchmark");
+const maxStdoutBytes = 1_000_000;
+
+// Spawns the local Python TimesFM 2.5 bridge per request; a model service replaces this once placement is benchmarked.
+export function createTimesFmSubprocessRunner({
+  pythonPath = path.resolve(benchmarkDir, ".venv", ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"])),
+  scriptPath = path.resolve(benchmarkDir, "timesfm_infer.py"),
+  timeoutMs = 30_000,
+}: { pythonPath?: string; scriptPath?: string; timeoutMs?: number } = {}): ExternalRunner {
+  return request => new Promise<Prediction[]>((resolve, reject) => {
+    if (!existsSync(pythonPath) || !existsSync(scriptPath)) return reject(new TimesFmRunnerError("TIMESFM_UNAVAILABLE"));
+    const child = spawn(pythonPath, [scriptPath], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    let stdout = "";
+    const fail = (error: TimesFmRunnerError) => { clearTimeout(timer); child.kill(); reject(error); };
+    const timer = setTimeout(() => fail(new TimesFmRunnerError("TIMESFM_TIMEOUT")), timeoutMs);
+    child.on("error", () => fail(new TimesFmRunnerError("TIMESFM_UNAVAILABLE")));
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > maxStdoutBytes) fail(new TimesFmRunnerError("TIMESFM_FAILED", "stdout too large"));
+    });
+    child.stdin.on("error", () => undefined);
+    child.on("close", () => {
+      clearTimeout(timer);
+      let output;
+      try { output = timesFmOutputSchema.parse(JSON.parse(stdout)); } catch { return reject(new TimesFmRunnerError("TIMESFM_FAILED")); }
+      if (!output.ok) return reject(new TimesFmRunnerError("TIMESFM_FAILED", output.error));
+      const { point, lower, upper } = output;
+      if ([point, lower, upper].some(list => list.length !== request.horizon)) return reject(new TimesFmRunnerError("TIMESFM_FAILED"));
+      resolve(point.map((p, i) => ({ date: offset(request.actualCutoff, i + 1), point: p, lower: lower[i], upper: upper[i] })));
+    });
+    child.stdin.end(JSON.stringify({ values: request.series.map(p => p.qty), horizon: request.horizon,
+      modelId: "google/timesfm-2.5-200m-pytorch" }));
+  });
+}
+
 export function projectForecastIngredientNeed(artifact: ForecastArtifact, fixture: unknown,
   scope: { workspaceId: string; outletId: string; agent: AgentRole; actorRole: "OWNER" | "STAFF" }) {
   if (scope.actorRole !== "OWNER" || !["OPS", "FINANCE", "HQ"].includes(scope.agent)) return { status: "forbidden" as const };
   const forecast = forecastArtifactSchema.parse(artifact);
   if (forecast.workspaceId !== scope.workspaceId || forecast.outletId !== scope.outletId) return { status: "forbidden" as const };
   const { workspace } = parseScopedFixture(fixture, scope);
-  if (forecast.status !== "COMPLETED" || forecast.entityType !== "offer") return { status: "invalid_input" as const };
+  // Offer forecasts count sold units; BOM quantities are per unit, so any other unit would scale needs wrongly.
+  if (forecast.status !== "COMPLETED" || forecast.entityType !== "offer" || forecast.unit !== "pcs") return { status: "invalid_input" as const };
   const offer = workspace.offers.find(o => o.id === forecast.entityId);
   if (!offer) return { status: "not_found" as const };
   const total = forecast.predictions.reduce((sum, p) => sum + p.point, 0);

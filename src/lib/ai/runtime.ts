@@ -4,13 +4,14 @@ import { z } from "zod";
 import { createFixtureContext, marginInputSchema, parseScopedFixture, type MarginInput } from "./context";
 import { runFinanceCheck } from "./finance";
 import { canonicalId, type MemoryStore, type PromoOutcomeSummary } from "./memory";
+import { generatePromoPoster, prepareProcurementDraft, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ModelResolver } from "./read-only";
 
 type Trace = Awaited<ReturnType<typeof runFinanceCheck>>["trace"][number] | {
-  agent: "HQ" | "OPS";
+  agent: "HQ" | "OPS" | "CREATIVE";
   provider: string;
   modelId: string;
-  tool: "delegate_finance" | "check_stock" | "delegate_read";
+  tool: "delegate_finance" | "check_stock" | "delegate_read" | "prepare_po_draft" | "generate_promo_poster";
   status: string;
   durationMs: number;
 };
@@ -34,7 +35,7 @@ export function createPromoSession(
   readFixture: () => unknown,
   workspaceId: string,
   resolve: ModelResolver,
-  options: { memoryStore?: MemoryStore; outletId?: string } = {},
+  options: { memoryStore?: MemoryStore; outletId?: string; artifactStore?: PromoArtifactStore; clock?: () => number } = {},
 ) {
   let pending: PromoPlan | undefined;
   let busy = false;
@@ -49,6 +50,32 @@ export function createPromoSession(
     const { outletId } = parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
     const listed = options.memoryStore.listPromoOutcomeSummaries({ workspaceId, outletId, actorRole: "OWNER", agentRole }, { offerId, limit: 5 });
     return listed.status === "ok" ? { ok: true, priors: listed.data ?? [] } : { ok: false, reason: `MEMORY_${listed.status.toUpperCase()}` };
+  }
+
+  /** Deterministic follow-ups for a plan that passed margin and stock: Ops PO draft on shortage, Creative poster. Neither approves or publishes. */
+  function planArtifacts(fixture: unknown, plan: PromoPlan, shortageIdr: number, trace: Trace[]) {
+    const store = options.artifactStore!;
+    const now = new Date((options.clock ?? Date.now)());
+    const { outletId } = parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
+    const scope = (agentRole: "OPS" | "CREATIVE") => ({ workspaceId, outletId, actorRole: "OWNER" as const, agentRole });
+    const step = <T extends { status: string }>(agent: "OPS" | "CREATIVE", name: "prepare_po_draft" | "generate_promo_poster", run: () => T) => {
+      const started = Date.now();
+      const result = run();
+      trace.push({ agent, provider: "deterministic", modelId: "promo-tools", tool: name, status: result.status, durationMs: Date.now() - started });
+      return result;
+    };
+    const { offerId, priceIdr, targetQty } = plan.input;
+    const poDraft = shortageIdr > 0 ? step("OPS", "prepare_po_draft", () => prepareProcurementDraft(store, fixture, scope("OPS"), {
+      sourceRef: { kind: "PROMO_PLAN", planId: plan.id, planVersion: plan.version }, offerId, priceIdr, targetQty,
+      idempotencyKey: `po:${plan.id}:v${plan.version}`,
+    }, { now: () => now })) : undefined;
+    // ponytail: HQ does not carry a promo period yet, so the poster covers 7 WIB days from the run date; take it from the plan once HQ asks for it.
+    const start = new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+    const end = new Date(Date.parse(start) + 6 * 86_400_000).toISOString().slice(0, 10);
+    const poster = step("CREATIVE", "generate_promo_poster", () => generatePromoPoster(store, fixture, scope("CREATIVE"), {
+      offerId, planId: plan.id, planVersion: plan.version, priceIdr, promoPeriod: { start, end },
+    }, { now: () => now }));
+    return { ...(poDraft ? { poDraft } : {}), poster };
   }
 
   async function evaluatePlan(fixture: unknown, input: MarginInput, signal: AbortSignal, previous?: PromoPlan) {
@@ -111,7 +138,8 @@ export function createPromoSession(
     }
     if (stockResults.length !== 1) return { status: "FAILED" as const, reason: "STOCK_CHECK_INCOMPLETE", finance: result, trace, ...priorOutcomes };
     const stock = stockResults[0];
-    return { status: stock.status === "ok" ? "COMPLETED" as const : "AWAITING_INPUT" as const, finance: result, stock, trace, ...priorOutcomes };
+    const artifacts = stock.status === "ok" && options.artifactStore ? planArtifacts(fixture, plan, stock.data.totalIdr, trace) : {};
+    return { status: stock.status === "ok" ? "COMPLETED" as const : "AWAITING_INPUT" as const, finance: result, stock, trace, ...priorOutcomes, ...artifacts };
   }
 
   return {
@@ -168,7 +196,8 @@ export function createPromoSession(
         if (requests.length + readRequests.length !== 1) return { status: "AWAITING_INPUT" as const, reason: "NEEDS_ONE_CLEAR_REQUEST", trace };
         if (readRequests.length === 1) {
           const role = readRequests[0];
-          const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent: role }), resolve, message, signal);
+          const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent: role }), resolve, message, signal, [],
+            options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, clock: options.clock } : undefined);
           return { ...result, trace: [...trace, ...result.trace] };
         }
         const result = await evaluatePlan(fixture, requests[0], signal);

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { presetKedaiKopiSenja } from "../workspace-model";
-import { createChatHandlers, createChatStore, getDefaultChatHandlers, type ActorAuth, type ChatEvent } from "./chat-service";
+import { createChatHandlers, createChatStore, getDefaultChatHandlers, type ActorAuth, type ChatEvent, type ChatStore } from "./chat-service";
 import type { AgentRole, ResolvedAgentModel } from "./models";
+import { createPromoArtifactStore, createStaffOperationalTools, generatePromoPoster, type PromoArtifactStore } from "./promo-tools";
 
 const fixture = { synthetic: true, workspace: presetKedaiKopiSenja(0) };
 const owner: ActorAuth = { actorId: "owner-1", workspaceId: "ws-kopi-senja", outletId: "ws-kopi-senja", role: "OWNER" };
@@ -10,12 +11,13 @@ const otherOwner: ActorAuth = { ...owner, actorId: "owner-2" };
 const staff: ActorAuth = { ...owner, actorId: "staff-1", role: "STAFF" };
 const otherTenant: ActorAuth = { ...owner, workspaceId: "ws-other", outletId: "ws-other" };
 
-function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls: AgentRole[]): ResolvedAgentModel {
+function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls: AgentRole[], gate?: Promise<void>): ResolvedAgentModel {
   const provider = `mock-${role.toLowerCase()}`;
   const modelId = `${role.toLowerCase()}-test`;
   const model = new MockLanguageModelV4({
     provider, modelId,
     doGenerate: async () => {
+      await gate;
       calls.push(role);
       return {
         content: [{ type: "tool-call", toolCallId: `${role}-1`, toolName, input: JSON.stringify(input) }],
@@ -28,26 +30,31 @@ function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls:
   return { role, provider, modelId, quotaDomain: provider, model };
 }
 
-function setup(options: { now?: () => Date } = {}) {
-  const state = { price: 18000, calls: [] as AgentRole[], failHq: false };
-  const chatStore = createChatStore();
+function setup(options: { now?: () => Date; chatStore?: ChatStore; artifactStore?: PromoArtifactStore; fixture?: unknown; rateLimit?: { limit: number; windowMs: number } } = {}) {
+  const state = { price: 18000, calls: [] as AgentRole[], failHq: false, gate: undefined as Promise<void> | undefined,
+    staffTool: ["get_operational_stock", { itemId: "oat" }] as [string, unknown], tools: {} as Partial<Record<AgentRole, [string, unknown]>> };
+  const chatStore = options.chatStore ?? createChatStore();
   const handlers = createChatHandlers({
     resolveActor: request => {
       const raw = request.headers.get("x-test-actor");
       return raw ? JSON.parse(raw) : null;
     },
-    readFixture: () => fixture,
+    readFixture: () => options.fixture ?? fixture,
     chatStore,
+    artifactStore: options.artifactStore,
     clock: options.now,
+    rateLimit: options.rateLimit,
     modelResolver: role => {
       if (role === "HQ" && state.failHq) {
         return { ...mockToolModel(role, "noop", {}, state.calls), model: new MockLanguageModelV4({ doGenerate: async () => { throw new Error("secret-key-123 upstream"); } }) };
       }
+      const override = state.tools[role];
+      if (override) return mockToolModel(role, override[0], override[1], state.calls);
       const input = { offerId: "paket-wisuda", targetQty: 50, priceIdr: state.price };
-      if (role === "HQ") return mockToolModel(role, "delegate_finance", input, state.calls);
+      if (role === "HQ") return mockToolModel(role, "delegate_finance", input, state.calls, state.gate);
       if (role === "FINANCE") return mockToolModel(role, "evaluate_margin", input, state.calls);
       if (role === "OPS") return mockToolModel(role, "check_stock", input, state.calls);
-      return mockToolModel(role, "get_operational_stock", { itemId: "oat" }, state.calls);
+      return mockToolModel(role, state.staffTool[0], state.staffTool[1], state.calls);
     },
   });
   return { state, handlers, chatStore };
@@ -73,12 +80,18 @@ async function events(response: Response): Promise<ChatEvent[]> {
   });
 }
 const errorOf = async (response: Response) => (await response.json()) as { error: { code: string; retryAt?: string; fieldErrors?: Record<string, string[]> }; requestId: string };
+const LEAK = /hppIdr|unitCostIdr|marginPct|priceIdr|supplier|totalIdr|policy/i;
+/** Active promotions keep their public selling price (AT-21); everything owner-private stays out. */
+const PROMO_LEAK = /hppIdr|unitCost|margin|cogs|profit|supplier|quote|totalIdr|policy|draft/i;
 const promoBody = { conversationId: null, message: "Siapkan promo 50 Paket Wisuda harga Rp18.000", target: { mode: "HQ", agents: [] }, planRef: null, clientMessageId: "msg-001" };
 
 describe("POST /api/chat owner HQ promo stream", () => {
   it("streams pricing, waits for SELECT_PRICE, then completes with an Ops estimate and no PO approval; reload is actor-scoped", async () => {
-    const { state, handlers } = setup();
+    const artifactStore = createPromoArtifactStore();
+    const { state, handlers } = setup({ artifactStore });
     const first = await events(await post(handlers, owner, promoBody));
+    expect(artifactStore.state).toMatchObject({ poDrafts: [], posters: [] });
+    expect(first.some(event => event.type === "card.upsert" && ["PO_DRAFT", "PROMO_POSTER"].includes(event.kind))).toBe(false);
     expect(first.map(event => event.seq)).toEqual(first.map((_, index) => index));
     expect(new Set(first.map(event => event.runId)).size).toBe(1);
     expect(first.map(event => event.type)).toEqual(expect.arrayContaining(["run.started", "agent.started", "tool.started", "tool.completed", "card.upsert", "message.delta", "run.updated", "run.finished"]));
@@ -102,6 +115,15 @@ describe("POST /api/chat owner HQ promo stream", () => {
     expect(stockCard.typedPayload).toMatchObject({ status: "ok", totalIdr: 240000, simulationOnly: true });
     expect(JSON.stringify(second)).not.toMatch(/APPROVED|"approval"|poNumber/);
     expect(second.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("Rp240.000") });
+    const cardOf = (kind: string) => (second.find(event => event.type === "card.upsert" && event.kind === kind) as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload;
+    expect(cardOf("PO_DRAFT")).toMatchObject({ status: "ok", poApproved: false, totalIdr: 240000, draftStatus: "PENDING_OWNER_APPROVAL", version: 1, sourceRef: { kind: "PROMO_PLAN", planId, planVersion: 2 } });
+    const posterCard = cardOf("PROMO_POSTER");
+    expect(posterCard).toMatchObject({ status: "ACTIVE", mimeType: "image/png", planId, planVersion: 2, priceIdr: 22000, width: 360, height: 450 });
+    expect([...Buffer.from(posterCard.pngBase64 as string, "base64").subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(Object.keys(posterCard).join(",")).not.toMatch(/hpp|cost|margin|supplier|cogs|profit/i);
+    expect(JSON.stringify(posterCard.copy)).not.toMatch(/12\.?500|hpp|supplier/i);
+    expect(artifactStore.state.poDrafts).toHaveLength(1);
+    expect(artifactStore.state.posters.map(poster => poster.status)).toEqual(["ACTIVE"]);
     expect(state.calls).toEqual(["HQ", "FINANCE", "FINANCE", "OPS"]);
 
     const messages = await handlers.getConversationMessages(get(owner), conversationId);
@@ -109,12 +131,12 @@ describe("POST /api/chat owner HQ promo stream", () => {
     const { data } = await messages.json();
     expect(data.conversationId).toBe(conversationId);
     expect(data.messages.map((message: { status: string; agent: string | null }) => [message.agent, message.status])).toEqual([[null, "COMPLETED"], ["HQ", "AWAITING_INPUT"], [null, "COMPLETED"], ["HQ", "COMPLETED"]]);
-    expect(data.messages[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock"]);
+    expect(data.messages[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
 
     const runResponse = await handlers.getRun(get(owner), second[0].runId);
     const run = (await runResponse.json()).data;
     expect(run).toMatchObject({ conversationId, status: "COMPLETED", pendingAction: null, finishedAt: expect.any(String) });
-    expect(run.trace.map((step: { agent: string; tool: string }) => `${step.agent}:${step.tool}`)).toEqual(["FINANCE:evaluate_margin", "OPS:check_stock"]);
+    expect(run.trace.map((step: { agent: string; tool: string }) => `${step.agent}:${step.tool}`)).toEqual(["FINANCE:evaluate_margin", "OPS:check_stock", "OPS:prepare_po_draft", "CREATIVE:generate_promo_poster"]);
     expect(run.events).toEqual(second);
     expect(run.resultRefs.length).toBeGreaterThan(0);
 
@@ -175,6 +197,40 @@ describe("POST /api/chat staff and request guards", () => {
     expect(state.calls).toEqual(["STAFF"]);
   });
 
+  it("staff reads live promotions and own tasks, then completes a task with zero stock mutation and zero financial leak", async () => {
+    const artifactStore = createPromoArtifactStore();
+    const scope = { workspaceId: owner.workspaceId, outletId: owner.outletId, actorRole: "OWNER" as const };
+    generatePromoPoster(artifactStore, fixture, { ...scope, agentRole: "CREATIVE" }, {
+      offerId: "paket-wisuda", planId: "plan-staff", planVersion: 1, priceIdr: 22000, promoPeriod: { start: "2026-12-20", end: "2026-12-31" },
+    });
+    const ops = createStaffOperationalTools(artifactStore, fixture, { ...scope, agentRole: "OPS" });
+    ops.assignStaffTask({ taskId: "task-oat-1", assigneeId: "staff-1", title: "Cek stok susu oat", itemId: "oat" });
+    ops.assignStaffTask({ taskId: "task-cup-1", assigneeId: "staff-2", title: "Cek cup" });
+    const before = JSON.stringify(fixture);
+    const { state, handlers } = setup({ artifactStore, now: () => new Date("2026-12-22T03:00:00Z") });
+    const ask = async (tool: string, input: unknown, id: string) => {
+      state.staffTool = [tool, input];
+      const stream = await events(await post(handlers, staff, { message: "Bantu cek tugas", clientMessageId: id }));
+      const leak = tool === "get_active_promotions" ? PROMO_LEAK : LEAK;
+      expect(JSON.stringify(stream)).not.toMatch(leak);
+      const run = (await (await handlers.getRun(get(staff), stream[0].runId)).json()).data;
+      expect(JSON.stringify(run)).not.toMatch(leak);
+      return { stream, card: (stream.find(event => event.type === "card.upsert") as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload };
+    };
+
+    const promos = await ask("get_active_promotions", {}, "staff-promo");
+    expect(promos.stream.at(-1)).toMatchObject({ type: "run.finished", status: "COMPLETED" });
+    expect(promos.card).toMatchObject({ tool: "get_active_promotions", status: "ok", data: [{ offerId: "paket-wisuda", headline: "Promo Paket Wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
+    expect((await ask("get_my_tasks", {}, "staff-tasks")).card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
+    const done = await ask("complete_staff_task", { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000 }, "staff-done");
+    expect(done.card).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
+    const foreign = await ask("complete_staff_task", { taskId: "task-cup-1", observedNote: "Bukan tugas saya" }, "staff-foreign");
+    expect(foreign.card).toMatchObject({ status: "not_found" });
+    expect(foreign.stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(artifactStore.state.tasks.map(task => [task.id, task.status])).toEqual([["task-oat-1", "DONE"], ["task-cup-1", "OPEN"]]);
+    expect(JSON.stringify(fixture)).toBe(before);
+  });
+
   it("rejects unauthenticated, invalid, cross-origin and default-wired requests before streaming", async () => {
     const { state, handlers } = setup();
     const unauthenticated = await post(handlers, null, promoBody);
@@ -196,6 +252,7 @@ describe("POST /api/chat staff and request guards", () => {
     expect((await post(handlers, otherTenant, promoBody)).status).toBe(403);
     expect(state.calls).toEqual([]);
     expect((await post(handlers, owner, promoBody, { origin: "http://app.test" })).status).toBe(200);
+    expect((await post(handlers, owner, { ...promoBody, clientMessageId: "proxied" }, { origin: "https://app.example", "x-forwarded-host": "app.example, proxy.internal" })).status).toBe(200);
 
     const defaults = await getDefaultChatHandlers().postChat(new Request("http://app.test/api/chat", { method: "POST", headers: headersFor(owner), body: JSON.stringify(promoBody) }));
     expect(defaults.status).toBe(401);
@@ -222,5 +279,102 @@ describe("POST /api/chat staff and request guards", () => {
     const scope = { workspaceId: owner.workspaceId, outletId: owner.outletId, actorId: owner.actorId, actorRole: owner.role };
     expect(restored.getRun(scope, stream[0].runId)).toMatchObject({ status: "AWAITING_INPUT", events: stream });
     expect(restored.getRun({ ...scope, actorId: "owner-2" }, stream[0].runId)).toBeNull();
+  });
+});
+
+describe("POST /api/chat run lifecycle hardening", () => {
+  it("returns 409 RUN_IN_PROGRESS for a concurrent duplicate clientMessageId, then replays once finished", async () => {
+    const { state, handlers } = setup();
+    let release!: () => void;
+    state.gate = new Promise(resolve => { release = resolve; });
+    const first = await post(handlers, owner, promoBody);
+    const duplicate = await post(handlers, owner, promoBody);
+    expect(duplicate.status).toBe(409);
+    expect((await errorOf(duplicate)).error.code).toBe("RUN_IN_PROGRESS");
+    release();
+    const stream = await events(first);
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(await events(await post(handlers, owner, promoBody))).toEqual(stream);
+    expect(state.calls.filter(role => role === "HQ")).toHaveLength(1);
+  });
+
+  it("returns 409 SESSION_EXPIRED for SELECT_PRICE after a restart loses the live plan session", async () => {
+    const before = setup();
+    const first = await events(await post(before.handlers, owner, promoBody));
+    const conversationId = (first[0] as Extract<ChatEvent, { type: "run.started" }>).conversationId;
+    const { planId, version } = (first.find(event => event.type === "run.updated") as Extract<ChatEvent, { type: "run.updated" }>).pendingAction!;
+
+    const after = setup({ chatStore: createChatStore(before.chatStore.snapshot()) });
+    const expired = await post(after.handlers, owner, { conversationId, clientMessageId: "msg-after-restart", action: { type: "SELECT_PRICE", planId, version, priceIdr: 22000 } });
+    expect(expired.status).toBe(409);
+    expect((await errorOf(expired)).error.code).toBe("SESSION_EXPIRED");
+    expect(after.state.calls).toEqual([]);
+  });
+
+  it("idempotent replays do not consume rate-limit quota", async () => {
+    const { handlers } = setup({ rateLimit: { limit: 2, windowMs: 60 * 60 * 1000 } });
+    const body = { message: "Stok oat?", clientMessageId: "replay-1" };
+    await (await post(handlers, staff, body)).text();
+    for (let index = 0; index < 3; index++) expect((await post(handlers, staff, body)).status).toBe(200);
+    expect((await post(handlers, staff, { ...body, clientMessageId: "replay-2" })).status).toBe(200);
+    expect((await post(handlers, staff, { ...body, clientMessageId: "replay-3" })).status).toBe(429);
+  });
+
+  it("never leaves a run RUNNING or emits two terminal events when persisting the reply fails", async () => {
+    const chatStore = createChatStore();
+    const append = chatStore.appendMessage.bind(chatStore);
+    let appends = 0;
+    chatStore.appendMessage = (...args) => {
+      if (++appends === 2) throw new Error("db write failed");
+      append(...args);
+    };
+    const { handlers } = setup({ chatStore });
+    const stream = await events(await post(handlers, staff, { message: "Stok oat?", clientMessageId: "persist-fail" }));
+    expect(stream.filter(event => event.type === "run.finished")).toEqual([expect.objectContaining({ status: "FAILED" })]);
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "FAILED" });
+    const run = (await (await handlers.getRun(get(staff), stream[0].runId)).json()).data;
+    expect(run).toMatchObject({ status: "FAILED", finishedAt: expect.any(String), cards: [], resultRefs: [] });
+  });
+});
+
+describe("POST /api/chat owner specialist business tools", () => {
+  it("OPS get_demand_forecast projects Senja sales history into ingredient needs", async () => {
+    const rows = Array.from({ length: 14 }, (_, index) => new Date(Date.parse("2026-12-06") + index * 86_400_000).toISOString().slice(0, 10))
+      .map(date => ({ date, offerId: "paket-wisuda", qtySold: 30, revenueIdr: 660000, cogsIdr: 375000, source: "synthetic" as const }));
+    const { state, handlers } = setup({ fixture: { ...fixture, history: { workspaceId: owner.workspaceId, rows } } });
+    state.tools = { OPS: ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 3 }] };
+    const stream = await events(await post(handlers, owner, { message: "Prakiraan bahan paket wisuda", target: { mode: "PERSONAL", agents: ["OPS"] }, clientMessageId: "forecast-ops" }));
+    const card = (stream.find(event => event.type === "card.upsert") as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload as {
+      tool: string; status: string; data: { forecast: { unit: string; status: string }; ingredientNeed: { status: string; advisoryOnly: boolean; lines: { itemId: string; need: number }[] } };
+    };
+    expect(card).toMatchObject({ tool: "get_demand_forecast", status: "ok", data: { forecast: { unit: "pcs", status: "COMPLETED" }, ingredientNeed: { status: "ok", advisoryOnly: true } } });
+    expect(card.data.ingredientNeed.lines.length).toBeGreaterThan(0);
+    expect(card.data.ingredientNeed.lines).toEqual(expect.arrayContaining([expect.objectContaining({ itemId: "oat", need: expect.any(Number) })]));
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "COMPLETED" });
+  });
+
+  it("MULTI_MENTION drafts a PO without approval, renders a PNG poster and reports missing forecast history", async () => {
+    const artifactStore = createPromoArtifactStore();
+    const { state, handlers } = setup({ artifactStore, now: () => new Date("2026-12-22T03:00:00Z") });
+    const plan = { planId: "plan-multi", planVersion: 1, offerId: "paket-wisuda", priceIdr: 22000 };
+    state.tools = {
+      OPS: ["prepare_po_draft", { ...plan, targetQty: 50 }],
+      CREATIVE: ["generate_promo_poster", { ...plan, promoPeriod: { start: "2026-12-26", end: "2026-12-28" } }],
+      FINANCE: ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 7 }],
+    };
+    const stream = await events(await post(handlers, owner, { message: "Siapkan PO, poster, dan prakiraan", target: { mode: "MULTI_MENTION", agents: ["OPS", "CREATIVE", "FINANCE"] }, clientMessageId: "multi-1" }));
+    const cards = stream.filter(event => event.type === "card.upsert").map(event => (event as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload);
+    expect(cards).toEqual([
+      expect.objectContaining({ tool: "prepare_po_draft", agent: "OPS", status: "ok", data: expect.objectContaining({ draft: expect.objectContaining({ poApproved: false, totalIdr: 240000 }) }) }),
+      expect.objectContaining({ tool: "generate_promo_poster", agent: "CREATIVE", status: "ok", data: expect.objectContaining({ poster: expect.objectContaining({ mimeType: "image/png", status: "ACTIVE" }) }) }),
+      expect.objectContaining({ tool: "get_demand_forecast", agent: "FINANCE", status: "missing_data" }),
+    ]);
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(artifactStore.state.poDrafts.map(draft => draft.status)).toEqual(["PENDING_OWNER_APPROVAL"]);
+
+    state.tools = { OPS: ["prepare_po_draft", { ...plan, planVersion: 2, priceIdr: 18000, targetQty: 50 }] };
+    const low = await events(await post(handlers, owner, { message: "PO harga Rp18.000", target: { mode: "PERSONAL", agents: ["OPS"] }, clientMessageId: "multi-2" }));
+    expect(low.find(event => event.type === "card.upsert")).toMatchObject({ typedPayload: { tool: "prepare_po_draft", status: "blocked" } });
+    expect(artifactStore.state.poDrafts).toHaveLength(1);
   });
 });
