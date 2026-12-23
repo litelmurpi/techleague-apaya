@@ -11,9 +11,9 @@ import { round4, type MovementKind } from "./stock";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const WIB = 7 * HOUR;
-const DAYS = 7;
+const DAYS = 14;
 
-/** Synthetic week for Kedai Kopi Senja. Day 0 is seven days ago, day 6 is yesterday; hours are WIB. */
+/** Two synthetic weeks for Kedai Kopi Senja, so this week has one to compare with. Day 0 is 14 days ago, day 13 is yesterday; hours are WIB. */
 const MENU: { name: string; weekday: number; weekend: number; lastDay?: number }[] = [
   { name: "Kopi Susu Senja", weekday: 7, weekend: 11 },
   { name: "Es Teh Melati", weekday: 5, weekend: 8 },
@@ -21,19 +21,24 @@ const MENU: { name: string; weekday: number; weekend: number; lastDay?: number }
   { name: "Es Kopi Gula Aren", weekday: 4, weekend: 5 },
   { name: "Vanilla Latte", weekday: 3, weekend: 4 },
   { name: "Oat Latte Gula Aren", weekday: 3, weekend: 4 },
-  { name: "Caramel Oat Latte", weekday: 2, weekend: 2, lastDay: 2 }, // the syrup runs out, hence stock 0 today
+  { name: "Caramel Oat Latte", weekday: 2, weekend: 2, lastDay: 9 }, // the syrup runs out, hence stock 0 today
 ];
 const OPERATIONS: { day: number; hour: number; kind: "RECEIPT" | "ADJUSTMENT"; item: string; delta: number; reason: string }[] = [
-  { day: 1, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 2, hour: 7.5, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
-  { day: 3, hour: 7.6, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
-  { day: 4, hour: 7.4, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 4, hour: 15.2, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 100, reason: "Belanja KemasJaya, 2 slop" },
-  { day: 5, hour: 10.7, kind: "ADJUSTMENT", item: "Susu Segar", delta: -350, reason: "Susu tumpah saat steaming" },
-  { day: 6, hour: 21, kind: "ADJUSTMENT", item: "Gula Cair", delta: -60, reason: "Selisih hitung fisik tutup toko" },
+  { day: 1, hour: 7.6, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 2, hour: 7.5, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 150, reason: "Belanja KemasJaya, 3 slop" },
+  { day: 3, hour: 7.5, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+  { day: 4, hour: 7.4, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
+  { day: 5, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 8, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 9, hour: 7.5, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
+  { day: 10, hour: 7.6, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+  { day: 11, hour: 7.4, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 11, hour: 15.2, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 100, reason: "Belanja KemasJaya, 2 slop" },
+  { day: 12, hour: 10.7, kind: "ADJUSTMENT", item: "Susu Segar", delta: -350, reason: "Susu tumpah saat steaming" },
+  { day: 13, hour: 21, kind: "ADJUSTMENT", item: "Gula Cair", delta: -60, reason: "Selisih hitung fisik tutup toko" },
 ];
 const BASKET = [1, 2, 1, 3, 1, 2]; // cups per transaction, repeating
-const VOIDED = { day: 3, index: 4, reason: "Pelanggan ganti pesanan" };
+const VOIDED = { day: 10, index: 4, reason: "Pelanggan ganti pesanan" };
 
 type Step = { at: number; kind: MovementKind; deltas: Map<string, number>; saleId?: string; operationId?: string; actorId: string };
 
@@ -68,7 +73,7 @@ export async function seedDemoHistory(
     const weekend = weekday === 0 || weekday === 6;
     const cups = MENU.flatMap((m, i) => {
       if (m.lastDay !== undefined && day > m.lastDay) return [];
-      const wobble = m.lastDay === undefined ? ((day * 2 + i) % 3) - 1 : 0;
+      const wobble = m.lastDay === undefined ? ((day * 2 + i + 1) % 3) - 1 : 0;
       const count = (weekend ? m.weekend : m.weekday) + wobble;
       return Array.from({ length: count }, (_, n) => ({ name: m.name, slot: (n + (i + 1) / 8) / count }));
     }).sort((a, b) => a.slot - b.slot);
