@@ -14,17 +14,9 @@ import { ApiError, forbidden, notFound } from "./errors";
 import { loadOutletData } from "./outlet-data";
 import { createPlan, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
 import type { ActorScope } from "./session";
+import { isUuid, requireIdempotencyKey } from "./validate";
 
 const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
-
-function requireIdempotencyKey(key: unknown): string {
-  if (typeof key !== "string" || key.trim().length === 0 || key.length > 128) {
-    throw new ApiError(400, "INVALID_INPUT", "Kunci idempotensi wajib diisi (1-128 karakter).", {
-      fieldErrors: { idempotencyKey: "Wajib diisi." },
-    });
-  }
-  return key.trim();
-}
 
 /** Denied attempts are audited outside any transaction, so the trail survives even though nothing else changes. */
 async function denyNonOwner(db: Database, actor: ActorScope, action: string, entityId: string): Promise<never> {
@@ -37,8 +29,6 @@ async function denyNonOwner(db: Database, actor: ActorScope, action: string, ent
   });
   throw forbidden();
 }
-
-const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 // ---------------------------------------------------------------------------
 // Approve (AT-04..AT-10): one atomic transaction, at most one PO per draft

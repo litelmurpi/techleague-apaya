@@ -9,7 +9,9 @@ import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from
 import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
+import { createSale, listCatalog, listSales, voidSale } from "./pos";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
+import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
 
 type Ctx = { id: string };
 type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
@@ -133,6 +135,56 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
         notes: body.notes,
       });
       return ok({ ...evaluation, replayed }, rid);
+    }),
+
+    catalogList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listCatalog(db, actor), rid)),
+
+    salesList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const limit = Number(new URL(request.url).searchParams.get("limit") ?? 50);
+      return ok(await listSales(db, actor, Number.isFinite(limit) ? limit : 50), rid);
+    }),
+
+    saleCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { replayed, receipt } = await createSale(db, actor, {
+        cart: body.cart,
+        promoRef: body.promoRef,
+        idempotencyKey: idempotencyKeyOf(request, body),
+      });
+      return ok({ ...receipt, replayed }, rid, { status: 201 });
+    }),
+
+    saleVoid: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { replayed, receipt } = await voidSale(db, actor, ctx!.id, {
+        reason: body.reason,
+        version: body.version,
+        idempotencyKey: idempotencyKeyOf(request, body),
+      });
+      return ok({ ...receipt, replayed }, rid);
+    }),
+
+    inventoryList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listInventory(db, actor), rid)),
+
+    movementsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const query = new URL(request.url).searchParams;
+      const limit = Number(query.get("limit") ?? 50);
+      return ok(
+        await listMovements(db, actor, { itemId: query.get("itemId") ?? undefined, limit: Number.isFinite(limit) ? limit : 50 }),
+        rid
+      );
+    }),
+
+    stockReceive: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { items, reason, poRef } = body;
+      return ok(await receiveStock(db, actor, { items, reason, poRef, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+
+    stockAdjust: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { items, reason } = body;
+      return ok(await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
     }),
   };
 }
