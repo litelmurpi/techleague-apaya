@@ -16,6 +16,9 @@ import { adjustStock, listInventory, listMovements, receiveStock } from "./stock
 type Ctx = { id: string };
 type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
 
+/** List envelope from docs/api. Lists are short enough to return whole, so there is no next page yet. */
+const page = <T,>(items: T[]) => ({ items, nextCursor: null });
+
 /** Public shape of "who am I". STAFF never receives margin or spending policy. */
 async function describeSession(db: Database, actor: ActorScope) {
   const [row] = await db
@@ -105,14 +108,14 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
       const status = new URL(request.url).searchParams.get("status") ?? undefined;
-      return ok(await listDrafts(db, actor, { status }), rid);
+      return ok(page(await listDrafts(db, actor, { status })), rid);
     }),
 
-    purchaseOrdersList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listPurchaseOrders(db, actor), rid)),
+    purchaseOrdersList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPurchaseOrders(db, actor)), rid)),
 
     auditList: authed({ write: false }, async ({ request, db, rid, actor }) => {
       const limit = Number(new URL(request.url).searchParams.get("limit") ?? 100);
-      return ok(await listAudit(db, actor, Number.isFinite(limit) ? limit : 100), rid);
+      return ok(page(await listAudit(db, actor, Number.isFinite(limit) ? limit : 100)), rid);
     }),
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {

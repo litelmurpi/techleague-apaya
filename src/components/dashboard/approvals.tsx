@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ClipboardCheck, FilePlus, History, Lock } from "lucide-react";
+import { ClipboardCheck, FilePlus, History } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import { setOpenDrafts } from "@/lib/open-drafts";
 import { formatRupiah, formatWib, type DraftStatus } from "@/lib/umkm-engine";
 import { DraftView, type DraftActions, type DraftViewData } from "./draft-card";
-import { ErrorText, ServerGate, messageOf, useServerData, type Session } from "./server-data";
+import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
 import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
 
 const FILTERS: (DraftStatus | "ALL")[] = ["ALL", "PENDING", "BLOCKED", "STALE", "EXECUTED", "REJECTED", "SUPERSEDED"];
@@ -31,12 +31,12 @@ async function fetchApprovals(session: Session): Promise<ApprovalData> {
     return null;
   }
   const [drafts, orders, catalog] = await Promise.all([
-    api<ServerDraft[]>("/api/drafts"),
-    api<PurchaseOrder[]>("/api/purchase-orders"),
+    api<{ items: ServerDraft[] }>("/api/drafts"),
+    api<{ items: PurchaseOrder[] }>("/api/purchase-orders"),
     api<{ items: Offer[] }>("/api/catalog"),
   ]);
-  setOpenDrafts(drafts);
-  return { outlet: session.outlet.name, drafts, orders, offers: catalog.items };
+  setOpenDrafts(drafts.items);
+  return { outlet: session.outlet.name, drafts: drafts.items, orders: orders.items, offers: catalog.items };
 }
 
 const toView = (d: ServerDraft): DraftViewData => ({
@@ -65,9 +65,7 @@ export function Approvals() {
         data ? (
           <Queue data={data} refresh={source.refresh} />
         ) : (
-          <Panel className="mx-auto max-w-[640px]">
-            <Empty icon={Lock} title="Hanya Pemilik yang dapat melihat dan memutuskan draf PO." />
-          </Panel>
+          <OwnerOnly>Hanya Pemilik yang dapat melihat dan memutuskan draf PO.</OwnerOnly>
         )
       }
     </ServerGate>

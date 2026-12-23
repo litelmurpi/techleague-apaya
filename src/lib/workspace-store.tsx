@@ -140,6 +140,9 @@ export const actions = {
     const next = refreshStaleness(ws, Date.now());
     if (next !== ws) commit({ ...s, workspaces: s.workspaces.map((w) => (w.id === ws.id ? next : w)) });
   },
+  notifyError(text: string) {
+    commit({ ...load(), notice: { kind: "error", text, at: Date.now() } });
+  },
   dismissNotice() {
     const s = load();
     if (s.notice) commit({ ...s, notice: null });

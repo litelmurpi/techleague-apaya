@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
+import { resetDemoSession } from "@/lib/demo-reset";
 import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
@@ -67,7 +68,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Simulasi peran di browser (mockup frontend, otorisasi server AT-09 di fase backend)";
+const ROLE_SIMULATION = "Peran demo. POS, Persetujuan dan Audit Log diperiksa server; halaman lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -347,13 +348,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Semua rencana, draf PO, PO, poster, evaluasi, otomasi, audit dan usaha buatan sendiri di browser ini dihapus, lalu kedua preset kembali ke data awal.
+            Transaksi POS, stok, draf PO, PO dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster, evaluasi, otomasi dan usaha buatan sendiri, juga kembali ke data awal.
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
             </Btn>
-            <Btn type="submit" variant="danger" icon={RotateCcw} onClick={() => actions.reset()}>
+            <Btn type="submit" variant="danger" icon={RotateCcw} onClick={() => void resetDemoSession()}>
               Reset sesi
             </Btn>
           </div>

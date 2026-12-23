@@ -43,7 +43,7 @@ async function startDemo() {
   const outcome = await createPlan(db, actor, { offerId, targetQty: 50, priceIdr: 22_000 }, new Date());
   if (outcome.status !== "CREATED") throw new Error("plan failed");
   const drafts = await json(await h.draftsList(req("/api/drafts", { cookie })));
-  return { cookie, actor, planId: outcome.planId, draftId: drafts.data[0].id as string };
+  return { cookie, actor, planId: outcome.planId, draftId: drafts.data.items[0].id as string };
 }
 
 describe("HTTP layer", () => {
@@ -89,7 +89,7 @@ describe("HTTP layer", () => {
       { id: draftId }
     );
     expect(approve.status).toBe(403);
-    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data).toHaveLength(0);
+    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
   });
 
   it("AT-06/AT-10 over HTTP: the retry returns the same PO flagged as replayed, and it is still there on the next read", async () => {
@@ -109,9 +109,9 @@ describe("HTTP layer", () => {
     expect(second.status).toBe(200);
     expect((await json(second)).data).toMatchObject({ poNumber: po.poNumber, replayed: true });
 
-    const list = (await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data;
+    const list = (await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items;
     expect(list.map((p: { poNumber: string }) => p.poNumber)).toEqual([po.poNumber]);
-    const audit = (await json(await h.auditList(req("/api/audit", { cookie })))).data;
+    const audit = (await json(await h.auditList(req("/api/audit", { cookie })))).data.items;
     expect(audit.some((a: { action: string }) => a.action === "PO_APPROVED")).toBe(true);
   });
 
@@ -157,7 +157,7 @@ describe("HTTP layer", () => {
     expect(revised.status).toBe(200);
     expect((await json(revised)).data.version).toBe(2);
 
-    const drafts = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data;
+    const drafts = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data.items;
     const open = drafts.find((d: { status: string }) => d.status === "PENDING");
     const rejected = await h.draftReject(
       req(`/api/drafts/${open.id}/reject`, { method: "POST", cookie, body: { reason: "Ganti rencana" } }),
@@ -178,7 +178,7 @@ describe("HTTP layer", () => {
     const created = await create({ offerId, targetQty: 50, priceIdr: 22_000 });
     expect(created.status).toBe(201);
     expect((await json(created)).data).toMatchObject({ version: 1, planStatus: "DRAFT" });
-    const list = async (query = "") => (await json(await h.draftsList(req(`/api/drafts${query}`, { cookie })))).data;
+    const list = async (query = "") => (await json(await h.draftsList(req(`/api/drafts${query}`, { cookie })))).data.items;
     expect((await list())[0]).toMatchObject({
       status: "PENDING",
       offerName: "Paket Wisuda",
@@ -220,16 +220,16 @@ describe("HTTP layer", () => {
       })
     );
     expect(sale.status).toBe(201);
-    const stale = (await json(await h.draftsList(req("/api/drafts?status=STALE", { cookie })))).data;
+    const stale = (await json(await h.draftsList(req("/api/drafts?status=STALE", { cookie })))).data.items;
     expect(stale).toHaveLength(1);
     expect(stale[0].staleDiff.join(" ")).toContain("Susu Oat");
-    expect((await json(await h.draftsList(req("/api/drafts?status=PENDING", { cookie })))).data).toHaveLength(0);
+    expect((await json(await h.draftsList(req("/api/drafts?status=PENDING", { cookie })))).data.items).toHaveLength(0);
     const [row] = await db.select({ status: poDrafts.status }).from(poDrafts).where(eq(poDrafts.id, draftId));
     expect(row.status).toBe("PENDING");
 
     const recalculated = await h.draftRevise(req(`/api/drafts/${draftId}/revise`, { method: "POST", cookie, body: {} }), { id: draftId });
     expect(recalculated.status).toBe(200);
-    const after = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data as { status: string }[];
+    const after = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data.items as { status: string }[];
     expect(after.map((d) => d.status).sort()).toEqual(["PENDING", "SUPERSEDED"]);
   });
 
@@ -265,7 +265,7 @@ describe("HTTP layer", () => {
     );
     expect(evil.status).toBe(403);
     expect((await json(evil)).error.code).toBe("BAD_ORIGIN");
-    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data).toHaveLength(0);
+    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
 
     const same = await h.draftApprove(
       req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k", origin: BASE } }),
@@ -280,7 +280,7 @@ describe("HTTP layer", () => {
     expect(reset.status).toBe(200);
     const fresh = cookieOf(reset);
     expect(fresh).not.toBe(cookie);
-    expect((await json(await h.draftsList(req("/api/drafts", { cookie: fresh })))).data).toHaveLength(0);
+    expect((await json(await h.draftsList(req("/api/drafts", { cookie: fresh })))).data.items).toHaveLength(0);
     expect((await h.sessionGet(req("/api/session", { cookie }))).status).toBe(401);
     expect(draftId).toBeTruthy();
   });
