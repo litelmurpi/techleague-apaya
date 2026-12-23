@@ -1736,13 +1736,101 @@
       }
     },
     "/api/pos/sales": {
+      "get": {
+        "operationId": "list_sales",
+        "summary": "List sales",
+        "tags": [
+          "POS"
+        ],
+        "description": "Latest sales of the outlet, newest first. Safe receipts for both roles.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SaleReceipt"
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ]
+      },
       "post": {
         "operationId": "create_sale",
         "summary": "Create sale",
         "tags": [
           "POS"
         ],
-        "description": "Server validates prices/discount and authoritative recipe; persist sale/line/BOM/HPP snapshot/movement/audit/outbox atomically. Response excludes HPP for staff.",
+        "description": "Server decides price, recipe and HPP. sellingPriceIdr is only compared (409 PRICE_CHANGED); a nonzero discountIdr is 422 DISCOUNT_NOT_ALLOWED. promoRef charges the approved price of a READY or EXECUTED plan. Sale, lines, stock movements, audit and outbox event commit atomically. A replay returns 201 with replayed=true. No HPP in the response.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -1863,11 +1951,10 @@
         "tags": [
           "POS"
         ],
-        "description": "Owner or specifically authorized staff only (staff permission TBD). Reverse original snapshot exactly once.",
+        "description": "OWNER only for now (staff rule TBD, STAFF gets 403 and an audit row). Reverses the sale's own stock movements exactly once.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER",
-          "STAFF"
+          "OWNER"
         ],
         "x-priority": "P0",
         "responses": {
@@ -1971,7 +2058,7 @@
         "tags": [
           "POS"
         ],
-        "description": "Authorized role only; stock movement after actual receipt.",
+        "description": "OWNER or STAFF of the outlet. Adds stock after actual receipt. With poRef, partial deliveries are allowed but never beyond the ordered quantity (409 OVER_RECEIPT).",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -2059,7 +2146,14 @@
                           "exclusiveMinimum": 0
                         },
                         "unit": {
-                          "$ref": "#/components/schemas/Unit"
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ]
                         }
                       },
                       "required": [
@@ -2095,11 +2189,10 @@
         "tags": [
           "POS"
         ],
-        "description": "Staff adjustment permission TBD; nonzero signed delta and reason; validate stock and version.",
+        "description": "OWNER only for now (staff rule TBD, STAFF gets 403). Nonzero signed delta and reason; stock cannot go below 0.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER",
-          "STAFF"
+          "OWNER"
         ],
         "x-priority": "P0",
         "responses": {
@@ -2182,7 +2275,14 @@
                           "type": "number"
                         },
                         "unit": {
-                          "$ref": "#/components/schemas/Unit"
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ]
                         }
                       },
                       "required": [
@@ -2206,6 +2306,104 @@
             }
           }
         }
+      }
+    },
+    "/api/inventory/movements": {
+      "get": {
+        "operationId": "list_stock_movements",
+        "summary": "List stock movements",
+        "tags": [
+          "POS"
+        ],
+        "description": "Append-only stock ledger, newest first. Quantities only, no cost.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/StockMovement"
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ]
       }
     },
     "/api/promotions": {
@@ -4881,6 +5079,10 @@
           },
           "unit": {
             "$ref": "#/components/schemas/Unit"
+          },
+          "name": {
+            "type": "string",
+            "description": "Read only."
           }
         },
         "required": [
@@ -4899,7 +5101,14 @@
             "type": "string"
           },
           "priceIdr": {
-            "$ref": "#/components/schemas/Idr"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "$ref": "#/components/schemas/Version"
@@ -4912,6 +5121,29 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "isBundle": {
+            "type": "boolean"
+          },
+          "maxQty": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Units current stock covers if this is the only item sold (capped at 999)."
+          },
+          "unavailableReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "NO_PRICE",
+                  "DATA_INCOMPLETE",
+                  "OUT_OF_STOCK"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4935,8 +5167,16 @@
             "$ref": "#/components/schemas/Unit"
           },
           "available": {
-            "type": "number",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = never counted, distinct from 0."
           },
           "asOf": {
             "$ref": "#/components/schemas/Timestamp"
@@ -4967,8 +5207,16 @@
             "$ref": "#/components/schemas/Unit"
           },
           "available": {
-            "type": "number",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = never counted, distinct from 0."
           },
           "asOf": {
             "$ref": "#/components/schemas/Timestamp"
@@ -5086,7 +5334,14 @@
         "type": "object",
         "properties": {
           "offerId": {
-            "$ref": "#/components/schemas/Id"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -5134,6 +5389,33 @@
           },
           "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "promoRef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "voidReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "Writes only: true when this idempotency key was already processed."
           }
         },
         "required": [
@@ -5141,7 +5423,8 @@
           "status",
           "lines",
           "totalIdr",
-          "createdAt"
+          "createdAt",
+          "version"
         ],
         "additionalProperties": false,
         "description": "Safe receipt for either role. Recipe/HPP snapshots and movement references are persisted server-side; financial projections require an owner-authorized endpoint."
@@ -5161,8 +5444,11 @@
               "$ref": "#/components/schemas/OperationalStock"
             }
           },
-          "auditRef": {
+          "operationId": {
             "$ref": "#/components/schemas/Id"
+          },
+          "replayed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6867,6 +7153,83 @@
             "supersedesId": null
           }
         ]
+      },
+      "StockMovement": {
+        "type": "object",
+        "properties": {
+          "movementId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "itemId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Unit"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SALE",
+              "VOID",
+              "RECEIPT",
+              "ADJUSTMENT"
+            ]
+          },
+          "delta": {
+            "type": "number"
+          },
+          "balanceAfter": {
+            "type": "number",
+            "minimum": 0
+          },
+          "saleId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "movementId",
+          "itemId",
+          "name",
+          "unit",
+          "kind",
+          "delta",
+          "balanceAfter",
+          "createdAt"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

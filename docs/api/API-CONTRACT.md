@@ -124,7 +124,29 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation** has no public route. `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, POS, stock movements, event/job tables, memory/insight persistence, `/api/plans` reads.
+- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `/api/plans` reads.
+
+### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
+
+Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon-session-approval`). Code: `src/server/pos.ts`, `src/server/stock.ts`, UI at `/dashboard/pos`. Payloads are in OpenAPI.
+
+| Route | Behaviour as built |
+|---|---|
+| `GET /api/catalog` | Active menu with price, recipe quantities, `maxQty` and `unavailableReason`. No cost, same for both roles. |
+| `GET /api/pos/sales`, `GET /api/inventory/movements` | **New.** Recent sales and the stock ledger, newest first. No HPP or cost. |
+| `POST /api/pos/sales` | OWNER or STAFF. In one transaction: lock outlet row, replay check, read price/recipe/cost, write sale, line snapshots (price, HPP, recipe, offer version), stock movements, audit and outbox event. 409 `INSUFFICIENT_STOCK` / `PRICE_CHANGED` / `IDEMPOTENCY_CONFLICT`, 422 `MISSING_DATA` / `STOCK_UNKNOWN` write nothing. |
+| `POST /api/pos/sales/{id}/void` | OWNER. Reverses the sale's own ledger rows, so later recipe edits do not matter. Sale and lines are kept. |
+| `GET /api/inventory` | Quantities; `unitCostIdr` is added for OWNER only. |
+| `POST /api/inventory/receipts` | OWNER or STAFF. Units g, kg, ml, L, pcs. With `poRef`, partial deliveries are allowed up to the ordered quantity. |
+| `POST /api/inventory/adjustments` | OWNER. Signed correction, never below 0. |
+
+Rules other builders rely on:
+- **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
+- **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
+- **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
+- **Demo history:** a new Senja demo starts with a synthetic week of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
+
+Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
