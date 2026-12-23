@@ -35,7 +35,7 @@ type PresetQuote = {
   lead: number;
 };
 
-type PresetOffer = { name: string; isBundle: boolean; components: { item: string; qty: string }[] };
+type PresetOffer = { name: string; isBundle: boolean; price: number; components: { item: string; qty: string }[] };
 
 type Preset = {
   workspaceName: string;
@@ -60,15 +60,26 @@ const PRESETS: Record<PresetKey, Preset> = {
       { name: "Cup & Kemasan Paket", kind: "PACKAGING", unit: "pcs", cost: "1500.0000", stock: "100" },
       { name: "Bubuk Matcha", kind: "RAW_MATERIAL", unit: "g", cost: null, stock: "500" }, // AT-02: cost missing
       { name: "Sirup Karamel", kind: "RAW_MATERIAL", unit: "ml", cost: "40.0000", stock: "0" }, // AT-05: no supplier
+      // Everyday stock for the POS menu; PRD §8 figures above stay untouched.
+      { name: "Biji Kopi House Blend", kind: "RAW_MATERIAL", unit: "g", cost: "160.0000", stock: "3500" },
+      { name: "Susu Segar", kind: "RAW_MATERIAL", unit: "ml", cost: "19.0000", stock: "8000", perishable: true },
+      { name: "Gula Cair", kind: "RAW_MATERIAL", unit: "ml", cost: "18.0000", stock: "4000" },
+      { name: "Sirup Vanila", kind: "RAW_MATERIAL", unit: "ml", cost: "90.0000", stock: "1100" },
+      { name: "Teh Melati", kind: "RAW_MATERIAL", unit: "g", cost: "120.0000", stock: "600" },
+      { name: "Cup Dingin & Tutup", kind: "PACKAGING", unit: "pcs", cost: "800.0000", stock: "180" },
     ],
     quotes: [
       { item: "Susu Oat", supplier: "FreshDairy", pack: "1000", label: "Botol 1L", price: 24_000, moq: 5, lead: 1 },
       { item: "Susu Oat", supplier: "KopiSupply", pack: "2000", label: "Jerigen 2L", price: 52_000, moq: 3, lead: 1 },
+      { item: "Susu Segar", supplier: "FreshDairy", pack: "1000", label: "Botol 1L", price: 19_000, moq: 6, lead: 1 },
+      { item: "Biji Kopi House Blend", supplier: "KopiSupply", pack: "1000", label: "Kantong 1kg", price: 160_000, moq: 1, lead: 2 },
+      { item: "Cup Dingin & Tutup", supplier: "KemasJaya", pack: "50", label: "Slop 50 pcs", price: 40_000, moq: 2, lead: 2 },
     ],
     offers: [
       {
         name: "Paket Wisuda",
         isBundle: true,
+        price: 22_000,
         components: [
           { item: "Susu Oat", qty: "300" },
           { item: "Espresso & Gula Aren", qty: "1" },
@@ -78,9 +89,82 @@ const PRESETS: Record<PresetKey, Preset> = {
       {
         name: "Matcha Latte",
         isBundle: false,
+        price: 25_000,
         components: [
           { item: "Bubuk Matcha", qty: "15" },
           { item: "Susu Oat", qty: "200" },
+        ],
+      },
+      // Everyday POS menu.
+      {
+        name: "Kopi Susu Senja",
+        isBundle: false,
+        price: 18_000,
+        components: [
+          { item: "Biji Kopi House Blend", qty: "18" },
+          { item: "Susu Segar", qty: "120" },
+          { item: "Gula Cair", qty: "20" },
+          { item: "Cup Dingin & Tutup", qty: "1" },
+        ],
+      },
+      {
+        name: "Es Americano",
+        isBundle: false,
+        price: 15_000,
+        components: [
+          { item: "Biji Kopi House Blend", qty: "18" },
+          { item: "Cup Dingin & Tutup", qty: "1" },
+        ],
+      },
+      {
+        name: "Vanilla Latte",
+        isBundle: false,
+        price: 22_000,
+        components: [
+          { item: "Biji Kopi House Blend", qty: "18" },
+          { item: "Susu Segar", qty: "150" },
+          { item: "Sirup Vanila", qty: "15" },
+          { item: "Cup Dingin & Tutup", qty: "1" },
+        ],
+      },
+      {
+        name: "Es Teh Melati",
+        isBundle: false,
+        price: 8_000,
+        components: [
+          { item: "Teh Melati", qty: "5" },
+          { item: "Gula Cair", qty: "25" },
+          { item: "Cup Dingin & Tutup", qty: "1" },
+        ],
+      },
+      {
+        name: "Oat Latte Gula Aren",
+        isBundle: false,
+        price: 20_000,
+        components: [
+          { item: "Susu Oat", qty: "200" },
+          { item: "Espresso & Gula Aren", qty: "1" },
+          { item: "Cup & Kemasan Paket", qty: "1" },
+        ],
+      },
+      {
+        name: "Es Kopi Gula Aren",
+        isBundle: false,
+        price: 15_000,
+        components: [
+          { item: "Espresso & Gula Aren", qty: "1" },
+          { item: "Cup & Kemasan Paket", qty: "1" },
+        ],
+      },
+      {
+        name: "Caramel Oat Latte", // syrup stock is 0, so the POS shows it as sold out
+        isBundle: false,
+        price: 24_000,
+        components: [
+          { item: "Susu Oat", qty: "200" },
+          { item: "Espresso & Gula Aren", qty: "1" },
+          { item: "Sirup Karamel", qty: "20" },
+          { item: "Cup & Kemasan Paket", qty: "1" },
         ],
       },
     ],
@@ -102,6 +186,7 @@ const PRESETS: Record<PresetKey, Preset> = {
       {
         name: "Paket Bundling Kampus",
         isBundle: true,
+        price: 100_000,
         components: [
           { item: "Kaos Polos", qty: "1" },
           { item: "Tote Bag Kanvas", qty: "1" },
@@ -184,7 +269,7 @@ export async function insertPreset(
 
   const offers = await ex
     .insert(catalogOffers)
-    .values(preset.offers.map((o) => ({ outletId: outlet.id, name: o.name, isBundle: o.isBundle })))
+    .values(preset.offers.map((o) => ({ outletId: outlet.id, name: o.name, isBundle: o.isBundle, priceIdr: o.price })))
     .returning();
   const offerIds = Object.fromEntries(offers.map((row) => [row.name, row.id]));
 

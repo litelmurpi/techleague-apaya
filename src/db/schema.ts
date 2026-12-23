@@ -7,6 +7,7 @@ import {
   numeric,
   timestamp,
   jsonb,
+  bigserial,
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
@@ -92,6 +93,8 @@ export const catalogOffers = pgTable("catalog_offers", {
     .references(() => outlets.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   isBundle: boolean("is_bundle").notNull().default(false),
+  priceIdr: integer("price_idr"), // POS menu price; null = not priced yet, cannot be sold
+  isActive: boolean("is_active").notNull().default(true),
   offerVersion: integer("offer_version").notNull().default(1),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -115,6 +118,7 @@ export const inventorySnapshots = pgTable(
       .notNull()
       .references(() => inventoryItems.id, { onDelete: "cascade" }),
     stockBaseUnit: numeric("stock_base_unit", { precision: 12, scale: 4 }), // nullable if unknown
+    version: integer("version").notNull().default(1), // +1 per stock movement
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("inventory_snapshots_item_unique").on(table.inventoryItemId)]
@@ -284,3 +288,127 @@ export const auditEvents = pgTable("audit_events", {
   payloadJson: jsonb("payload_json"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// POS and stock ledger
+// ---------------------------------------------------------------------------
+
+export const sales = pgTable(
+  "sales",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    cashierId: uuid("cashier_id").references(() => users.id, { onDelete: "set null" }),
+    promoPlanId: uuid("promo_plan_id").references(() => promoPlans.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("COMMITTED"), // COMMITTED | VOIDED
+    version: integer("version").notNull().default(1),
+    totalIdr: integer("total_idr").notNull(),
+    totalHppIdr: integer("total_hpp_idr").notNull(), // owner-only figure
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(), // same key + different cart = conflict
+    isSynthetic: boolean("is_synthetic").notNull().default(false),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by"),
+    voidReason: text("void_reason"),
+    voidIdempotencyKey: text("void_idempotency_key"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("sales_outlet_idempotency_unique").on(table.outletId, table.idempotencyKey),
+    index("sales_outlet_created_idx").on(table.outletId, table.createdAt),
+  ]
+);
+
+/** One menu line as sold. Name, price, HPP and recipe are copies, so later menu edits never rewrite history. */
+export const saleLines = pgTable(
+  "sale_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    saleId: uuid("sale_id")
+      .notNull()
+      .references(() => sales.id, { onDelete: "cascade" }),
+    offerId: uuid("offer_id").references(() => catalogOffers.id, { onDelete: "set null" }),
+    lineNo: integer("line_no").notNull(),
+    offerName: text("offer_name").notNull(),
+    offerVersion: integer("offer_version").notNull(),
+    qty: integer("qty").notNull(),
+    unitPriceIdr: integer("unit_price_idr").notNull(),
+    lineTotalIdr: integer("line_total_idr").notNull(),
+    unitHppIdr: integer("unit_hpp_idr").notNull(),
+    recipeJson: jsonb("recipe_json").notNull(), // HppLine[] per unit sold
+  },
+  (table) => [uniqueIndex("sale_lines_sale_line_unique").on(table.saleId, table.lineNo)]
+);
+
+/** A manual stock change (goods received or correction); its rows in stock_movements carry the quantities. */
+export const stockOperations = pgTable(
+  "stock_operations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // RECEIPT | ADJUSTMENT
+    reason: text("reason").notNull(),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("stock_operations_outlet_idempotency_unique").on(table.outletId, table.idempotencyKey)]
+);
+
+/** Append-only ledger. The latest balance_after per item always equals inventory_snapshots.stock_base_unit. */
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    seq: bigserial("seq", { mode: "number" }).notNull(), // total order, also inside one transaction
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    inventoryItemId: uuid("inventory_item_id")
+      .notNull()
+      .references(() => inventoryItems.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // SALE | VOID | RECEIPT | ADJUSTMENT
+    deltaBaseUnit: numeric("delta_base_unit", { precision: 12, scale: 4 }).notNull(),
+    balanceAfter: numeric("balance_after", { precision: 12, scale: 4 }).notNull(),
+    saleId: uuid("sale_id").references(() => sales.id, { onDelete: "cascade" }),
+    operationId: uuid("operation_id").references(() => stockOperations.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("stock_movements_outlet_seq_idx").on(table.outletId, table.seq),
+    index("stock_movements_item_seq_idx").on(table.inventoryItemId, table.seq),
+    index("stock_movements_sale_idx").on(table.saleId),
+  ]
+);
+
+/** Transactional outbox: written with the business change, picked up later by the event dispatcher. */
+export const businessEvents = pgTable(
+  "business_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    type: text("type").notNull(), // SALE_COMMITTED | SALE_VOIDED | STOCK_RECEIVED | STOCK_ADJUSTED
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    entityVersion: integer("entity_version").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).defaultNow().notNull(),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }), // null = not processed yet
+  },
+  (table) => [
+    uniqueIndex("business_events_entity_unique").on(table.type, table.entityId, table.entityVersion),
+    index("business_events_pending_idx").on(table.dispatchedAt, table.seq),
+  ]
+);
