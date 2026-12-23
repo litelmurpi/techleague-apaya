@@ -261,6 +261,27 @@ details > summary::marker {
   animation: d-pulse 1.1s ease-in-out infinite;
 }
 
+/* Liquid glass status alert: one even, clear tint with a soft rim. No glow or sheen. Set --tone to a semantic color. */
+.d-glass {
+  border: 1px solid color-mix(in srgb, var(--tone) 22%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: color-mix(in srgb, var(--tone) 80%, var(--d-ink));
+  box-shadow: inset 0 0 10px color-mix(in srgb, var(--tone) 10%, transparent);
+}
+html[data-theme="dark"] .d-glass {
+  color: color-mix(in srgb, var(--tone) 70%, var(--d-ink));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .d-glass {
+    background: color-mix(in srgb, var(--tone) 11%, var(--d-surface));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 dialog.d-dialog {
   margin: auto;
   opacity: 0;

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Building2,
   CalendarClock,
@@ -31,11 +31,12 @@ import {
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
+import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (ws: Workspace) => number; badgeLabel?: string };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (ws: Workspace, openDrafts: number) => number; badgeLabel?: string };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -48,7 +49,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         href: "/dashboard/approvals",
         label: "Persetujuan",
         icon: ClipboardCheck,
-        badge: (ws) => ws.drafts.filter((d) => d.status === "PENDING" || d.status === "STALE" || d.status === "BLOCKED").length,
+        badge: (_ws, openDrafts) => openDrafts,
         badgeLabel: "draf perlu tindakan",
       },
       { href: "/dashboard/promo", label: "Promo & Poster", icon: Megaphone },
@@ -91,6 +92,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   useAutomationScheduler();
   useThemeScope();
+  const openDrafts = useOpenDrafts();
+  useEffect(loadOpenDrafts, []);
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [switcher, setSwitcher] = useState(false);
@@ -199,7 +202,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <ul className="flex flex-col gap-0.5">
               {g.items.map((item) => {
                 const active = item === current;
-                const count = item.badge?.(ws) ?? 0;
+                const count = item.badge?.(ws, openDrafts) ?? 0;
                 return (
                   <li key={item.href}>
                     <Link

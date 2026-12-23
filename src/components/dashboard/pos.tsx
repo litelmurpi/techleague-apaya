@@ -1,15 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownUp, Ban, Boxes, CircleAlert, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket, Store } from "lucide-react";
+import { ArrowDownUp, Ban, Boxes, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import { formatQty, formatRupiah, type BaseUnit } from "@/lib/umkm-engine";
-import { Btn, Empty, Field, Panel, PanelHead, StatusBadge, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
+import { ErrorText, ServerGate, messageOf, useServerData, type Session } from "./server-data";
+import { Btn, Empty, Field, Panel, PanelHead, StatusBadge, cx, inputCls, numCls, tdCls, thCls } from "./ui";
 
 // Flow adapted from Sandy's Kedai De Santos cashier: menu grid on the left, cart with cash change on the right,
 // and a bottom bar that opens the cart on narrow screens.
 
-type Session = { actor: { role: "OWNER" | "STAFF" }; isDemo: boolean; outlet: { name: string } };
 type MenuItem = {
   id: string;
   name: string;
@@ -40,7 +40,6 @@ type Movement = {
   createdAt: string;
 };
 type PosData = { session: Session; menu: MenuItem[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
-type Load = { state: "loading" } | { state: "signed-out" } | { state: "error"; message: string } | { state: "ready"; data: PosData };
 
 const REASON_LABEL = { NO_PRICE: "Belum ada harga", DATA_INCOMPLETE: "Data belum lengkap", OUT_OF_STOCK: "Bahan habis" };
 const KIND_LABEL = { SALE: "Penjualan", VOID: "Pembatalan", RECEIPT: "Barang masuk", ADJUSTMENT: "Koreksi" };
@@ -54,7 +53,6 @@ const INPUT_UNITS: Record<BaseUnit, string[]> = { g: ["g", "kg"], ml: ["ml", "L"
 
 const time = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
 const when = (iso: string) => time.format(new Date(iso));
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Terjadi kesalahan.");
 
 /**
  * One key per intended write. It survives timeouts, so a retry cannot be recorded twice, and is replaced only
@@ -78,10 +76,7 @@ function useIdempotentWrite() {
   }, []);
 }
 
-async function fetchData(role: Session["actor"]["role"]): Promise<PosData> {
-  let session = await api<Session>("/api/session");
-  // The demo role switch in the sidebar also moves the server session, so permissions here are the real ones.
-  if (session.isDemo && session.actor.role !== role) session = await api<Session>("/api/demo/role", { body: { role } });
+async function fetchData(session: Session): Promise<PosData> {
   const [menu, sales, stock, movements] = await Promise.all([
     api<{ items: MenuItem[] }>("/api/catalog"),
     api<{ items: Receipt[] }>("/api/pos/sales"),
@@ -92,59 +87,16 @@ async function fetchData(role: Session["actor"]["role"]): Promise<PosData> {
 }
 
 export function Pos() {
-  const { ws, role } = useWorkspace();
-  const [load, setLoad] = useState<Load>({ state: "loading" });
+  const source = useServerData(fetchData);
+  return (
+    <ServerGate source={source} label="POS" signedOut="POS menyimpan transaksi di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri.">
+      {(data) => <PosTabs data={data} refresh={source.refresh} />}
+    </ServerGate>
+  );
+}
+
+function PosTabs({ data, refresh }: { data: PosData; refresh: () => Promise<void> }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("sell");
-  const latest = useRef(0);
-
-  const refresh = useCallback(async () => {
-    const run = ++latest.current;
-    let next: Load;
-    try {
-      next = { state: "ready", data: await fetchData(role) };
-    } catch (e) {
-      next = e instanceof ApiFailure && e.status === 401 ? { state: "signed-out" } : { state: "error", message: messageOf(e) };
-    }
-    if (run === latest.current) setLoad(next); // an older, slower load never overwrites a newer one
-  }, [role]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  async function startDemo() {
-    setLoad({ state: "loading" });
-    try {
-      await api("/api/demo", { body: ws.presetKey === "custom" ? {} : { presetKey: ws.presetKey } });
-    } catch (e) {
-      return setLoad({ state: "error", message: messageOf(e) });
-    }
-    await refresh();
-  }
-
-  if (load.state === "loading") {
-    return <div className="mx-auto h-72 max-w-[1320px] rounded-[14px] bg-[var(--d-soft)] d-pulse" aria-busy="true" aria-label="Memuat POS" />;
-  }
-  if (load.state === "signed-out") {
-    return (
-      <Panel className="mx-auto max-w-[640px]">
-        <Empty
-          icon={Store}
-          title="POS menyimpan transaksi di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri."
-          action={<Btn variant="primary" onClick={startDemo}>Mulai sesi demo</Btn>}
-        />
-      </Panel>
-    );
-  }
-  if (load.state === "error") {
-    return (
-      <Panel className="mx-auto max-w-[640px]">
-        <Empty icon={CircleAlert} title={load.message} action={<Btn onClick={refresh}>Muat ulang</Btn>} />
-      </Panel>
-    );
-  }
-
-  const { data } = load;
   const isOwner = data.session.actor.role === "OWNER";
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-4">
@@ -186,15 +138,6 @@ export function Pos() {
         </div>
       ) : null}
     </div>
-  );
-}
-
-function ErrorText({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="flex items-start gap-2 rounded-[10px] bg-[var(--d-danger-bg)] px-3 py-2 text-[13.5px] text-[var(--d-danger)]">
-      <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>{children}</span>
-    </p>
   );
 }
 
