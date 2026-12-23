@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers } from "@/db/schema";
+import { catalogOffers, poDrafts } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
@@ -166,6 +166,71 @@ describe("HTTP layer", () => {
     expect(rejected.status).toBe(200);
     const noReason = await h.draftReject(req(`/api/drafts/${draftId}/reject`, { method: "POST", cookie, body: {} }), { id: draftId });
     expect(noReason.status).toBe(400);
+  });
+
+  it("POST /api/plans creates a draft the page can show, once, and only for the owner", async () => {
+    const demo = await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } }));
+    const cookie = cookieOf(demo);
+    const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
+    const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
+    const create = (body: unknown, as = cookie) => h.planCreate(req("/api/plans", { method: "POST", cookie: as, body }));
+
+    const created = await create({ offerId, targetQty: 50, priceIdr: 22_000 });
+    expect(created.status).toBe(201);
+    expect((await json(created)).data).toMatchObject({ version: 1, planStatus: "DRAFT" });
+    const list = async (query = "") => (await json(await h.draftsList(req(`/api/drafts${query}`, { cookie })))).data;
+    expect((await list())[0]).toMatchObject({
+      status: "PENDING",
+      offerName: "Paket Wisuda",
+      targetQty: 50,
+      priceIdr: 22_000,
+      totalIdr: 240_000,
+      planTotalIdr: 240_000,
+      spendingLimitIdr: 300_000,
+      poNumber: null,
+    });
+
+    const twice = await create({ offerId, targetQty: 50, priceIdr: 22_000 });
+    expect(twice.status).toBe(409);
+    expect((await json(twice)).error.code).toBe("PLAN_EXISTS");
+    const lowPrice = await create({ offerId, targetQty: 50, priceIdr: 18_000 });
+    expect(lowPrice.status).toBe(422);
+    expect((await json(lowPrice)).error.code).toBe("MARGIN_FAIL");
+    expect((await create({ offerId: "x", targetQty: 50, priceIdr: 22_000 })).status).toBe(400);
+    expect((await create({ offerId, targetQty: "50", priceIdr: 22_000 })).status).toBe(400);
+    const other = await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } }));
+    expect((await create({ offerId, targetQty: 50, priceIdr: 22_000 }, cookieOf(other))).status).toBe(404);
+    expect(await list()).toHaveLength(1);
+
+    const staff = cookieOf(await h.demoRole(req("/api/demo/role", { method: "POST", cookie, body: { role: "STAFF" } })));
+    expect((await create({ offerId, targetQty: 20, priceIdr: 22_000 }, staff)).status).toBe(403);
+    expect(await list()).toHaveLength(1);
+  });
+
+  it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
+    const { cookie, draftId } = await startDemo();
+    const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string; priceIdr: number }[];
+    const wisuda = menu.find((m) => m.name === "Paket Wisuda")!;
+    const sale = await h.saleCreate(
+      req("/api/pos/sales", {
+        method: "POST",
+        cookie,
+        headers: { "idempotency-key": "s1" },
+        body: { cart: [{ offerId: wisuda.id, qty: 1, sellingPriceIdr: wisuda.priceIdr }] },
+      })
+    );
+    expect(sale.status).toBe(201);
+    const stale = (await json(await h.draftsList(req("/api/drafts?status=STALE", { cookie })))).data;
+    expect(stale).toHaveLength(1);
+    expect(stale[0].staleDiff.join(" ")).toContain("Susu Oat");
+    expect((await json(await h.draftsList(req("/api/drafts?status=PENDING", { cookie })))).data).toHaveLength(0);
+    const [row] = await db.select({ status: poDrafts.status }).from(poDrafts).where(eq(poDrafts.id, draftId));
+    expect(row.status).toBe("PENDING");
+
+    const recalculated = await h.draftRevise(req(`/api/drafts/${draftId}/revise`, { method: "POST", cookie, body: {} }), { id: draftId });
+    expect(recalculated.status).toBe(200);
+    const after = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data as { status: string }[];
+    expect(after.map((d) => d.status).sort()).toEqual(["PENDING", "SUPERSEDED"]);
   });
 
   it("AT-16 over HTTP: 40 of 50 sold -> Rp880.000 revenue, Rp380.000 gross profit, labelled synthetic", async () => {

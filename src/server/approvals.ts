@@ -1,5 +1,5 @@
 import { and, count, desc, eq, inArray, like } from "drizzle-orm";
-import { auditEvents, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
+import { auditEvents, catalogOffers, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
   buildSourceSnapshot,
@@ -11,7 +11,7 @@ import {
 } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
-import { loadOutletData } from "./outlet-data";
+import { loadOutletData, type OutletData } from "./outlet-data";
 import { createPlan, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
 import type { ActorScope } from "./session";
 import { isUuid, requireIdempotencyKey } from "./validate";
@@ -28,6 +28,94 @@ async function denyNonOwner(db: Database, actor: ActorScope, action: string, ent
     payload: { reason: "Hanya OWNER yang dapat melakukan aksi ini." },
   });
   throw forbidden();
+}
+
+/** PRD §6: what changed since the draft was made (TTL, composition, cost, stock, quotes, policy). Empty = still fresh. */
+function stalenessOf(
+  draft: Pick<typeof poDrafts.$inferSelect, "expiresAt" | "sourceDataHash" | "sourceSnapshotJson">,
+  offerId: string | null | undefined,
+  data: OutletData,
+  now: Date
+): string[] {
+  const diff: string[] = [];
+  if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
+  const offer = offerId ? data.offers.find((o) => o.id === offerId) : undefined;
+  if (!offer) return [...diff, "Paket tidak ada lagi di katalog"];
+  const current = buildSourceSnapshot(offer, data.items, data.quotes, data.policy);
+  if (hashSnapshot(current) !== draft.sourceDataHash) {
+    diff.push(...diffSnapshots(draft.sourceSnapshotJson as SourceSnapshot, current));
+  }
+  return diff;
+}
+
+// ---------------------------------------------------------------------------
+// Create: the owner starts a plan and its PO drafts. Nothing is bought until a draft is approved.
+// ---------------------------------------------------------------------------
+
+export async function createPromoPlan(
+  db: Database,
+  actor: ActorScope,
+  input: { offerId: unknown; targetQty: unknown; priceIdr: unknown },
+  now = new Date()
+) {
+  if (actor.role !== "OWNER") {
+    await writeAudit(db, {
+      actor,
+      action: "PLAN_CREATE_DENIED",
+      entityType: "promo_plan",
+      entityId: actor.outletId,
+      payload: { reason: "Hanya OWNER yang dapat melakukan aksi ini." },
+    });
+    throw forbidden();
+  }
+  const offerId = input.offerId;
+  if (typeof offerId !== "string" || !isUuid(offerId)) {
+    throw new ApiError(400, "INVALID_INPUT", "Pilih paket atau menu.", { fieldErrors: { offerId: "Wajib dipilih." } });
+  }
+  const targetQty = input.targetQty as number;
+  const priceIdr = input.priceIdr as number;
+  validatePlanInput({ targetQty, priceIdr });
+
+  const outcome = await db.transaction(async (tx) => {
+    await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
+    // A double click or retry must not leave two identical drafts that could both be approved.
+    const [open] = await tx
+      .select({ id: promoPlans.id })
+      .from(promoPlans)
+      .where(
+        and(
+          eq(promoPlans.outletId, actor.outletId),
+          eq(promoPlans.offerId, offerId),
+          eq(promoPlans.targetQty, targetQty),
+          eq(promoPlans.proposedPriceIdr, priceIdr),
+          inArray(promoPlans.status, ["DRAFT", "STALE"])
+        )
+      );
+    if (open) {
+      throw new ApiError(409, "PLAN_EXISTS", "Rencana yang sama masih punya draf terbuka. Setujui, revisi, atau tolak draf itu dulu.", {
+        details: { planId: open.id },
+      });
+    }
+    const created = await createPlan(tx, actor, { offerId, targetQty, priceIdr }, now);
+    if (created.status === "CREATED") {
+      await writeAudit(tx, {
+        actor,
+        action: "PLAN_CREATED",
+        entityType: "promo_plan",
+        entityId: created.planId,
+        payload: { targetQty, price: formatRupiah(priceIdr), drafts: created.draftIds.length, total: formatRupiah(created.stock.totalIdr) },
+      });
+    }
+    return created;
+  });
+
+  if (outcome.status === "MARGIN_FAIL") {
+    throw new ApiError(422, "MARGIN_FAIL", "Harga ini berada di bawah batas margin.", { details: outcome });
+  }
+  if (outcome.status === "MISSING_DATA") {
+    throw new ApiError(422, "MISSING_DATA", `Data belum lengkap. ${outcome.issues.join("; ")}.`, { details: outcome });
+  }
+  return { planId: outcome.planId, version: outcome.version, draftIds: outcome.draftIds, planStatus: outcome.planStatus };
 }
 
 // ---------------------------------------------------------------------------
@@ -97,16 +185,7 @@ export async function approveDraft(
     // Staleness: TTL, or any change to composition, cost, stock, supplier quotes or policy since the draft was made.
     const [plan] = await tx.select().from(promoPlans).where(eq(promoPlans.id, draft.promoPlanId));
     const data = await loadOutletData(tx, actor.outletId);
-    const offer = plan?.offerId ? data.offers.find((o) => o.id === plan.offerId) : undefined;
-    const diff: string[] = [];
-    if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
-    if (!offer) diff.push("Paket tidak ada lagi di katalog");
-    else {
-      const current = buildSourceSnapshot(offer, data.items, data.quotes, data.policy);
-      if (hashSnapshot(current) !== draft.sourceDataHash) {
-        diff.push(...diffSnapshots(draft.sourceSnapshotJson as SourceSnapshot, current));
-      }
-    }
+    const diff = stalenessOf(draft, plan?.offerId, data, now);
     if (diff.length > 0) {
       await tx
         .update(poDrafts)
@@ -363,21 +442,43 @@ function requireOwnerForReads(actor: ActorScope): void {
   if (actor.role !== "OWNER") throw forbidden("Data keuangan hanya untuk pemilik.");
 }
 
-export async function listDrafts(db: Database, actor: ActorScope, filter: { status?: string } = {}) {
+/**
+ * PRD §6: a PENDING draft is STALE as soon as it is *viewed* after its data changed or its TTL passed.
+ * That is computed here without writing (this is a GET); approving or revising settles the stored status.
+ */
+export async function listDrafts(db: Database, actor: ActorScope, filter: { status?: string } = {}, now = new Date()) {
   requireOwnerForReads(actor);
   const rows = await db
-    .select()
+    .select({ draft: poDrafts, plan: promoPlans, offerName: catalogOffers.name, poNumber: purchaseOrders.poNumber })
     .from(poDrafts)
-    .where(
-      filter.status
-        ? and(eq(poDrafts.outletId, actor.outletId), eq(poDrafts.status, filter.status))
-        : eq(poDrafts.outletId, actor.outletId)
-    )
+    .innerJoin(promoPlans, eq(promoPlans.id, poDrafts.promoPlanId))
+    .leftJoin(catalogOffers, eq(catalogOffers.id, promoPlans.offerId))
+    .leftJoin(purchaseOrders, eq(purchaseOrders.draftId, poDrafts.id))
+    .where(eq(poDrafts.outletId, actor.outletId))
     .orderBy(desc(poDrafts.createdAt));
-  return rows.map((d) => ({
+  const data = rows.some((r) => r.draft.status === "PENDING") ? await loadOutletData(db, actor.outletId) : null;
+  const planTotals = new Map<string, number>();
+  for (const { draft } of rows) planTotals.set(draft.promoPlanId, (planTotals.get(draft.promoPlanId) ?? 0) + draft.totalIdr);
+
+  const views = rows.map(({ draft, plan, offerName, poNumber }) => {
+    const diff = data && draft.status === "PENDING" ? stalenessOf(draft, plan.offerId, data, now) : [];
+    return {
+      d: diff.length > 0 ? { ...draft, status: "STALE", staleDiffJson: diff } : draft,
+      plan,
+      offerName: offerName ?? plan.title,
+      poNumber,
+    };
+  });
+  return views.filter((v) => !filter.status || v.d.status === filter.status).map(({ d, plan, offerName, poNumber }) => ({
     id: d.id,
     planId: d.promoPlanId,
     planVersion: d.planVersion,
+    offerName,
+    targetQty: plan.targetQty,
+    priceIdr: plan.proposedPriceIdr,
+    planTotalIdr: planTotals.get(d.promoPlanId) ?? d.totalIdr,
+    spendingLimitIdr: (d.sourceSnapshotJson as SourceSnapshot).spendingLimitIdr,
+    poNumber,
     supplierName: d.supplierName,
     items: d.itemsJson,
     totalIdr: d.totalIdr,
