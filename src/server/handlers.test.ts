@@ -207,6 +207,32 @@ describe("HTTP layer", () => {
     expect(await list()).toHaveLength(1);
   });
 
+  it("Chat HQ over HTTP: the plan it stores is the draft in GET /api/drafts and GET /api/plans, for the owner only", async () => {
+    const body = { route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const chat = (init: { cookie?: string; headers?: Record<string, string>; body?: unknown }) => h.hqChat(req("/api/plans/chat", { method: "POST", body, ...init }));
+    expect((await chat({})).status).toBe(401);
+    expect((await h.plansList(req("/api/plans"))).status).toBe(401);
+
+    const cookie = cookieOf(await h.demoCreate(req("/api/demo", { method: "POST", body: {} })));
+    expect((await json(await chat({ cookie, headers: { origin: "https://evil.example" } }))).error.code).toBe("BAD_ORIGIN");
+    expect((await chat({ cookie, body: { route: "HQ", message: " " } })).status).toBe(400);
+    expect((await json(await h.plansList(req("/api/plans", { cookie })))).data).toEqual({ items: [], nextCursor: null });
+
+    const res = await chat({ cookie });
+    expect(res.status).toBe(200);
+    const { plan, messages } = (await json(res)).data;
+    expect(messages).toHaveLength(2);
+    const drafts = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data.items;
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ id: plan.draftIds[0], status: "PENDING", planTotalIdr: 240_000 });
+    expect((await json(await h.plansList(req("/api/plans", { cookie })))).data.items).toMatchObject([{ id: plan.id, version: 1, targetQty: 50, priceIdr: 22_000, draftIds: plan.draftIds }]);
+    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
+
+    const staff = cookieOf(await h.demoRole(req("/api/demo/role", { method: "POST", cookie, body: { role: "STAFF" } })));
+    expect((await chat({ cookie: staff })).status).toBe(403);
+    expect((await h.plansList(req("/api/plans", { cookie: staff }))).status).toBe(403);
+  });
+
   it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
     const { cookie, draftId } = await startDemo();
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string; priceIdr: number }[];

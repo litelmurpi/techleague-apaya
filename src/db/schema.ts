@@ -155,6 +155,7 @@ export const promoPlans = pgTable("promo_plans", {
   proposedPriceIdr: integer("proposed_price_idr").notNull(),
   hppIdr: integer("hpp_idr").notNull(),
   marginPct: numeric("margin_pct", { precision: 5, scale: 2 }).notNull(),
+  budgetIdr: integer("budget_idr"), // spending cap for this plan only; null = the outlet policy applies
   status: text("status").notNull().default("DRAFT"), // DRAFT | READY | EXECUTED | COMPLETED | SUPERSEDED | REJECTED | STALE
   supersedesPlanId: uuid("supersedes_plan_id"), // previous version in the revision lineage
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

@@ -59,6 +59,8 @@ export type PromoPlan = {
   draftIds: string[];
   posterId: string | null;
   createdAt: number;
+  /** Stored on the server: its drafts live in Persetujuan, not in this browser workspace. */
+  onServer?: true;
 };
 
 export type PoDraft = {
@@ -581,7 +583,7 @@ function automationOutput(ws: Workspace, job: AutomationJob, now: number): Pick<
   return { ...output, status: "drafted", draftIds: plan.draftIds, summary: `${summary} ${plan.draftIds.length} draf PO · ${formatRupiah(stock.totalIdr)} · ${plan.status === "BLOCKED" ? "Diblokir" : "Menunggu persetujuan"}.` };
 }
 
-export function effectivePolicy(ws: Workspace, budgetIdr: number | null): Policy {
+export function effectivePolicy(ws: Pick<Workspace, "policy">, budgetIdr: number | null): Policy {
   const limit = ws.policy.spendingLimitIdr;
   if (budgetIdr === null) return ws.policy;
   return { ...ws.policy, spendingLimitIdr: limit === null ? budgetIdr : Math.min(limit, budgetIdr) };
@@ -876,10 +878,10 @@ function supersedeOpenPlans(ws: Workspace, offerId: string, newPlanId: string, n
   }
 }
 
-function makePoster(ws: Workspace, plan: PromoPlan, now: number): Poster {
+export function makePoster(ws: Workspace, plan: PromoPlan, now: number, id = nextId(ws, "poster")): Poster {
   const price = formatRupiah(plan.priceIdr);
   const poster: Poster = {
-    id: nextId(ws, "poster"),
+    id,
     planId: plan.id,
     planVersion: plan.version,
     offerName: plan.offerName,
@@ -1274,11 +1276,12 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
   const targetQty = qty !== null && Number.isSafeInteger(qty) && qty !== soldUnits ? qty : null;
 
   const words = new Set(text.split(/[^a-z0-9\u00c0-\u024f]+/));
-  let best: { id: string; score: number } | null = null;
+  let best: { id: string | null; score: number } | null = null;
   for (const o of offers) {
     const tokens = o.name.toLowerCase().split(/[^a-z0-9\u00c0-\u024f]+/).filter((t) => t.length >= 4 && t !== "paket");
     const score = tokens.filter((t) => words.has(t)).length;
     if (score > 0 && (!best || score > best.score)) best = { id: o.id, score };
+    else if (best && score === best.score) best.id = null; // "latte" fits several menus: ask, never guess
   }
 
   return {

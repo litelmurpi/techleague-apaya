@@ -9,14 +9,13 @@ import {
   wibDateKey,
   type SourceSnapshot,
 } from "@/lib/umkm-engine";
+import { effectivePolicy } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { loadOutletData, type OutletData } from "./outlet-data";
-import { createPlan, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
+import { OPEN_STATUSES, createPlan, supersedePlans, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
 import type { ActorScope } from "./session";
 import { isUuid, requireIdempotencyKey } from "./validate";
-
-const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
 
 /** Denied attempts are audited outside any transaction, so the trail survives even though nothing else changes. */
 async function denyNonOwner(db: Database, actor: ActorScope, action: string, entityId: string): Promise<never> {
@@ -33,15 +32,15 @@ async function denyNonOwner(db: Database, actor: ActorScope, action: string, ent
 /** PRD §6: what changed since the draft was made (TTL, composition, cost, stock, quotes, policy). Empty = still fresh. */
 function stalenessOf(
   draft: Pick<typeof poDrafts.$inferSelect, "expiresAt" | "sourceDataHash" | "sourceSnapshotJson">,
-  offerId: string | null | undefined,
+  plan: Pick<typeof promoPlans.$inferSelect, "offerId" | "budgetIdr"> | undefined,
   data: OutletData,
   now: Date
 ): string[] {
   const diff: string[] = [];
   if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
-  const offer = offerId ? data.offers.find((o) => o.id === offerId) : undefined;
-  if (!offer) return [...diff, "Paket tidak ada lagi di katalog"];
-  const current = buildSourceSnapshot(offer, data.items, data.quotes, data.policy);
+  const offer = plan?.offerId ? data.offers.find((o) => o.id === plan.offerId) : undefined;
+  if (!plan || !offer) return [...diff, "Paket tidak ada lagi di katalog"];
+  const current = buildSourceSnapshot(offer, data.items, data.quotes, effectivePolicy(data, plan.budgetIdr));
   if (hashSnapshot(current) !== draft.sourceDataHash) {
     diff.push(...diffSnapshots(draft.sourceSnapshotJson as SourceSnapshot, current));
   }
@@ -185,7 +184,7 @@ export async function approveDraft(
     // Staleness: TTL, or any change to composition, cost, stock, supplier quotes or policy since the draft was made.
     const [plan] = await tx.select().from(promoPlans).where(eq(promoPlans.id, draft.promoPlanId));
     const data = await loadOutletData(tx, actor.outletId);
-    const diff = stalenessOf(draft, plan?.offerId, data, now);
+    const diff = stalenessOf(draft, plan, data, now);
     if (diff.length > 0) {
       await tx
         .update(poDrafts)
@@ -385,6 +384,7 @@ export async function reviseDraft(
         targetQty,
         priceIdr,
         title: plan.title,
+        budgetIdr: plan.budgetIdr,
         supplierOverrides,
         supersedes: { planId: plan.id, version: plan.version },
       },
@@ -392,11 +392,7 @@ export async function reviseDraft(
     );
     if (outcome.status !== "CREATED") return { kind: "blocked", outcome };
 
-    await tx
-      .update(poDrafts)
-      .set({ status: "SUPERSEDED", decidedAt: now, decidedBy: actor.userId })
-      .where(and(eq(poDrafts.promoPlanId, plan.id), inArray(poDrafts.status, [...OPEN_STATUSES])));
-    await tx.update(promoPlans).set({ status: "SUPERSEDED" }).where(eq(promoPlans.id, plan.id));
+    await supersedePlans(tx, actor, [plan.id], now);
     const priceChanged = priceIdr !== plan.proposedPriceIdr;
     if (priceChanged) {
       await tx.update(promoArtifacts).set({ status: "OUTDATED" }).where(eq(promoArtifacts.promoPlanId, plan.id));
@@ -461,7 +457,7 @@ export async function listDrafts(db: Database, actor: ActorScope, filter: { stat
   for (const { draft } of rows) planTotals.set(draft.promoPlanId, (planTotals.get(draft.promoPlanId) ?? 0) + draft.totalIdr);
 
   const views = rows.map(({ draft, plan, offerName, poNumber }) => {
-    const diff = data && draft.status === "PENDING" ? stalenessOf(draft, plan.offerId, data, now) : [];
+    const diff = data && draft.status === "PENDING" ? stalenessOf(draft, plan, data, now) : [];
     return {
       d: diff.length > 0 ? { ...draft, status: "STALE", staleDiffJson: diff } : draft,
       plan,
@@ -489,6 +485,31 @@ export async function listDrafts(db: Database, actor: ActorScope, filter: { stat
     expiresAt: d.expiresAt.toISOString(),
     decidedAt: d.decidedAt?.toISOString() ?? null,
     createdAt: d.createdAt.toISOString(),
+  }));
+}
+
+/** Every plan version of the outlet, newest first, with the ids of its drafts. */
+export async function listPlans(db: Database, actor: ActorScope) {
+  requireOwnerForReads(actor);
+  const rows = await db
+    .select({ plan: promoPlans, offerName: catalogOffers.name })
+    .from(promoPlans)
+    .leftJoin(catalogOffers, eq(catalogOffers.id, promoPlans.offerId))
+    .where(eq(promoPlans.outletId, actor.outletId))
+    .orderBy(desc(promoPlans.createdAt));
+  const drafts = await db.select({ id: poDrafts.id, planId: poDrafts.promoPlanId }).from(poDrafts).where(eq(poDrafts.outletId, actor.outletId));
+  return rows.map(({ plan, offerName }) => ({
+    id: plan.id,
+    version: plan.version,
+    offerName: offerName ?? plan.title,
+    targetQty: plan.targetQty,
+    priceIdr: plan.proposedPriceIdr,
+    hppIdr: plan.hppIdr,
+    budgetIdr: plan.budgetIdr,
+    status: plan.status,
+    supersedesPlanId: plan.supersedesPlanId,
+    draftIds: drafts.filter((d) => d.planId === plan.id).map((d) => d.id),
+    createdAt: plan.createdAt.toISOString(),
   }));
 }
 

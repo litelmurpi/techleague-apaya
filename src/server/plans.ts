@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { poDrafts, promoPlans } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import {
@@ -10,9 +10,13 @@ import {
   type MarginResult,
   type StockPlan,
 } from "@/lib/umkm-engine";
+import { effectivePolicy } from "@/lib/workspace-model";
 import { ApiError, forbidden, notFound } from "./errors";
 import { loadOutletData } from "./outlet-data";
 import type { ActorScope } from "./session";
+
+/** Drafts the owner can still decide on. */
+export const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
 
 export const DEFAULT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -27,6 +31,8 @@ export type PlanInput = {
   targetQty: number;
   priceIdr: number;
   title?: string;
+  /** Spending cap for this plan, when the owner named one that is tighter than the outlet policy. */
+  budgetIdr?: number | null;
   /** itemId -> supplier quote id chosen by the owner. */
   supplierOverrides?: Record<string, string>;
   /** Set when this plan revises an earlier version. */
@@ -71,6 +77,7 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
   validatePlanInput(input);
 
   const data = await loadOutletData(ex, actor.outletId);
+  const policy = effectivePolicy(data, input.budgetIdr ?? null);
   const offer = data.offers.find((o) => o.id === input.offerId);
   if (!offer) throw notFound("Paket");
 
@@ -82,7 +89,7 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
     };
   }
 
-  const margin = evaluateMargin(input.priceIdr, hpp.hppIdr, data.policy.marginThresholdPct);
+  const margin = evaluateMargin(input.priceIdr, hpp.hppIdr, policy.marginThresholdPct);
   if (!margin.passes) return { status: "MARGIN_FAIL", hppIdr: hpp.hppIdr, margin };
 
   const stock = calculateStockAndPoDrafts({
@@ -90,14 +97,14 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
     items: data.items,
     quotes: data.quotes,
     targetQty: input.targetQty,
-    policy: data.policy,
+    policy,
     supplierOverrides: input.supplierOverrides,
   });
   if (stock.missingStock.length > 0) {
     return { status: "MISSING_DATA", issues: stock.missingStock.map((m) => `${m.name}: stok belum diisi`) };
   }
 
-  const snapshot = buildSourceSnapshot(offer, data.items, data.quotes, data.policy);
+  const snapshot = buildSourceSnapshot(offer, data.items, data.quotes, policy);
   const sourceDataHash = hashSnapshot(snapshot);
   const version = input.supersedes ? input.supersedes.version + 1 : 1;
   const planStatus = stock.drafts.length === 0 ? "READY" : "DRAFT";
@@ -113,6 +120,7 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
       proposedPriceIdr: input.priceIdr,
       hppIdr: hpp.hppIdr,
       marginPct: margin.marginPctDisplay.toFixed(2),
+      budgetIdr: input.budgetIdr ?? null,
       status: planStatus,
       supersedesPlanId: input.supersedes?.planId ?? null,
     })
@@ -141,6 +149,16 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
   }
 
   return { status: "CREATED", planId: plan.id, version, planStatus, hppIdr: hpp.hppIdr, margin, stock, draftIds };
+}
+
+/** Closes plans that a newer version replaces, with every draft the owner has not decided on yet. */
+export async function supersedePlans(ex: Executor, actor: ActorScope, planIds: string[], now: Date): Promise<void> {
+  if (planIds.length === 0) return;
+  await ex
+    .update(poDrafts)
+    .set({ status: "SUPERSEDED", decidedAt: now, decidedBy: actor.userId })
+    .where(and(inArray(poDrafts.promoPlanId, planIds), inArray(poDrafts.status, [...OPEN_STATUSES])));
+  await ex.update(promoPlans).set({ status: "SUPERSEDED" }).where(inArray(promoPlans.id, planIds));
 }
 
 /** Recomputes a plan's status from its drafts: executed together, rejected together, or still in progress. */
