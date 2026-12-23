@@ -415,7 +415,7 @@
         "tags": [
           "Session"
         ],
-        "description": "Reset only caller demo scope; real workspace prohibited.",
+        "description": "Reset only caller demo scope; real workspace prohibited. Replaces the workspace and issues a new session cookie; the old one becomes 401.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -3436,7 +3436,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only (STAFF 403). Audit events of the session outlet, newest first.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3508,19 +3508,14 @@
         },
         "parameters": [
           {
-            "name": "cursor",
+            "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
             }
           }
         ]
@@ -5975,22 +5970,45 @@
             "$ref": "#/components/schemas/Id"
           },
           "action": {
+            "type": "string",
+            "description": "For example PO_APPROVED, SALE_VOIDED, STOCK_RECEIVED. A *_DENIED action was refused by role."
+          },
+          "actorRole": {
+            "type": "string",
+            "enum": [
+              "OWNER",
+              "STAFF"
+            ]
+          },
+          "entityType": {
             "type": "string"
           },
-          "actorId": {
+          "entityId": {
             "$ref": "#/components/schemas/Id"
           },
-          "sourceRef": {
-            "$ref": "#/components/schemas/SourceRef"
+          "payload": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human readable facts of the event. Never contains secrets."
           },
-          "occurredAt": {
+          "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
           }
         },
         "required": [
           "id",
           "action",
-          "occurredAt"
+          "actorRole",
+          "entityType",
+          "entityId",
+          "payload",
+          "createdAt"
         ]
       },
       "Report": {

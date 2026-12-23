@@ -157,6 +157,14 @@ Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/po
 - **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
 - **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan still show the browser simulation; their drafts are separate and do not appear in Persetujuan. The plan form is prefilled from the latest Chat HQ plan. When chat is connected (Ilyas), `prepare_po_draft` should store its result through the plan services.
 
+### 2.5. Implemented by Sandy (24 Des 2026): Audit Log page and demo reset
+
+Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `feat/approvals-api-wiring`).
+
+- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. `nextCursor` is always null for now.
+- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500). `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
+- **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:
