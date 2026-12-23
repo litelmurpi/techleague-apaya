@@ -258,7 +258,8 @@ describe("staleness (AT-08)", () => {
       .where(eq(inventorySnapshots.inventoryItemId, s.itemId("Susu Oat")));
 
     const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, NOW), 409, "STALE");
-    expect((err.extra.details as { diff: string[] }).diff.join(" ")).toContain("Stok Susu Oat");
+    // Exactly the real change: jsonb reorders keys, which must not read as a changed recipe or quote.
+    expect((err.extra.details as { diff: string[] }).diff).toEqual(["Stok Susu Oat: 5 L → 4 L"]);
     const [after] = await listDrafts(db, s.owner);
     expect(after.status).toBe("STALE");
     expect(after.staleDiff.length).toBeGreaterThan(0);
