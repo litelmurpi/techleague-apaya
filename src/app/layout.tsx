@@ -44,6 +44,8 @@ export default function RootLayout({
   return (
     <html
       lang="id"
+      // THEME_SCRIPT sets data-theme before React hydrates, on purpose.
+      suppressHydrationWarning
       className={`${inter.variable} ${jakarta.variable} ${jetbrainsMono.variable} h-full scroll-smooth antialiased`}
     >
       <head>
