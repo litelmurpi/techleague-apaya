@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiFailure, api } from "./api";
+import { fetchBusinessData } from "./business-data";
 import type { ServerPlan } from "./server-plans";
 import type { DraftStatus } from "./umkm-engine";
 import type { PoDraft, Role } from "./workspace-model";
@@ -61,10 +62,13 @@ export async function loadServerDrafts(session: Session): Promise<ServerDraft[]>
   return drafts;
 }
 
-/** Best effort: signed out simply means no drafts, and a failed refresh keeps what is on screen. */
+/** Drafts, plans and Data Usaha for this session. Best effort: signed out simply means no drafts, and a failed refresh keeps what is on screen. */
 export async function refreshServerDrafts(role: Role): Promise<void> {
   try {
-    await loadServerDrafts(await syncSession(role));
+    const session = await syncSession(role);
+    // Data first: the plans that follow are matched to the menu by name.
+    if (session.actor.role === "OWNER") actions.syncBusinessData(session.workspace.presetKey, await fetchBusinessData());
+    await loadServerDrafts(session);
   } catch (e) {
     if (e instanceof ApiFailure && e.status === 401) set({ presetKey: null, drafts: [] });
   }

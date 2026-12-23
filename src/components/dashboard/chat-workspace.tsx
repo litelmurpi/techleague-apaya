@@ -705,7 +705,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
           <div className="flex flex-col gap-2 px-4 py-3 text-[14px]">
             <p>{card.reason}</p>
             <p className="font-mono text-[12.5px] text-[var(--d-mute)]">
-              Draf PO baru: 0 · PO tercatat: {ws.purchaseOrders.length + drafts.filter((d) => d.status === "EXECUTED").length} · margin min. {formatPct(ws.policy.marginThresholdPct, 0)}
+              Draf PO baru: 0 · PO tercatat: {ws.purchaseOrders.length + drafts.filter((d) => d.status === "EXECUTED").length} · margin min. {formatPct(ws.policy.marginThresholdPct, Number.isInteger(ws.policy.marginThresholdPct) ? 0 : 2)}
             </p>
           </div>
         </CardShell>

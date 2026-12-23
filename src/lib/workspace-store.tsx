@@ -25,6 +25,7 @@ import {
   type Workspace,
 } from "./workspace-model";
 
+import { mergeBusinessData, type BusinessData } from "./business-data";
 import { addChatReply, mergeServerPlans, type ServerPlan } from "./server-plans";
 import type { DraftStatus } from "./umkm-engine";
 
@@ -153,6 +154,9 @@ export const actions = {
   /** Plans stored on the server, for the workspace the server session belongs to. */
   mergeServerPlans(presetKey: string | null, plans: ServerPlan[], drafts: { planId: string; status: DraftStatus }[]) {
     updatePreset(presetKey, (ws) => mergeServerPlans(ws, plans, drafts));
+  },
+  syncBusinessData(presetKey: string | null, data: BusinessData) {
+    updatePreset(presetKey, (ws) => mergeBusinessData(ws, data, Date.now()));
   },
   addChatReply(presetKey: string, reply: { messages: ChatMessage[]; plan: PromoPlan | null }) {
     updatePreset(presetKey, (ws) => addChatReply(ws, reply));

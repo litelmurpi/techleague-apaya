@@ -68,7 +68,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -312,7 +312,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             {state.role === "OWNER" ? (
               <>
                 <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
-                  Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, 0)}</b>
+                  Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, Number.isInteger(ws.policy.marginThresholdPct) ? 0 : 2)}</b>
                 </span>
                 <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
                   Batas belanja{" "}
