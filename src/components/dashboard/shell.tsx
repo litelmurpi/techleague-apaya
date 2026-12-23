@@ -32,7 +32,7 @@ import {
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
-import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
+import { refreshServerDrafts, useOpenDrafts } from "@/lib/server-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
@@ -68,7 +68,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -94,7 +94,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   useAutomationScheduler();
   useThemeScope();
   const openDrafts = useOpenDrafts();
-  useEffect(loadOpenDrafts, []);
+  const role = state?.role;
+  useEffect(() => {
+    if (role) void refreshServerDrafts(role);
+  }, [role]);
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [switcher, setSwitcher] = useState(false);

@@ -3,49 +3,30 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ClipboardCheck, FilePlus, History } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
-import { setOpenDrafts } from "@/lib/open-drafts";
+import { loadServerDrafts, type ServerDraft } from "@/lib/server-drafts";
 import { formatRupiah, formatWib, type DraftStatus } from "@/lib/umkm-engine";
-import { DraftView, type DraftActions, type DraftViewData } from "./draft-card";
+import { DraftView } from "./draft-card";
+import { serverDraftActions, toDraftView } from "./po-draft-card";
 import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
-import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
+import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls } from "./ui";
 
 const FILTERS: (DraftStatus | "ALL")[] = ["ALL", "PENDING", "BLOCKED", "STALE", "EXECUTED", "REJECTED", "SUPERSEDED"];
 const ORDER: Record<DraftStatus, number> = { PENDING: 0, STALE: 1, BLOCKED: 2, EXECUTED: 3, REJECTED: 4, SUPERSEDED: 5 };
 
-type ServerDraft = Omit<DraftViewData, "items" | "unsourced" | "expiresAt" | "decidedAt" | "rejectReason"> & {
-  targetQty: number;
-  priceIdr: number;
-  items: Pick<DraftViewData, "items" | "unsourced">;
-  reason: string | null;
-  expiresAt: string;
-  decidedAt: string | null;
-};
 type PurchaseOrder = { id: string; poNumber: string; supplierName: string; totalIdr: number; createdAt: string };
 type Offer = { id: string; name: string; priceIdr: number | null };
 /** null = the session is STAFF, which the server refuses to show any of this. */
 type ApprovalData = { outlet: string; drafts: ServerDraft[]; orders: PurchaseOrder[]; offers: Offer[] } | null;
 
 async function fetchApprovals(session: Session): Promise<ApprovalData> {
-  if (session.actor.role !== "OWNER") {
-    setOpenDrafts([]);
-    return null;
-  }
+  if (session.actor.role !== "OWNER") return null;
   const [drafts, orders, catalog] = await Promise.all([
-    api<{ items: ServerDraft[] }>("/api/drafts"),
+    loadServerDrafts(session),
     api<{ items: PurchaseOrder[] }>("/api/purchase-orders"),
     api<{ items: Offer[] }>("/api/catalog"),
   ]);
-  setOpenDrafts(drafts.items);
-  return { outlet: session.outlet.name, drafts: drafts.items, orders: orders.items, offers: catalog.items };
+  return { outlet: session.outlet.name, drafts, orders: orders.items, offers: catalog.items };
 }
-
-const toView = (d: ServerDraft): DraftViewData => ({
-  ...d,
-  ...d.items,
-  expiresAt: Date.parse(d.expiresAt),
-  decidedAt: d.decidedAt ? Date.parse(d.decidedAt) : null,
-  rejectReason: d.reason,
-});
 
 export function Approvals() {
   const source = useServerData(fetchApprovals);
@@ -81,29 +62,6 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
     .filter((d) => filter === "ALL" || d.status === filter)
     .sort((a, b) => ORDER[a.status] - ORDER[b.status]); // the server already sorts newest first
   const count = (s: DraftStatus | "ALL") => (s === "ALL" ? data.drafts.length : data.drafts.filter((d) => d.status === s).length);
-
-  const actionsFor = (id: string): DraftActions => {
-    const send = async <T,>(action: string, body: unknown, message: (result: T) => string, idempotencyKey?: string) => {
-      setNotice(null);
-      try {
-        const result = await api<T>(`/api/drafts/${id}/${action}`, { body, idempotencyKey });
-        setNotice(message(result));
-        await refresh();
-        return { ok: true };
-      } catch (e) {
-        if (e instanceof ApiFailure && e.status === 409) await refresh();
-        // The refreshed card already explains what made a STALE draft stale.
-        return e instanceof ApiFailure && e.code === "STALE" ? { ok: false } : { ok: false, error: messageOf(e) };
-      }
-    };
-    return {
-      // One key per draft: a double click or a retry after a timeout returns the same PO.
-      approve: () => send<PurchaseOrder>("approve", {}, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
-      reject: (reason) => send("reject", { reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
-      revise: (revision) => send<{ version: number }>("revise", revision, (r) => `Revisi disimpan sebagai versi ${r.version}. Versi baru perlu persetujuan sendiri.`),
-      recalculate: () => send<{ version: number }>("revise", {}, (r) => `Dihitung ulang dengan data terbaru sebagai versi ${r.version}.`),
-    };
-  };
 
   return (
     <div className="mx-auto grid max-w-[1320px] gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -146,10 +104,10 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
           ))}
         </div>
         {drafts.length ? (
-          drafts.map((d) => <DraftView key={d.id} draft={toView(d)} plan={d} role="OWNER" on={actionsFor(d.id)} />)
+          drafts.map((d) => <DraftView key={d.id} draft={toDraftView(d)} plan={d} role="OWNER" on={serverDraftActions(d.id, { notify: setNotice, refresh })} />)
         ) : (
           <Panel>
-            <Empty icon={ClipboardCheck} title={data.drafts.length ? "Tidak ada draf dengan status ini." : "Belum ada draf PO. Draf muncul saat bahan untuk sebuah rencana kurang."} />
+            <Empty icon={ClipboardCheck} title={data.drafts.length ? "Tidak ada draf dengan status ini." : "Belum ada draf PO. Draf dari Chat HQ atau Buat rencana muncul di sini saat bahannya kurang."} />
           </Panel>
         )}
       </div>
@@ -187,14 +145,11 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
   );
 }
 
-/** Starts a plan on the server. Prefilled from the latest Chat HQ plan, which still lives in the browser only. */
+/** Starts a plan without Chat HQ. */
 function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message: string) => Promise<void> }) {
-  const { ws } = useWorkspace();
-  const chatPlan = ws.plans.filter((p) => p.status !== "SUPERSEDED").at(-1);
-  const chatOffer = chatPlan && offers.find((o) => o.name === chatPlan.offerName);
-  const [offerId, setOfferId] = useState((chatOffer ?? offers[0])?.id ?? "");
-  const [target, setTarget] = useState(chatOffer ? String(chatPlan.targetQty) : "");
-  const [price, setPrice] = useState(String((chatOffer ? chatPlan.priceIdr : offers[0]?.priceIdr) ?? ""));
+  const [offerId, setOfferId] = useState(offers[0]?.id ?? "");
+  const [target, setTarget] = useState("");
+  const [price, setPrice] = useState(String(offers[0]?.priceIdr ?? ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const digits = (v: string) => v.replace(/\D/g, "");
@@ -247,7 +202,6 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
         <Btn type="submit" variant="primary" disabled={busy || !offerId}>
           {busy ? "Menghitung…" : "Hitung stok"}
         </Btn>
-        {chatOffer ? <p className="text-[12.5px] text-[var(--d-mute)] sm:col-span-4">Diisi dari rencana terakhir di Chat HQ.</p> : null}
         {error ? (
           <div className="sm:col-span-4">
             <ErrorText>{error}</ErrorText>

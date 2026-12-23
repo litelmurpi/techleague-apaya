@@ -1,6 +1,6 @@
 // Pure view mapping for the Chat HQ page: threads are the existing routing targets over the
 // workspace chat (ws.chat). No business logic here; every number comes from workspace-model.
-import type { AgentKey, ChatMessage, Route, TraceStep, Workspace } from "@/lib/workspace-model";
+import type { AgentKey, ChatMessage, PoDraft, Route, TraceStep, Workspace } from "@/lib/workspace-model";
 
 export const AGENT_NAME: Record<AgentKey, string> = { HQ: "HQ Orchestrator", FINANCE: "Finance", OPS: "Ops", CREATIVE: "Creative" };
 
@@ -54,12 +54,15 @@ export function stepSummary(steps: TraceStep[]): string {
     .join(" · ");
 }
 
-export function threadMessages(ws: Workspace, route: Route): ChatMessage[] {
+/** The chat plus every draft its cards may point to: stored on the server, or from the browser simulation. */
+export type ChatView = Pick<Workspace, "chat"> & { drafts: Pick<PoDraft, "id" | "planId" | "status" | "supersededBy">[] };
+
+export function threadMessages(ws: Pick<Workspace, "chat">, route: Route): ChatMessage[] {
   return ws.chat.filter((m) => m.route === route);
 }
 
 /** A thread needs the owner when its latest reply offers price options, or a draft it proposed still waits. */
-export function threadNeedsAction(ws: Workspace, route: Route): boolean {
+export function threadNeedsAction(ws: ChatView, route: Route): boolean {
   const msgs = threadMessages(ws, route);
   const last = msgs.at(-1);
   if (last?.role === "agent" && last.cards?.some((c) => c.type === "pricing" && c.actionable)) return true;
@@ -68,7 +71,7 @@ export function threadNeedsAction(ws: Workspace, route: Route): boolean {
   );
 }
 
-export function searchThreads(ws: Workspace, query: string, onlyAction: boolean): ThreadDef[] {
+export function searchThreads(ws: ChatView, query: string, onlyAction: boolean): ThreadDef[] {
   const q = query.trim().toLowerCase();
   return THREADS.filter((t) => {
     if (onlyAction && !threadNeedsAction(ws, t.route)) return false;
@@ -77,13 +80,9 @@ export function searchThreads(ws: Workspace, query: string, onlyAction: boolean)
   });
 }
 
-export function pendingDraftCount(ws: Workspace): number {
-  return ws.drafts.filter((d) => d.status === "PENDING" || d.status === "STALE" || d.status === "BLOCKED").length;
-}
-
 /** Drafts to show for an approval card: each draft, followed by the drafts of a revision it was
  *  superseded by when no chat message shows those (a revision made from the card itself). */
-export function draftsForCard(ws: Workspace, ids: string[]): string[] {
+export function draftsForCard(ws: ChatView, ids: string[]): string[] {
   const shown = new Set(ws.chat.flatMap((m) => m.cards?.flatMap((c) => (c.type === "approval" ? c.draftIds : [])) ?? []));
   const out: string[] = [];
   const visit = (id: string) => {

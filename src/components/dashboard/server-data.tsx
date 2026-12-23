@@ -4,18 +4,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CircleAlert, Lock, Store } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import { onDemoReset } from "@/lib/demo-reset";
+import { refreshServerDrafts, syncSession, type Session } from "@/lib/server-drafts";
 import { Btn, Empty, Panel, useWorkspace } from "./ui";
 
-export type Session = { actor: { role: "OWNER" | "STAFF" }; isDemo: boolean; outlet: { name: string } };
+export type { Session };
 type Load<T> = { state: "loading" } | { state: "signed-out" } | { state: "error"; message: string } | { state: "ready"; data: T };
 
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Terjadi kesalahan.");
-
-/** The demo role switch in the sidebar also moves the server session, so permissions on these pages are the real ones. */
-async function syncSession(role: Session["actor"]["role"]): Promise<Session> {
-  const session = await api<Session>("/api/session");
-  return session.isDemo && session.actor.role !== role ? api<Session>("/api/demo/role", { body: { role } }) : session;
-}
 
 /** Loads a page's data from the server for the current session. `fetcher` must be a stable function. */
 export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
@@ -58,6 +53,7 @@ export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
     } catch (e) {
       return setLoad({ state: "error", message: messageOf(e) });
     }
+    void refreshServerDrafts(role);
     await refresh();
   }
 

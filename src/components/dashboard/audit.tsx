@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search, ScrollText } from "lucide-react";
 import { api } from "@/lib/api";
 import { auditActionLabel, auditDetail, auditOutcome, auditTarget, type AuditEntry } from "@/lib/audit-view";
+import { useServerDrafts } from "@/lib/server-drafts";
 import { formatWib } from "@/lib/umkm-engine";
 import { OwnerOnly, ServerGate, useServerData, type Session } from "./server-data";
-import { Btn, Empty, Panel, StatusBadge, cx, inputCls, tdCls, thCls } from "./ui";
+import { Btn, Empty, Panel, StatusBadge, cx, inputCls, tdCls, thCls, useWorkspace } from "./ui";
 
 const LIMIT = 200;
 const ACTOR_LABEL: Record<AuditEntry["actorRole"], string> = { OWNER: "Pemilik", STAFF: "Staf" };
@@ -23,6 +24,42 @@ export function AuditLog() {
     <ServerGate source={source} label="audit log" signedOut="Audit log dicatat di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri.">
       {(events) => (events ? <Log events={events} refresh={source.refresh} /> : <OwnerOnly>Hanya Pemilik yang dapat melihat audit log.</OwnerOnly>)}
     </ServerGate>
+  );
+}
+
+async function fetchRecent(session: Session): Promise<AuditEntry[] | null> {
+  if (session.actor.role !== "OWNER") return null;
+  return (await api<{ items: AuditEntry[] }>("/api/audit?limit=7")).items;
+}
+
+/** The newest events, for Ringkasan. Quiet about session problems: the panels above already offer the demo session. */
+export function RecentAudit() {
+  const { ws } = useWorkspace();
+  const { load, poll } = useServerData(fetchRecent);
+  // A decision made on this page changes the drafts, and is itself the newest event.
+  const { drafts } = useServerDrafts(ws.presetKey);
+  useEffect(() => {
+    void poll();
+  }, [drafts, poll]);
+  if (load.state === "loading") return <div className="h-40 d-pulse" aria-busy="true" aria-label="Memuat audit" />;
+  const events = load.state === "ready" ? load.data : [];
+  if (events === null) return <Empty icon={ScrollText} title="Audit log hanya untuk Pemilik." />;
+  if (!events.length) return <Empty icon={ScrollText} title={load.state === "error" ? load.message : "Belum ada kejadian."} />;
+  return (
+    <ol className="flex flex-col">
+      {events.map((e) => (
+        <li key={e.id} className="flex flex-col gap-0.5 border-b border-[var(--d-line)] px-4 py-2.5 last:border-b-0">
+          <p className="flex items-center gap-2 text-[13px] font-medium">
+            {auditActionLabel(e.action)}
+            <StatusBadge status={auditOutcome(e.action)} />
+          </p>
+          <p className="truncate text-[13px] text-[var(--d-mute)]" title={auditDetail(e)}>
+            {ACTOR_LABEL[e.actorRole] ?? e.actorRole} · {auditDetail(e) || auditTarget(e)}
+          </p>
+          <p className="font-mono text-[11.5px] tabular-nums text-[var(--d-faint)]">{formatWib(Date.parse(e.createdAt))}</p>
+        </li>
+      ))}
+    </ol>
   );
 }
 
