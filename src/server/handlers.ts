@@ -3,6 +3,7 @@ import { isPresetKey } from "@/db/presets";
 import { getDb } from "@/db";
 import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
+import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
@@ -116,6 +117,11 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     auditList: authed({ write: false }, async ({ request, db, rid, actor }) => {
       const limit = Number(new URL(request.url).searchParams.get("limit") ?? 100);
       return ok(page(await listAudit(db, actor, Number.isFinite(limit) ? limit : 100)), rid);
+    }),
+
+    analyticsGet: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const params = new URL(request.url).searchParams;
+      return ok(await getSalesAnalytics(db, actor, { from: params.get("from") ?? undefined, to: params.get("to") ?? undefined }), rid);
     }),
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
