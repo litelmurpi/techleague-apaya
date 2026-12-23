@@ -5,6 +5,7 @@ import { Bot, ClipboardCheck, Coins, Megaphone, MessagesSquare, Network, ScrollT
 import { formatPct, formatRupiah, formatWib } from "@/lib/umkm-engine";
 import type { AgentKey } from "@/lib/workspace-model";
 import { DraftCard } from "./draft-card";
+import { SalesAnalyticsSection } from "./sales-analytics";
 import { AGENT_META, Empty, Meter, PLAN_STATUS_LABEL, Panel, PanelHead, StatusBadge, cx, useWorkspace } from "./ui";
 
 const AGENTS: { key: AgentKey; scope: string; tools: string[] }[] = [
@@ -28,6 +29,11 @@ export function Overview() {
 
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-5">
+      <SalesAnalyticsSection />
+
+      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.01em]">
+        Promo dan tim agen <span className="text-[13px] font-normal text-[var(--d-mute)]">· masih simulasi di browser</span>
+      </h2>
       <Panel className="grid grid-cols-2 divide-[var(--d-line)] max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r lg:grid-cols-4 lg:divide-x">
         <Kpi icon={ShieldCheck} label="Margin guardrail" value={formatPct(ws.policy.marginThresholdPct, 0)} sub={plan ? `Rencana terakhir ${formatPct(plan.margin.marginPct)}` : "Belum ada rencana"} tone={plan && !plan.margin.passes ? "danger" : undefined} />
         <Kpi
@@ -40,7 +46,7 @@ export function Overview() {
         <Kpi icon={ClipboardCheck} label="Draf PO pending" value={String(pending.length)} sub={`${attention.length - pending.length} BLOCKED/STALE · ${ws.purchaseOrders.length} PO tercatat`} />
         <Kpi
           icon={Coins}
-          label="Laba kotor riil"
+          label="Laba kotor promo terakhir"
           value={lastEval ? formatRupiah(lastEval.actualGrossProfitIdr) : "Belum ada"}
           sub={lastEval ? `${lastEval.offerName} · ${lastEval.actualUnitsSold}/${lastEval.targetQty} terjual` : "Catat realisasi di Evaluasi"}
         />

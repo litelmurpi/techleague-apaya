@@ -68,7 +68,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Persetujuan dan Audit Log diperiksa server; halaman lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
