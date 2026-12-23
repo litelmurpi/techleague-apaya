@@ -33,6 +33,7 @@ export const outlets = pgTable("outlets", {
     .notNull()
     .default("35.00"),
   spendingLimitIdr: integer("spending_limit_idr"),
+  policyVersion: integer("policy_version").notNull().default(1), // +1 per margin or spending limit edit
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -74,6 +75,7 @@ export const inventoryItems = pgTable("inventory_items", {
   baseUnit: text("base_unit").notNull(), // g | ml | pcs
   unitCostIdr: numeric("unit_cost_idr", { precision: 12, scale: 4 }), // nullable for AT-02
   isPerishable: boolean("is_perishable").notNull().default(false),
+  version: integer("version").notNull().default(1), // +1 per Data Usaha edit; stock has its own version
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -138,6 +140,7 @@ export const supplierQuotes = pgTable("supplier_quotes", {
   pricePerPackIdr: integer("price_per_pack_idr").notNull(),
   moqPacks: integer("moq_packs").notNull().default(1),
   leadTimeDays: integer("lead_time_days").notNull().default(1),
+  version: integer("version").notNull().default(1),
   isActive: boolean("is_active").notNull().default(true),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

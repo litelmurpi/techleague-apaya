@@ -80,6 +80,7 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
   const policy = effectivePolicy(data, input.budgetIdr ?? null);
   const offer = data.offers.find((o) => o.id === input.offerId);
   if (!offer) throw notFound("Paket");
+  if (!offer.isActive) throw new ApiError(409, "OFFER_INACTIVE", `${offer.name} sedang nonaktif. Aktifkan dulu di Data Usaha.`);
 
   const hpp = calculateOfferHpp(offer, data.items);
   if (!hpp.ok) {

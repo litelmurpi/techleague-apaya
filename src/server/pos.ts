@@ -45,12 +45,12 @@ export function usageOf(lines: { qty: number; recipe: { itemId: string; qty: num
 }
 
 /** Active menu with recipe quantities and availability. Contains no cost, so both roles share one projection. */
-export async function listCatalog(db: Database, actor: ActorScope) {
+export async function listCatalog(db: Executor, actor: ActorScope, opts: { includeInactive?: boolean } = {}) {
   const data = await loadOutletData(db, actor.outletId);
   const rows = await db
     .select()
     .from(catalogOffers)
-    .where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.isActive, true)))
+    .where(and(eq(catalogOffers.outletId, actor.outletId), opts.includeInactive ? undefined : eq(catalogOffers.isActive, true)))
     .orderBy(desc(catalogOffers.isBundle), asc(catalogOffers.name));
   const items = rows.map((row) => {
     const offer = data.offers.find((o) => o.id === row.id)!;

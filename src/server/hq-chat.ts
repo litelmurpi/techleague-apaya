@@ -93,17 +93,7 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
       : []
   );
   const base = createCustomWorkspace({ name: data.outletName, businessType: outlet.businessType as BusinessType, ...data.policy }, actor.outletId, now.getTime());
-  return { ...base, outletName: data.outletName, items: data.items, offers: data.offers, quotes: data.quotes, policy: data.policy, plans, audit: [] };
-}
-
-/** Data Usaha still edits the browser simulation, so sending the owner there would not unblock a server answer. */
-function withoutSimulationLinks(message: ChatMessage): ChatMessage {
-  if (!message.cards?.some((c) => c.type === "clarify" && c.href)) return message;
-  return {
-    ...message,
-    text: `${message.text} Catatan: isian di Data Usaha masih simulasi dan belum mengubah data server.`,
-    cards: message.cards.map((c) => (c.type === "clarify" ? { type: "clarify", missing: c.missing } : c)),
-  };
+  return { ...base, outletName: data.outletName, items: data.items, offers: data.offers.filter((o) => o.isActive), quotes: data.quotes, policy: data.policy, plans, audit: [] };
 }
 
 /**
@@ -146,7 +136,7 @@ export async function runHqChat(
         if (c.type === "approval") return { ...c, draftIds: plan.draftIds };
         return c.type === "poster" ? { ...c, posterId: plan.posterId! } : c;
       });
-      return withoutSimulationLinks({ ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) });
+      return { ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) };
     });
     return { messages, plan };
   });

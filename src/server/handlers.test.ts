@@ -233,6 +233,36 @@ describe("HTTP layer", () => {
     expect((await h.plansList(req("/api/plans", { cookie: staff }))).status).toBe(403);
   });
 
+  it("Data Usaha over HTTP: the owner edits what the contract lists, staff and other sites cannot", async () => {
+    const { cookie } = await startDemo();
+    const send = (method: string, path: string, body: unknown, extra: { cookie?: string; headers?: Record<string, string> } = {}) => req(path, { method, cookie, body, ...extra });
+    const policy = (await json(await h.policyGet(req("/api/policy", { cookie })))).data;
+    expect(policy).toEqual({ version: 1, marginMinPct: 35, spendingLimitIdr: 300_000 });
+    expect((await json(await h.policyUpdate(send("PATCH", "/api/policy", { version: 1, spendingLimitIdr: 250_000 })))).data).toMatchObject({ version: 2, spendingLimitIdr: 250_000 });
+    const conflict = await h.policyUpdate(send("PATCH", "/api/policy", { version: 1, spendingLimitIdr: 1 }));
+    expect(conflict.status).toBe(409);
+    expect((await json(conflict)).error).toMatchObject({ code: "VERSION_CONFLICT", currentVersion: 2 });
+    expect((await h.policyUpdate(send("PATCH", "/api/policy", { version: 2, spendingLimitIdr: 1 }, { headers: { origin: "https://evil.example" } }))).status).toBe(403);
+
+    const item = await h.itemCreate(send("POST", "/api/inventory-items", { name: "Kakao", kind: "RAW_MATERIAL", unit: "g", unitCostIdr: 150, stock: 500 }));
+    expect(item.status).toBe(201);
+    const { itemId } = (await json(item)).data;
+    expect((await h.quoteCreate(send("POST", "/api/suppliers", { itemId, supplierName: "KopiSupply", packQty: 500, packLabel: "Kantong", packPriceIdr: 75_000, moq: 1, leadTimeDays: 2 }))).status).toBe(201);
+    expect((await json(await h.quotesList(req(`/api/suppliers?itemId=${itemId}`, { cookie })))).data.items).toHaveLength(1);
+    const offer = (await json(await h.offerCreate(send("POST", "/api/catalog", { name: "Es Cokelat", priceIdr: 16_000, components: [{ itemId, qty: 20 }] })))).data;
+    expect((await h.offerUpdate(send("PATCH", "/api/catalog", { id: offer.id, version: 1, active: false }))).status).toBe(200);
+    const names = async (path: string, as: string) => (await json(await h.catalogList(req(path, { cookie: as })))).data.items.map((o: { name: string }) => o.name);
+    expect(await names("/api/catalog", cookie)).not.toContain("Es Cokelat");
+    expect(await names("/api/catalog?include=inactive", cookie)).toContain("Es Cokelat");
+
+    const staff = cookieOf(await h.demoRole(send("POST", "/api/demo/role", { role: "STAFF" })));
+    expect(await names("/api/catalog?include=inactive", staff)).not.toContain("Es Cokelat");
+    expect((await h.itemUpdate(send("PATCH", "/api/inventory-items", { id: itemId, version: 1, unitCostIdr: 1 }, { cookie: staff }))).status).toBe(403);
+    expect((await h.quotesList(req("/api/suppliers", { cookie: staff }))).status).toBe(403);
+    expect((await h.policyGet(req("/api/policy", { cookie: staff }))).status).toBe(403);
+    expect((await h.policyGet(req("/api/policy"))).status).toBe(401);
+  });
+
   it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
     const { cookie, draftId } = await startDemo();
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string; priceIdr: number }[];
