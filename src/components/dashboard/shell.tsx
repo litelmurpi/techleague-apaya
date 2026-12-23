@@ -20,6 +20,7 @@ import {
   RotateCcw,
   ScrollText,
   ShieldCheck,
+  ShoppingBasket,
   Store,
   TrendingUp,
   UserRound,
@@ -41,6 +42,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: "Kerja",
     items: [
       { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
+      { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket },
       { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
       {
         href: "/dashboard/approvals",
@@ -300,13 +302,17 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <span className="truncate">{current.label}</span>
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-2">
-            <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
-              Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, 0)}</b>
-            </span>
-            <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
-              Batas belanja{" "}
-              <b className="font-semibold text-[var(--d-ink)]">{ws.policy.spendingLimitIdr === null ? "tanpa batas" : formatRupiah(ws.policy.spendingLimitIdr)}</b>
-            </span>
+            {state.role === "OWNER" ? (
+              <>
+                <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
+                  Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, 0)}</b>
+                </span>
+                <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
+                  Batas belanja{" "}
+                  <b className="font-semibold text-[var(--d-ink)]">{ws.policy.spendingLimitIdr === null ? "tanpa batas" : formatRupiah(ws.policy.spendingLimitIdr)}</b>
+                </span>
+              </>
+            ) : null}
             <span className="inline-flex h-7 items-center rounded-md bg-[var(--d-soft-2)] px-2 text-[12px] font-medium text-[var(--d-mute)]">Data contoh</span>
             <ThemeToggle className="h-7 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] font-medium text-[var(--d-mute)] hover:text-[var(--d-ink)]" showLabel />
             <span
