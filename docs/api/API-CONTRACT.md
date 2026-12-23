@@ -83,7 +83,7 @@ Common conventions:
 | POST /api/pos/sales/[id]/void | reason, version, idempotency key | reversal reference/status | Sandy; owner or specifically authorized staff; rule TBD, snapshot reversal |
 | POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
 | GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
-| GET /api/dashboard/analytics | period | actual revenue/COGS/grossProfit/units, coverage, stock alerts/job state | Sandy; owner only |
+| GET /api/dashboard/analytics | from, to | actual revenue/COGS/grossProfit/units, previous period, series, products, coverage, stock outlook (§2.6); job state later | Sandy; owner only |
 | GET /api/inbox; GET /api/tasks | cursor/status | role-scoped findings, report/draft refs or staff tasks | Sandy; owner/staff filtered |
 | POST /api/tasks/[id]/complete | observed result/note, version, idempotency | task status/actor/time, no implicit stock change | Sandy; assigned staff or owner |
 | GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
@@ -144,7 +144,7 @@ Rules other builders rely on:
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
 - **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
-- **Demo history:** a new Senja demo starts with a synthetic week of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
+- **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
 Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
 
@@ -164,6 +164,17 @@ Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `fea
 - **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. `nextCursor` is always null for now.
 - **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500). `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
 - **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
+
+### 2.6. Implemented by Sandy (24 Des 2026): Dashboard Analytics
+
+Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/audit-log-and-demo-reset`).
+
+- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `jobs` and `insights` follow with the dispatcher and Ilyas's insights.
+- **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
+- **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is recorded days / days in the period. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
+- **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
+- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
+- **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo and agent panels below it still use the browser simulation and say so.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

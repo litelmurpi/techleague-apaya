@@ -2527,7 +2527,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review. Return scoped current/historical-labeled insights with provenance; actual metrics remain sourced from committed POS.",
+        "description": "Revenue, HPP and gross profit of committed POS sales in a period of local calendar days, plus how long the current stock lasts. Default: the last seven days including today. A period past today is cut at today; at most 366 days. jobs and insights are not returned yet.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -2544,13 +2544,152 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "actual": {
-                          "$ref": "#/components/schemas/ActualMetrics"
+                        "asOf": {
+                          "$ref": "#/components/schemas/Timestamp"
                         },
-                        "stockAlerts": {
+                        "today": {
+                          "$ref": "#/components/schemas/Date",
+                          "description": "Current date at the outlet; this day is not finished."
+                        },
+                        "actual": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/ActualMetrics"
+                            },
+                            {
+                              "$ref": "#/components/schemas/SalesTotals"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "observedDays": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "sourceKind": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "actual",
+                                        "synthetic"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "synthetic when any sale in the period is synthetic; null without sales."
+                                }
+                              },
+                              "required": [
+                                "observedDays",
+                                "sourceKind"
+                              ]
+                            }
+                          ],
+                          "description": "coverage = observedDays / days in the period. A day counts as observed from the first recorded sale onwards."
+                        },
+                        "previous": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/SalesTotals"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Same length, right before the period. When the period includes today it ends at the same time of day. null when not fully on record."
+                        },
+                        "granularity": {
+                          "type": "string",
+                          "enum": [
+                            "hour",
+                            "day"
+                          ],
+                          "description": "hour for a single day, otherwise day."
+                        },
+                        "series": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/OwnerFinding"
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string",
+                                "examples": [
+                                  "2026-12-24",
+                                  "2026-12-24T09"
+                                ],
+                                "description": "Local day, or local hour."
+                              },
+                              "sales": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/SalesAmounts"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "null = not on record or still to come, distinct from zero."
+                              },
+                              "previous": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/SalesAmounts"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Same slot in the previous period; null when there is no comparison."
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "sales",
+                              "previous"
+                            ]
+                          }
+                        },
+                        "products": {
+                          "type": "array",
+                          "description": "Most units first.",
+                          "items": {
+                            "allOf": [
+                              {
+                                "$ref": "#/components/schemas/SalesAmounts"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "offerId": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/Id"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "offerId",
+                                  "name"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "stock": {
+                          "type": "array",
+                          "description": "All items, most urgent first.",
+                          "items": {
+                            "$ref": "#/components/schemas/StockOutlook"
                           }
                         },
                         "jobs": {
@@ -2580,7 +2719,14 @@
                         }
                       },
                       "required": [
-                        "actual"
+                        "asOf",
+                        "today",
+                        "actual",
+                        "previous",
+                        "granularity",
+                        "series",
+                        "products",
+                        "stock"
                       ]
                     },
                     "requestId": {
@@ -7401,6 +7547,143 @@
           "createdAt"
         ],
         "additionalProperties": false
+      },
+      "SalesAmounts": {
+        "type": "object",
+        "properties": {
+          "units": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "cogsIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "grossProfitIdr": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "units",
+          "revenueIdr",
+          "cogsIdr",
+          "grossProfitIdr"
+        ],
+        "description": "Committed POS sales only, from the price and HPP stored on each sale line. A voided sale leaves the day it was sold on."
+      },
+      "SalesTotals": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SalesAmounts"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "grossMarginPct": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null when there is no revenue."
+              },
+              "period": {
+                "$ref": "#/components/schemas/Period"
+              }
+            },
+            "required": [
+              "transactions",
+              "grossMarginPct",
+              "period"
+            ]
+          }
+        ]
+      },
+      "StockOutlook": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Unit"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OUT",
+              "LOW",
+              "UNKNOWN",
+              "OK"
+            ],
+            "description": "UNKNOWN = never counted. LOW (proposed rule) = daysLeft is at most the fastest supplier lead time plus one day."
+          },
+          "avgDailyUse": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Average use per day over the last seven closed days on record."
+          },
+          "daysLeft": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leadTimeDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fastest supplier; null when no supplier offers the item."
+          }
+        },
+        "required": [
+          "itemId",
+          "name",
+          "unit",
+          "available",
+          "status",
+          "avgDailyUse",
+          "daysLeft",
+          "leadTimeDays"
+        ]
       }
     },
     "responses": {
