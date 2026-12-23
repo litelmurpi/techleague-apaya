@@ -1,9 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { APICallError, generateText } from "ai";
 import { z } from "zod";
-import { createFixtureContext, type FixtureContext } from "./context";
+import { createFixtureContext, parseScopedFixture, type FixtureContext } from "./context";
 import type { AgentRole } from "./models";
 import type { ModelResolver } from "./read-only";
+import { createMemoryStore, createTrustedScope, type MemoryStore } from "./memory";
+import { computeWeekdayWeekendDemand, demandInsightInput, buildClosedLoopPromoContext } from "./learning";
+import { prepareProcurementDraft, createStaffOperationalTools, type PromoArtifactStore } from "./promo-tools";
+import { generatePeriodReport, type ReportStore, type ReportDeliveryService } from "./reports";
+import { forecastRequestSchema, projectForecastIngredientNeed, type createForecastRunner, type ForecastRequest } from "./forecast";
+
+type ForecastRunner = ReturnType<typeof createForecastRunner>;
 
 export type JobType = "STOCK_CRITICAL" | "DAILY_REPORT" | "MONTHLY_REPORT" | "FORECAST_RISK" | "PROMO_PLAN";
 export type JobState = "QUEUED" | "RUNNING" | "COMPLETED" | "RETRY_DELAYED" | "WAITING_OWNER" | "BLOCKED" | "FAILED" | "CANCELLED";
@@ -18,6 +25,11 @@ export type JobPayload = {
   periodEndExclusive?: string;
   message?: string;
   entityRef?: string;
+  assigneeId?: string;
+  offerId?: string;
+  persistDeterministicOnLlmFailure?: boolean;
+  forecastRequest?: ForecastRequest;
+  delivery?: { recipientRef: string; email: string; optIn: boolean; recipientVerified: boolean };
 };
 
 export type ClaimedJob = {
@@ -224,7 +236,7 @@ type Plan =
   | { kind: "done"; state: FinalState; reason: string }
   | { kind: "artifact"; artifactKey: string; artifactType: string; facts: unknown; sourceRefs: unknown[]; state: FinalState };
 
-function planJob(claim: ClaimedJob, context: FixtureContext, now: number): Plan {
+function planJob(claim: ClaimedJob, context: FixtureContext, now: number, allowPartialReports = false): Plan {
   const invalid = { kind: "done", state: "FAILED", reason: "INVALID_PAYLOAD" } as const;
   if (claim.jobType === "STOCK_CRITICAL" || claim.jobType === "FORECAST_RISK") {
     const payload = stockPayload.safeParse(claim.payload);
@@ -253,7 +265,7 @@ function planJob(claim: ClaimedJob, context: FixtureContext, now: number): Plan 
     if (periodEndExclusive > wibToday(now)) return { kind: "done", state: "FAILED", reason: "PERIOD_NOT_CLOSED" };
     const summary = context.getSalesSummary(periodStart, periodEndExclusive);
     if (summary.status === "forbidden") return { kind: "done", state: "BLOCKED", reason: "FORBIDDEN_SCOPE" };
-    if (summary.status !== "ok") return { kind: "done", state: "BLOCKED", reason: "INSUFFICIENT_DATA" };
+    if (summary.status !== "ok" && !(allowPartialReports && "data" in summary && summary.data)) return { kind: "done", state: "BLOCKED", reason: "INSUFFICIENT_DATA" };
     return { kind: "artifact", artifactKey: `${claim.jobType}:${periodStart}`, artifactType: "finance_report",
       facts: { jobType: claim.jobType, ...summary.data }, sourceRefs: summary.sourceRefs, state: "COMPLETED" };
   }
@@ -294,8 +306,15 @@ export function createJobRunner(options: {
   limiter?: QuotaLimiter;
   timeoutMs?: number;
   maxActiveJobs?: number;
+  memoryStore?: MemoryStore;
+  artifactStore?: PromoArtifactStore;
+  reportStore?: ReportStore;
+  deliveryService?: ReportDeliveryService;
+  forecastRunner?: ForecastRunner | { run: ForecastRunner };
 }) {
   const { store, resolve, loadScope, clock = Date.now, timeoutMs = 120_000, maxActiveJobs = 2 } = options;
+  const { artifactStore, reportStore, deliveryService, forecastRunner } = options;
+  const memoryStore = options.memoryStore ?? (artifactStore ? createMemoryStore() : undefined);
   const limiter = options.limiter ?? createQuotaLimiter(clock);
   let active = 0;
 
@@ -378,15 +397,151 @@ export function createJobRunner(options: {
       return finish(claim, trace, "BLOCKED", "FORBIDDEN_SCOPE");
     }
 
-    const plan = planJob(claim, context, clock());
-    if (plan.kind === "done") return finish(claim, trace, plan.state, plan.reason === "NO_TRIGGER" ? undefined : plan.reason);
-    const model = await summarize(claim, route.role, plan.facts, trace);
-    if ("state" in model) return finish(claim, trace, model.state, model.reason, model.retryAt);
+    const integrated = memoryStore || artifactStore || reportStore || deliveryService || forecastRunner;
+    const readFixture = () => scope.fixture;
+    const toolScope = { workspaceId: claim.workspaceId, outletId: claim.outletId, actorRole: "OWNER" as const, agentRole: route.role };
+    const leaseLost = (): JobResult => ({ state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace });
+    const renew = async () => (await store.renewLease(claim)).status === "ok";
+    const now = () => new Date(clock());
+    let fx;
+    if (integrated) {
+      try { fx = parseScopedFixture(scope.fixture, toolScope); }
+      catch { return finish(claim, trace, "BLOCKED", "FORBIDDEN_SCOPE"); }
+      if (!await renew()) return leaseLost();
+    }
 
-    if ((await store.renewLease(claim)).status === "stale") return { state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace };
+    let plan: Plan;
+    let domainFacts: Record<string, unknown> = {};
+    if (claim.jobType === "FORECAST_RISK" && forecastRunner && claim.payload.forecastRequest) {
+      const request = forecastRequestSchema.safeParse(claim.payload.forecastRequest);
+      if (!request.success) return finish(claim, trace, "FAILED", "INVALID_PAYLOAD");
+      if (request.data.workspaceId !== claim.workspaceId || request.data.outletId !== claim.outletId)
+        return finish(claim, trace, "BLOCKED", "FORBIDDEN_SCOPE");
+      let forecast;
+      try {
+        forecast = await (typeof forecastRunner === "function" ? forecastRunner(request.data) : forecastRunner.run(request.data));
+      } catch {
+        return finish(claim, trace, "RETRY_DELAYED", "FORECAST_RUNNER_FAILED", clock() + backoff(claim.attempt));
+      }
+      if (!await renew()) return leaseLost();
+      const projection = projectForecastIngredientNeed(forecast, scope.fixture, { ...toolScope, agent: "OPS" });
+      if (projection.status !== "ok") return finish(claim, trace, "BLOCKED", "FORECAST_PROJECTION_UNAVAILABLE");
+      const shortages = projection.lines.filter(line => (line.shortage ?? 0) > 0);
+      if (!shortages.length) return finish(claim, trace, "COMPLETED");
+      const priorDraft = artifactStore?.state.poDrafts.find(d => artifactStore.inScope(toolScope)(d) && d.idempotencyKey === claim.jobId);
+      const forecastId = priorDraft?.sourceRef.kind === "FORECAST" ? priorDraft.sourceRef.forecastId : forecast.forecastId;
+      const draft = artifactStore && prepareProcurementDraft(artifactStore, scope.fixture, toolScope, {
+        sourceRef: { kind: "FORECAST", forecastId },
+        lines: shortages.map(line => ({ itemId: line.itemId, requiredQty: line.need })), idempotencyKey: claim.jobId,
+      }, { now });
+      domainFacts = { draftRef: draft?.data?.draft?.id ?? null, draftStatus: draft?.status };
+      plan = { kind: "artifact", artifactKey: `FORECAST_RISK:${claim.dedupeKey}`, artifactType: "ops_finding",
+        // Model provenance stays on the finding so the owner can see when TimesFM fell back to a baseline.
+        facts: { ...projection, forecastId, modelUsed: forecast.modelUsed, fallbackReason: forecast.fallbackReason ?? null, poApproved: false }, sourceRefs: [{ entityType: "forecast", id: forecastId, sourceKind: "forecast" }], state: "WAITING_OWNER" };
+    } else {
+      plan = planJob(claim, context, clock(), !!reportStore);
+    }
+
+    if (claim.jobType === "STOCK_CRITICAL" && memoryStore && (plan.kind === "artifact" || plan.reason === "NO_TRIGGER")) {
+      const { itemId, requiredQty } = stockPayload.parse(claim.payload);
+      const stock = context.getInventoryStatus(itemId);
+      if (stock.status !== "ok" || stock.data.available === null) return finish(claim, trace, "BLOCKED", "MISSING_DATA");
+      const trusted = createTrustedScope({ ...toolScope, jobId: claim.jobId });
+      const episodes = memoryStore.listStockEpisodes(toolScope, { itemId }).data ?? [];
+      const prior = episodes.flatMap(e => e.sourceRefs).find(ref => ref.id === claim.jobId);
+      if (plan.kind === "done" && !prior && !episodes.some(e => e.status === "OPEN"))
+        return finish(claim, trace, "COMPLETED");
+      const event = memoryStore.recordStockEvent(trusted, {
+        eventId: claim.jobId, itemId, threshold: requiredQty, available: stock.data.available, unit: stock.data.unit,
+        asOf: prior?.asOf ?? now().toISOString(), sourceKind: "synthetic",
+      }, { readFixture });
+      if (event.status !== "ok") return finish(claim, trace, "BLOCKED", event.issues?.[0]?.code ?? "STOCK_EVENT_FAILED");
+      const episode = event.data?.episode;
+      if (episode && plan.kind === "artifact") {
+        domainFacts = { episodeId: episode.id };
+        if (artifactStore) {
+          const draft = prepareProcurementDraft(artifactStore, scope.fixture, toolScope, {
+            sourceRef: { kind: "STOCK_EPISODE", episodeId: episode.id }, lines: [{ itemId, requiredQty }], idempotencyKey: claim.jobId,
+          }, { now });
+          domainFacts = { ...domainFacts, draftRef: draft.data?.draft?.id ?? null, draftStatus: draft.status };
+          if (claim.payload.assigneeId) {
+            const task = createStaffOperationalTools(artifactStore, scope.fixture, toolScope, { now }).assignStaffTask({
+              taskId: claim.jobId, assigneeId: claim.payload.assigneeId, itemId, title: `Periksa stok ${stock.data.name}`,
+            });
+            domainFacts = { ...domainFacts, staffTaskRef: task.data?.task.id ?? null, staffTaskStatus: task.status };
+          }
+        }
+      }
+    }
+
+    if (plan.kind === "done") return finish(claim, trace, plan.state, plan.reason === "NO_TRIGGER" ? undefined : plan.reason);
+
+    if (claim.jobType === "DAILY_REPORT" || claim.jobType === "MONTHLY_REPORT") {
+      const { periodStart, periodEndExclusive } = periodPayload.parse(claim.payload);
+      if (memoryStore && fx?.history?.rows.some(row => row.date < periodEndExclusive)) {
+        const demand = computeWeekdayWeekendDemand(fx.history.rows.filter(row => row.date < periodEndExclusive), { closedThroughDate: addDays(periodEndExclusive, -1),
+          expectedOfferIds: fx.workspace.offers.map(offer => offer.id) });
+        if (demand.status !== "invalid_input") {
+          const insight = memoryStore.upsertInsight(createTrustedScope({ ...toolScope, jobId: claim.jobId }), demandInsightInput(demand, {
+            subjectRef: { entityType: "workspace", id: claim.workspaceId, sourceKind: "synthetic" },
+            sourceRefs: [{ entityType: "sales_history", id: claim.workspaceId, sourceKind: "synthetic" }], asOf: now().toISOString(),
+          }), { readFixture });
+          domainFacts = { insightRef: insight.data?.insight.id ?? null, insightStatus: insight.status };
+        }
+      }
+      if (reportStore) {
+        const generated = await generatePeriodReport({ ...toolScope, agentRole: "FINANCE",
+          periodType: claim.jobType === "DAILY_REPORT" ? "DAILY" : "MONTHLY", periodStart, periodEndExclusive },
+        { readFixture, reportStore, memoryStore, clock: now, summarize: async facts => {
+          const outcome = await summarize(claim, "FINANCE", facts, trace);
+          return "summary" in outcome ? outcome.summary : null;
+        } });
+        const report = generated.data?.report;
+        if (!report) return finish(claim, trace, "BLOCKED", generated.issues?.[0]?.code ?? "REPORT_UNAVAILABLE");
+        if (!await renew()) return leaseLost();
+        const saved = await store.persistArtifact(claim, {
+          artifactKey: plan.artifactKey, artifactType: plan.artifactType, sourceRefs: report.actuals.sourceRefs,
+          content: { facts: { ...plan.facts as object, ...domainFacts, reportId: report.reportId }, aiSummary: report.aiSummary,
+            aiSummaryStatus: report.aiSummaryStatus, sourceKind: report.actuals.sourceKind },
+        });
+        if (saved.status === "stale") return leaseLost();
+        if (deliveryService && claim.payload.delivery) {
+          if (!await renew()) return leaseLost();
+          const persistedReportId = (saved.artifact.content as { facts: { reportId?: string } }).facts.reportId ?? report.reportId;
+          const sent = await deliveryService.deliver({ kind: "SERVICE", workspaceId: claim.workspaceId, outletId: claim.outletId },
+            { reportId: persistedReportId, recipient: claim.payload.delivery });
+          // The persisted artifact is write-once for crash dedup; the delivery record in deliveryService stays canonical.
+          const content = saved.artifact.content as { facts: object };
+          const artifact = { ...saved.artifact, content: { ...content, facts: { ...content.facts,
+            deliveryStatus: sent.data?.delivery.status ?? sent.status.toUpperCase(), deliveryId: sent.data?.delivery.deliveryKey ?? null } } };
+          return finish(claim, trace, plan.state, sent.status === "ok" ? undefined : sent.issues?.[0]?.code ?? "DELIVERY_FAILED", undefined, artifact);
+        }
+        return finish(claim, trace, plan.state, undefined, undefined, saved.artifact);
+      }
+    }
+
+    if (claim.jobType === "PROMO_PLAN" && memoryStore && claim.payload.offerId) {
+      const promo = buildClosedLoopPromoContext(memoryStore, toolScope, readFixture, claim.payload.offerId);
+      if (promo.status !== "ok") return finish(claim, trace, "BLOCKED", promo.issues?.[0]?.code ?? "PROMO_CONTEXT_UNAVAILABLE");
+      const insights = memoryStore.listRelevantInsights(toolScope, { kinds: ["PROMO_OUTCOME", "WEEKDAY_WEEKEND_DEMAND"],
+        subjectRefs: [{ entityType: "offer", id: claim.payload.offerId, sourceKind: "synthetic" },
+          { entityType: "workspace", id: claim.workspaceId, sourceKind: "synthetic" }] });
+      domainFacts = { priorOutcomes: promo.data?.priorOutcomes ?? [], insightRefs: insights.data?.map(i => ({ id: i.id, kind: i.kind, revision: i.revision })) ?? [] };
+    }
+
+    const facts = { ...plan.facts as object, ...domainFacts };
+    const model = await summarize(claim, route.role, facts, trace);
+    const deterministicFallback = route.role === "OPS" && (claim.payload.persistDeterministicOnLlmFailure === true
+      || (claim.jobType === "FORECAST_RISK" && forecastRunner && claim.payload.forecastRequest));
+    if ("state" in model && !deterministicFallback)
+      return finish(claim, trace, model.state, model.reason, model.retryAt);
+
+    if (!await renew()) return leaseLost();
     const saved = await store.persistArtifact(claim, {
       artifactKey: plan.artifactKey, artifactType: plan.artifactType, sourceRefs: plan.sourceRefs,
-      content: { facts: plan.facts, aiSummary: model.summary, model: { provider: model.provider, modelId: model.modelId }, sourceKind: "synthetic" },
+      content: { facts, ...("state" in model ? { aiSummary: null, aiSummaryStatus: "AI_SUMMARY_PENDING" }
+        : { aiSummary: model.summary, ...(integrated ? { aiSummaryStatus: "READY" } : {}), model: { provider: model.provider, modelId: model.modelId } }),
+        sourceKind: claim.jobType === "FORECAST_RISK" && forecastRunner && claim.payload.forecastRequest ? "forecast" : "synthetic" },
     });
     if (saved.status === "stale") return { state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace };
     return finish(claim, trace, plan.state, undefined, undefined, saved.artifact);

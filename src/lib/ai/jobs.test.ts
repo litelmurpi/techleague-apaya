@@ -1,8 +1,13 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { APICallError } from "ai";
 import { presetKedaiKopiSenja } from "../workspace-model";
 import { closedPeriod, createFakeJobStore, createJobRunner, createQuotaLimiter, routeJob, type EnqueueInput, type JobResult, type JobScope } from "./jobs";
+import { createMemoryStore, createTrustedScope } from "./memory";
+import { createPromoArtifactStore } from "./promo-tools";
+import { createReportStore, createReportDeliveryService } from "./reports";
+import { createForecastRunner } from "./forecast";
+import { recordPromoOutcome } from "./learning";
 import type { AgentRole, ResolvedAgentModel } from "./models";
 
 const workspace = presetKedaiKopiSenja(0);
@@ -254,5 +259,119 @@ describe("quota, fallback and failure handling", () => {
     await store.enqueueJob(job({ jobType: "PROMO_PLAN", dedupeKey: "plan-1:v1", payload: { message: "Promo wisuda 50 paket", entityRef: "plan-1" } }));
     expect(await runner(role => model(role, "hq", "d-hq")).runOnce()).toMatchObject({ state: "WAITING_OWNER",
       artifact: { artifactType: "promo_brief", content: { aiSummary: "Ringkasan HQ", facts: { planRef: "plan-1" } } } });
+  });
+});
+
+describe("domain job integration", () => {
+  const actor = { workspaceId: workspace.id, outletId: OUTLET, actorRole: "OWNER" as const };
+  const resolve = (role: AgentRole) => model(role, "mock", "mock");
+  beforeEach(() => {
+    scope.fixture = { ...fixture, workspace: { ...workspace, outletId: OUTLET } };
+  });
+
+  it("persists an episode, independent draft and staff task across a crash retry even without a model", async () => {
+    const memoryStore = createMemoryStore();
+    const artifactStore = createPromoArtifactStore();
+    const input = stockJob();
+    await store.enqueueJob({ ...input, payload: { ...input.payload, assigneeId: "staff-1", persistDeterministicOnLlmFailure: true } });
+    const crashing = { ...store, finishJob: async () => { throw new Error("crash"); } };
+    await expect(runner(noModel, { store: crashing, memoryStore, artifactStore }).runOnce()).rejects.toThrow("crash");
+    const first = store.listArtifacts()[0];
+    now += 60_001;
+    expect(await runner(noModel, { memoryStore, artifactStore }).runOnce()).toMatchObject({
+      state: "WAITING_OWNER", artifact: { artifactId: first.artifactId, content: { aiSummaryStatus: "AI_SUMMARY_PENDING" } },
+    });
+    const episodes = memoryStore.listStockEpisodes({ ...actor, agentRole: "OPS" }).data!;
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({ status: "OPEN", itemId: "oat", eventIds: [expect.any(String)] });
+    expect(artifactStore.state.poDrafts).toEqual([expect.objectContaining({ sourceRef: { kind: "STOCK_EPISODE", episodeId: episodes[0].id }, poApproved: false })]);
+    expect(artifactStore.state.tasks).toEqual([expect.objectContaining({ assigneeId: "staff-1", itemId: "oat", status: "OPEN" })]);
+  });
+
+  it("persists daily and monthly reports, refreshes demand and delivers once per report on crash retry", async () => {
+    const memoryStore = createMemoryStore();
+    const reportStore = createReportStore();
+    const transport = { send: vi.fn(async () => ({ providerMessageId: "mail-1" })) };
+    const deliveryService = createReportDeliveryService({ reportStore, transport });
+    let weekend = 0;
+    let weekday = 0;
+    const rows = days("2026-11-18", 32).flatMap(date => {
+      const total = [0, 6].includes(new Date(date).getUTCDay())
+        ? (++weekend === 9 ? 67 : 62) : (++weekday === 23 ? 74 : 57);
+      return workspace.offers.map(offer => ({
+        date, offerId: offer.id, qtySold: offer.id === "paket-wisuda" ? total : 0,
+        revenueIdr: 20000, cogsIdr: 10000, source: "synthetic" as const,
+      }));
+    });
+    scope.fixture = { ...fixture, workspace: { ...workspace, outletId: OUTLET }, history: { workspaceId: workspace.id, rows } };
+    const deps = { memoryStore, reportStore, deliveryService };
+    const delivery = { recipientRef: "owner-email", email: "owner@example.test", optIn: true, recipientVerified: true };
+    const daily = reportJob("DAILY_REPORT", "2026-12-19", "2026-12-20");
+    await store.enqueueJob({ ...daily, payload: { ...daily.payload, delivery } });
+    const crashing = { ...store, finishJob: async () => { throw new Error("crash"); } };
+    await expect(runner(noModel, { ...deps, store: crashing }).runOnce()).rejects.toThrow("crash");
+    now += 60_001;
+    const result = asResult(await runner(noModel, deps).runOnce());
+    expect(result).toMatchObject({ state: "COMPLETED", artifact: { content: { aiSummaryStatus: "AI_SUMMARY_PENDING" } } });
+    const facts = (result.artifact!.content as { facts: { reportId: string } }).facts;
+    expect(reportStore.getById(facts.reportId)).toMatchObject({ actuals: { unitsSold: 67 } });
+    expect(memoryStore.listRelevantInsights({ ...actor, agentRole: "FINANCE" }).data).toEqual([
+      expect.objectContaining({ kind: "WEEKDAY_WEEKEND_DEMAND", value: expect.objectContaining({ relativeLiftPct: expect.closeTo(8.3417, 3) }) }),
+    ]);
+    expect(transport.send).toHaveBeenCalledOnce();
+    expect(result.artifact!.content).toMatchObject({ facts: { deliveryStatus: "SENT", deliveryId: expect.any(String) } });
+    const monthly = reportJob("MONTHLY_REPORT", "2026-11-01", "2026-12-01");
+    await store.enqueueJob({ ...monthly, payload: { ...monthly.payload, delivery } });
+    expect(await runner(resolve, deps).runOnce()).toMatchObject({ state: "COMPLETED", artifact: { content: {
+      aiSummaryStatus: "READY", facts: { observedDays: 13, reportId: expect.any(String) },
+    } } });
+    expect(transport.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("delays a FORECAST_RISK job when the forecast runner throws, without a draft", async () => {
+    const forecastRunner = vi.fn(async () => { throw new Error("runner down"); });
+    await store.enqueueJob(job({ jobType: "FORECAST_RISK", dedupeKey: "forecast-throw", payload: {
+      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
+        actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: days("2026-12-06", 14).map(date => ({ date, qty: 30 })) },
+    } }));
+    expect(await runner(noModel, { forecastRunner }).runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "FORECAST_RUNNER_FAILED", retryAt: expect.any(Number) });
+  });
+
+  it("projects forecast shortage into an advisory Ops finding", async () => {
+    const forecastRunner = vi.fn(createForecastRunner());
+    await store.enqueueJob(job({ jobType: "FORECAST_RISK", dedupeKey: "forecast-1", payload: {
+      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
+        actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: days("2026-12-06", 14).map(date => ({ date, qty: 30 })) },
+    } }));
+    expect(await runner(resolve, { forecastRunner }).runOnce()).toMatchObject({ state: "WAITING_OWNER", artifact: { content: {
+      sourceKind: "forecast", facts: { advisoryOnly: true, sourceKind: "forecast", poApproved: false, lines: expect.arrayContaining([
+        expect.objectContaining({ itemId: "oat", shortage: expect.any(Number) }),
+      ]) },
+    } } });
+    expect(forecastRunner).toHaveBeenCalledOnce();
+  });
+
+  it("reuses an authorized prior promo outcome in the HQ brief", async () => {
+    const memoryStore = createMemoryStore();
+    const outcome = recordPromoOutcome(memoryStore, createTrustedScope({ ...actor, agentRole: "FINANCE", jobId: "evaluation-1" }), {
+      planId: "plan-1", planVersion: 1, offerId: "paket-wisuda", targetQty: 50, actualUnitsSold: 40,
+      priceIdr: 22000, hppIdr: 12500,
+      asOf: "2026-12-02T00:00:00Z", sourceKind: "synthetic",
+      sourceRefs: [{ entityType: "campaign_evaluation", id: "evaluation-1", sourceKind: "synthetic" }],
+    });
+    expect(outcome.status).toBe("ok");
+    const insight = memoryStore.upsertInsight(createTrustedScope({ ...actor, agentRole: "FINANCE", jobId: "evaluation-1" }), {
+      kind: "PROMO_OUTCOME", subjectRef: { entityType: "offer", id: "paket-wisuda", sourceKind: "synthetic" },
+      periodStart: "2026-12-01", periodEndExclusive: "2026-12-02", asOf: "2026-12-02T00:00:00Z",
+      metricVersion: "v1", method: "campaign_eval", value: outcome.data!.outcome, unit: "idr", sampleCount: 1,
+      coverage: 1, sourceKind: "synthetic", sourceRefs: [{ entityType: "campaign_evaluation", id: "evaluation-1", sourceKind: "synthetic" }],
+      sourceHash: "evaluation-hash",
+    });
+    expect(insight.status).toBe("ok");
+    await store.enqueueJob(job({ jobType: "PROMO_PLAN", dedupeKey: "promo-2", payload: { message: "Promo berikutnya", offerId: "paket-wisuda" } }));
+    expect(await runner(resolve, { memoryStore }).runOnce()).toMatchObject({ state: "WAITING_OWNER", artifact: { content: { facts: {
+      priorOutcomes: [expect.objectContaining({ offerId: "paket-wisuda", actualUnits: 40 })],
+      insightRefs: [{ id: insight.data!.insight.id, kind: "PROMO_OUTCOME", revision: 1 }],
+    } } } });
   });
 });

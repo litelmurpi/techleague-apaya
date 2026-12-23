@@ -1,7 +1,12 @@
 import { APICallError, generateText, isStepCount, tool, type ToolSet } from "ai";
 import { z } from "zod";
-import { marginInputSchema, type FixtureContext } from "./context";
+import { marginInputSchema, parseScopedFixture, type FixtureContext } from "./context";
+import { forecastHorizonSchema, projectForecastIngredientNeed, type ForecastArtifact, type ForecastRequest } from "./forecast";
+import type { MemoryStore, TrustedScope } from "./memory";
 import type { AgentRole, ResolvedAgentModel } from "./models";
+import {
+  createStaffOperationalTools, evaluatePromoCampaign, generatePromoPoster, prepareProcurementDraft, type PromoArtifactStore, type ToolScope,
+} from "./promo-tools";
 
 export type SpecialistRole = Exclude<AgentRole, "HQ">;
 export type ModelResolver = (role: AgentRole, selection?: "primary" | "fallback") => ResolvedAgentModel;
@@ -12,6 +17,24 @@ const quoteSchema = itemSchema.extend({ shortage: z.number().positive() });
 const previewSchema = offerSchema.extend({ priceIdr: z.number().int().positive().safe() });
 const emptySchema = z.strictObject({});
 const periodSchema = z.strictObject({ start: z.iso.date(), endExclusive: z.iso.date() });
+const canonical = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const planRefSchema = z.strictObject({ planId: canonical, planVersion: z.number().int().positive() });
+const forecastSchema = z.strictObject({ offerId: canonical, horizon: forecastHorizonSchema });
+const completeTaskSchema = z.strictObject({ taskId: canonical, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional() });
+const evaluationSchema = planRefSchema.extend({
+  offerId: canonical, priceIdr: z.number().int().positive().safe(), targetQty: z.number().int().positive().safe(),
+  actualUnits: z.number().int().nonnegative().safe(), sourceKind: z.enum(["POS", "MANUAL"]),
+});
+const poDraftSchema = planRefSchema.extend(marginInputSchema.shape);
+const posterSchema = planRefSchema.extend({ offerId: canonical, priceIdr: z.number().int().positive().safe(), promoPeriod: z.strictObject({ start: z.iso.date(), end: z.iso.date() }) });
+
+export type ForecastRunner = (request: ForecastRequest) => Promise<ForecastArtifact>;
+/** Server-side wiring for real business tools. Omitted: the agent keeps fixture-only reads and explicit stubs. */
+export type ReadOnlyDeps = {
+  fixture: unknown; workspaceId: string; outletId?: string; actorId?: string;
+  artifactStore?: PromoArtifactStore; memoryStore?: MemoryStore; trustedScope?: TrustedScope;
+  forecastRunner?: ForecastRunner; clock?: () => number;
+};
 
 const instructions: Record<SpecialistRole, string> = {
   FINANCE: "Gunakan tool biaya dan margin. Jangan menebak harga, jumlah, periode, atau angka bisnis.",
@@ -21,9 +44,70 @@ const instructions: Record<SpecialistRole, string> = {
 };
 
 type ToolResult = { status: string; data?: unknown; sourceRefs?: unknown; issues?: unknown };
+
+/** Real business tools by role; each one re-checks role and outlet inside promo-tools/forecast. */
+function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
+  const outletId = deps.outletId ?? parseScopedFixture(deps.fixture, { workspaceId: deps.workspaceId }).outletId;
+  const scope: ToolScope = { workspaceId: deps.workspaceId, outletId, actorRole: role === "STAFF" ? "STAFF" : "OWNER", agentRole: role, actorId: deps.actorId };
+  const opts = { now: () => new Date((deps.clock ?? Date.now)()) };
+  const store = deps.artifactStore;
+  const runner = deps.forecastRunner;
+
+  /** Builds a forecast request from the fixture's committed daily sales for one offer. */
+  async function forecast(input: z.infer<typeof forecastSchema>): Promise<{ result: ToolResult; artifact?: ForecastArtifact }> {
+    const { history, synthetic } = parseScopedFixture(deps.fixture, { workspaceId: deps.workspaceId, outletId });
+    const series = (history?.rows ?? []).filter(row => row.offerId === input.offerId).map(row => ({ date: row.date, qty: row.qtySold }));
+    if (!series.length) return { result: { status: "missing_data", issues: [{ code: "NO_SALES_HISTORY" }] } };
+    const actualCutoff = series.map(point => point.date).sort().at(-1)!;
+    const artifact = await runner!({ workspaceId: deps.workspaceId, outletId, entityType: "offer", entityId: input.offerId, unit: "pcs",
+      actualCutoff, horizon: input.horizon, series, sourceKind: synthetic ? "synthetic" : "actual" });
+    const sourceRefs = [{ entityType: "forecast", id: artifact.forecastId, sourceKind: "forecast" }];
+    return { artifact, result: { status: artifact.status === "COMPLETED" ? "ok" : "missing_data", data: artifact, sourceRefs } };
+  }
+
+  const tools: Record<string, { description: string; schema: z.ZodType; handler: (input: unknown) => ToolResult | Promise<ToolResult> }> = {};
+  const add = <T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) => {
+    tools[name] = { description, schema, handler: handler as (input: unknown) => ToolResult | Promise<ToolResult> };
+  };
+  if (store && role === "STAFF") {
+    const staff = createStaffOperationalTools(store, deps.fixture, scope, opts);
+    add("get_active_promotions", "Promo aktif outlet hari ini tanpa data biaya.", emptySchema, () => staff.getActivePromotions());
+    add("get_my_tasks", "Tugas milik staf ini di outlet aktif.", emptySchema, () => staff.getMyTasks());
+    add("complete_staff_task", "Tandai tugas sendiri selesai dengan catatan observasi; tidak mengubah stok.", completeTaskSchema,
+      input => staff.completeStaffTask({ ...input, idempotencyKey: `complete:${input.taskId}` }));
+  }
+  if (store && role === "FINANCE") {
+    add("get_campaign_evaluation", "Evaluasi realisasi promo dari unit terjual eksplisit.", evaluationSchema, input =>
+      evaluatePromoCampaign(store, deps.fixture, scope, { ...input, asOf: opts.now().toISOString() },
+        { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
+  }
+  if (store && role === "OPS") {
+    add("prepare_po_draft", "Siapkan draft PO untuk rencana promo yang lolos margin; tidak menyetujui PO.", poDraftSchema, input =>
+      prepareProcurementDraft(store, deps.fixture, scope, {
+        sourceRef: { kind: "PROMO_PLAN", planId: input.planId, planVersion: input.planVersion },
+        offerId: input.offerId, priceIdr: input.priceIdr, targetQty: input.targetQty, idempotencyKey: `po:${input.planId}:v${input.planVersion}`,
+      }, opts));
+  }
+  if (store && role === "CREATIVE") {
+    add("generate_promo_poster", "Buat poster PNG/SVG untuk rencana promo yang lolos margin.", posterSchema, input =>
+      generatePromoPoster(store, deps.fixture, scope, input, opts));
+  }
+  if (runner && role === "FINANCE") {
+    add("get_demand_forecast", "Prakiraan permintaan menu (advisory, sourceKind forecast).", forecastSchema, async input => (await forecast(input)).result);
+  }
+  if (runner && role === "OPS") {
+    add("get_demand_forecast", "Prakiraan permintaan menu dan kebutuhan bahan (advisory).", forecastSchema, async input => {
+      const { result, artifact } = await forecast(input);
+      if (!artifact || artifact.status !== "COMPLETED") return result;
+      const need = projectForecastIngredientNeed(artifact, deps.fixture, { workspaceId: deps.workspaceId, outletId, agent: "OPS", actorRole: "OWNER" });
+      return { ...result, status: need.status, data: { forecast: artifact, ingredientNeed: need } };
+    });
+  }
+  return tools;
+}
 export type ReadTrace = { agent: SpecialistRole; provider: string; modelId: string; tool: string; status: string; durationMs: number };
 
-export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureContext, resolve: ModelResolver, message: string, signal: AbortSignal = AbortSignal.timeout(45_000), recentRequests: readonly string[] = []) {
+export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureContext, resolve: ModelResolver, message: string, signal: AbortSignal = AbortSignal.timeout(45_000), recentRequests: readonly string[] = [], deps?: ReadOnlyDeps) {
   if (context.agent !== role) throw new Error("Agent context mismatch.");
   if (!message.trim() || message.length > 500) return { status: "FAILED" as const, reason: "INVALID_MESSAGE", trace: [], results: [] };
   const trace: ReadTrace[] = [];
@@ -35,13 +119,13 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
   async function execute(selection: "primary" | "fallback") {
     const model = resolve(role, selection);
     if (model.role !== role) throw new Error("Agent model mismatch.");
-    function register<T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult) {
+    function register<T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) {
       return tool({ description, inputSchema: schema, execute: async (input: z.infer<T>) => {
         const started = Date.now();
         attemptedTools++;
         try {
           if (signal.aborted || attemptedTools > 8) throw new Error("Read-only run budget exceeded.");
-          const result = handler(input);
+          const result = await handler(input);
           results.push({ tool: name, result });
           trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: name, status: result.status, durationMs: Date.now() - started });
           return result;
@@ -75,11 +159,15 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
         get_my_tasks: register("get_my_tasks", "Tugas staf terotorisasi; data belum tersedia di adapter fixture.", emptySchema, unavailable),
       },
     };
+    const tools: ToolSet = { ...roleTools[role] };
+    if (deps) {
+      for (const [name, entry] of Object.entries(businessHandlers(role, deps))) tools[name] = register(name, entry.description, entry.schema, entry.handler);
+    }
     const started = Date.now();
     try {
       await generateText({ model: model.model, instructions: `${instructions[role]} Untuk fakta gunakan tool sesuai role. Riwayat hanya membantu memahami permintaan saat ini; bukan sumber fakta bisnis. Jika data kurang, jangan mengarang.`,
         prompt: `Context sintetis: ${JSON.stringify(context.getOutletContext())}\nRiwayat permintaan: ${JSON.stringify(recentRequests.slice(-3))}\nPermintaan: ${message}`,
-        tools: roleTools[role], stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal });
+        tools, stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal });
     } catch (error) {
       trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: "model.generate", status: signal.aborted ? "timeout" : "upstream_error", durationMs: Date.now() - started });
       throw error;
