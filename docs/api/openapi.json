@@ -563,7 +563,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Active menu, same fields for both roles. `include=inactive` adds inactive items for the OWNER and is ignored for STAFF.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -636,19 +636,14 @@
         },
         "parameters": [
           {
-            "name": "cursor",
+            "name": "include",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "inactive"
+              ]
             }
           }
         ]
@@ -659,7 +654,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_NAME (case-insensitive) makes a retry safe.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -700,9 +695,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -713,19 +705,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -734,24 +713,64 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 80
                   },
                   "priceIdr": {
-                    "$ref": "#/components/schemas/Idr"
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null = not sold at the POS yet."
                   },
-                  "components": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/RecipeComponent"
-                    }
+                  "isBundle": {
+                    "type": "boolean"
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "components": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "itemId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "qty": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "unit": {
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ],
+                          "description": "Default: the item's base unit."
+                        }
+                      },
+                      "required": [
+                        "itemId",
+                        "qty"
+                      ]
+                    }
                   }
                 },
                 "required": [
                   "name",
-                  "priceIdr"
+                  "components"
                 ]
               }
             }
@@ -764,7 +783,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Send only the fields to change; `components` replaces the whole recipe. Past sales keep their own price, HPP and recipe. An inactive item leaves the POS and Chat HQ. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -805,9 +824,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -818,19 +834,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -845,19 +848,59 @@
                     "$ref": "#/components/schemas/Version"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 80
                   },
                   "priceIdr": {
-                    "$ref": "#/components/schemas/Idr"
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null = not sold at the POS yet."
                   },
-                  "components": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/RecipeComponent"
-                    }
+                  "isBundle": {
+                    "type": "boolean"
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "components": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "itemId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "qty": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "unit": {
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ],
+                          "description": "Default: the item's base unit."
+                        }
+                      },
+                      "required": [
+                        "itemId",
+                        "qty"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -1004,7 +1047,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. Every quote of the outlet, inactive ones included.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1076,14 +1119,6 @@
         },
         "parameters": [
           {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "itemId",
             "in": "query",
             "required": false,
@@ -1099,7 +1134,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_QUOTE when the supplier already has a quote for this item and pack size.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1140,9 +1175,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1153,19 +1185,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1177,30 +1196,46 @@
                     "$ref": "#/components/schemas/Id"
                   },
                   "supplierName": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
                   "packQty": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "exclusiveMinimum": 0,
+                    "description": "In the item's base unit."
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "packLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   },
                   "packPriceIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "moq": {
                     "type": "integer",
                     "minimum": 1
                   },
+                  "moq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
                   "leadTimeDays": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "active": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "itemId",
-                  "supplierName"
+                  "supplierName",
+                  "packQty",
+                  "packLabel",
+                  "packPriceIdr",
+                  "moq",
+                  "leadTimeDays"
                 ]
               }
             }
@@ -1213,7 +1248,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. The item of a quote is fixed. Set active to false to stop using a quote. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1254,9 +1289,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1267,19 +1299,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1293,29 +1312,37 @@
                   "version": {
                     "$ref": "#/components/schemas/Version"
                   },
-                  "itemId": {
-                    "$ref": "#/components/schemas/Id"
-                  },
                   "supplierName": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
                   "packQty": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "exclusiveMinimum": 0,
+                    "description": "In the item's base unit."
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "packLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   },
                   "packPriceIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "moq": {
                     "type": "integer",
                     "minimum": 1
                   },
+                  "moq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
                   "leadTimeDays": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "active": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1335,7 +1362,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_NAME (case-insensitive) makes a retry safe.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1376,9 +1403,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1389,19 +1413,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1410,7 +1421,17 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "RAW_MATERIAL",
+                      "SKU_PRODUCT",
+                      "PACKAGING"
+                    ]
                   },
                   "unit": {
                     "$ref": "#/components/schemas/Unit"
@@ -1424,9 +1445,10 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Per base unit; null = not known yet."
                   },
-                  "threshold": {
+                  "stock": {
                     "anyOf": [
                       {
                         "type": "number",
@@ -1435,11 +1457,16 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Opening stock, recorded in the ledger; null or absent = never counted."
+                  },
+                  "isPerishable": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "name",
+                  "kind",
                   "unit"
                 ]
               }
@@ -1453,7 +1480,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. `version` is the row's itemVersion. The base unit is fixed and stock changes only through receipts, adjustments and sales. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1494,9 +1521,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1507,19 +1531,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1534,10 +1545,17 @@
                     "$ref": "#/components/schemas/Version"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "RAW_MATERIAL",
+                      "SKU_PRODUCT",
+                      "PACKAGING"
+                    ]
                   },
                   "unitCostIdr": {
                     "anyOf": [
@@ -1548,18 +1566,11 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Per base unit; null = not known yet."
                   },
-                  "threshold": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                  "isPerishable": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1579,7 +1590,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1634,7 +1645,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Open PO drafts made under the old policy become STALE. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1675,9 +1686,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1688,19 +1696,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1714,16 +1709,18 @@
                   "marginMinPct": {
                     "type": "number",
                     "minimum": 0,
-                    "maximum": 100
+                    "maximum": 99.99
                   },
                   "spendingLimitIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "enabledTriggers": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -2189,7 +2186,7 @@
         "tags": [
           "POS"
         ],
-        "description": "OWNER only for now (staff rule TBD, STAFF gets 403). Nonzero signed delta and reason; stock cannot go below 0.",
+        "description": "OWNER only for now (staff rule TBD, STAFF gets 403). Nonzero signed delta and reason; stock cannot go below 0. An item line is either a signed `delta`, or a counted balance: `counted` with the stock `version` seen, which is 409 VERSION_CONFLICT if stock moved meanwhile. A count may set the first balance of an item that was never counted. One request uses one form.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -2266,29 +2263,64 @@
                   "items": {
                     "type": "array",
                     "items": {
-                      "type": "object",
-                      "properties": {
-                        "itemId": {
-                          "$ref": "#/components/schemas/Id"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "itemId": {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            "delta": {
+                              "type": "number"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "enum": [
+                                "g",
+                                "kg",
+                                "ml",
+                                "L",
+                                "pcs"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "itemId",
+                            "delta",
+                            "unit"
+                          ]
                         },
-                        "delta": {
-                          "type": "number"
-                        },
-                        "unit": {
-                          "type": "string",
-                          "enum": [
-                            "g",
-                            "kg",
-                            "ml",
-                            "L",
-                            "pcs"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "itemId": {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            "counted": {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            "unit": {
+                              "type": "string",
+                              "enum": [
+                                "g",
+                                "kg",
+                                "ml",
+                                "L",
+                                "pcs"
+                              ]
+                            },
+                            "version": {
+                              "$ref": "#/components/schemas/Version"
+                            }
+                          },
+                          "required": [
+                            "itemId",
+                            "counted",
+                            "unit",
+                            "version"
                           ]
                         }
-                      },
-                      "required": [
-                        "itemId",
-                        "delta",
-                        "unit"
                       ]
                     },
                     "minItems": 1
@@ -5638,6 +5670,21 @@
                 "type": "null"
               }
             ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "RAW_MATERIAL",
+              "SKU_PRODUCT",
+              "PACKAGING"
+            ]
+          },
+          "isPerishable": {
+            "type": "boolean"
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/Version",
+            "description": "Version of the item's own data, for PATCH /api/inventory-items. `version` belongs to the stock balance."
           }
         },
         "required": [
@@ -5646,7 +5693,10 @@
           "available",
           "asOf",
           "version",
-          "unitCostIdr"
+          "unitCostIdr",
+          "kind",
+          "isPerishable",
+          "itemVersion"
         ],
         "additionalProperties": false
       },
@@ -5682,6 +5732,15 @@
           },
           "version": {
             "$ref": "#/components/schemas/Version"
+          },
+          "itemName": {
+            "type": "string"
+          },
+          "packLabel": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5693,7 +5752,10 @@
           "packPriceIdr",
           "moq",
           "leadTimeDays",
-          "version"
+          "version",
+          "itemName",
+          "packLabel",
+          "active"
         ]
       },
       "Policy": {
@@ -5705,10 +5767,18 @@
           "marginMinPct": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100
+            "maximum": 99.99
           },
           "spendingLimitIdr": {
-            "$ref": "#/components/schemas/Idr"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = no spending limit."
           },
           "enabledTriggers": {
             "type": "array",

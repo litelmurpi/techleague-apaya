@@ -124,7 +124,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `GET /api/plans/[id]`.
+- **Not built yet:** rate limiting (15 runs per hour), event dispatcher and job tables, memory/insight persistence, `GET /api/plans/[id]`.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -178,7 +178,7 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 
 ### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
 
-Status: **In review** on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
+Status: **In review** ([PR #10](https://github.com/litelmurpi/techleague-apaya/pull/10)) on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
 
 - **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{route?, message}` or `{action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?}}`. Returns `{messages, plan}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
 - **Refusals are replies:** a guardrail refusal, a failed margin or missing data is 200 with `plan: null`, and is audited as `GUARDRAIL_BLOCKED`, `PLAN_MARGIN_FAILED` or `PLAN_AWAITING_INPUT`. STAFF gets 403 and `HQ_CHAT_DENIED`.
@@ -187,7 +187,26 @@ Status: **In review** on branch `feat/chat-drafts-to-approvals` (stacked on `fea
 - **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
 - **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go.
 - **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation itself is not stored and is empty after a reload; the plans and drafts are.
-- **Still simulated:** Data Usaha edits, Evaluasi and drafts made by Otomasi.
+- **Still simulated:** Evaluasi and drafts made by Otomasi. Data Usaha moved to the server in §2.8.
+
+### 2.8. Implemented by Sandy (24 Des 2026): Data Usaha on the server
+
+Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-drafts-to-approvals`). Code: `src/server/business-data.ts`, `src/lib/business-data.ts`. Payloads are in OpenAPI.
+
+| Route | Behaviour as built |
+|---|---|
+| `POST`, `PATCH /api/catalog` | Name, POS price, recipe, bundle and active flag. A change raises `version`; past sales keep their snapshot. `GET ?include=inactive` for the owner. |
+| `POST`, `PATCH /api/inventory-items` | Name, kind, cost, perishable, and opening stock on create. The base unit is fixed. `GET /api/inventory` gives the owner `kind`, `isPerishable` and `itemVersion`. |
+| `GET`, `POST`, `PATCH /api/suppliers` | Quotes per item and pack size. A supplier is still its name; a different capitalisation joins the existing one. |
+| `GET`, `PATCH /api/policy` | Minimum margin (0 to 99,99%) and spending limit (null = none). |
+| `POST /api/inventory/adjustments` | Also accepts a counted balance: `{itemId, counted, unit, version}`. |
+
+- **OWNER only.** STAFF gets 403 and an audit row `*_DENIED`, and cannot read quotes, policy or cost.
+- **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0003_data_usaha_versions`.
+- **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08).
+- **Inactive menu items** leave the POS and Chat HQ, and a new plan for one is 409 `OFFER_INACTIVE`. Open drafts for it can still be decided.
+- **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.
+- **Not built:** deleting rows (deactivate instead), renaming an ingredient in the page (the API can), stock thresholds and `enabledTriggers` (Azfa), a custom business on the server.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
