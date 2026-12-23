@@ -123,8 +123,8 @@ Decisions taken while building (please object if you disagree):
 - **Cross-outlet access** returns 404, never 403, so ids of other outlets are not confirmed.
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
-- **Plan creation** has no public route. `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `/api/plans` reads.
+- **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
+- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `GET /api/plans` reads.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -147,6 +147,15 @@ Rules other builders rely on:
 - **Demo history:** a new Senja demo starts with a synthetic week of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
 Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
+
+### 2.4. Implemented by Sandy (24 Des 2026): Persetujuan page on the server
+
+Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/pos-stock-ledger`).
+
+- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}`, returns 201 `{planId, version, planStatus, draftIds}`. An identical plan with an open draft is 409 `PLAN_EXISTS`, so a double click cannot produce two approvable drafts. `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
+- **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
+- **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
+- **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan still show the browser simulation; their drafts are separate and do not appear in Persetujuan. The plan form is prefilled from the latest Chat HQ plan. When chat is connected (Ilyas), `prepare_po_draft` should store its result through the plan services.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

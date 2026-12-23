@@ -3039,6 +3039,125 @@
             }
           }
         ]
+      },
+      "post": {
+        "operationId": "create_plan",
+        "summary": "Create plan and PO drafts",
+        "tags": [
+          "Promo & approval"
+        ],
+        "description": "OWNER only. Computes HPP, margin and stock with the deterministic engine, then stores the plan and one PO draft per supplier. Creates no PO. 409 PLAN_EXISTS when an identical plan (offer, target, price) still has an open draft; 422 MARGIN_FAIL or MISSING_DATA write nothing.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "offerId": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "offerId",
+                  "targetQty",
+                  "priceIdr"
+                ]
+              },
+              "example": {
+                "offerId": "offer-id",
+                "targetQty": 50,
+                "priceIdr": 22000
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "planId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "version": {
+                          "$ref": "#/components/schemas/Version"
+                        },
+                        "planStatus": {
+                          "type": "string",
+                          "enum": [
+                            "READY",
+                            "DRAFT"
+                          ],
+                          "description": "READY = stock is enough, no draft was needed."
+                        },
+                        "draftIds": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Id"
+                          }
+                        }
+                      },
+                      "required": [
+                        "planId",
+                        "version",
+                        "planStatus",
+                        "draftIds"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
       }
     },
     "/api/plans/{id}": {
@@ -3123,7 +3242,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. A PENDING draft is reported as STALE, with staleDiff, once its source data changed or it expired. The GET itself writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -5777,6 +5896,40 @@
                 "quoteId"
               ]
             }
+          },
+          "offerName": {
+            "type": "string"
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "planTotalIdr": {
+            "$ref": "#/components/schemas/Idr",
+            "description": "Total of every draft in the same plan; compared with the spending limit."
+          },
+          "spendingLimitIdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "poNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
