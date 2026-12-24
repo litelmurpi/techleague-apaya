@@ -4478,7 +4478,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. The latest revision per period, newest period first. First writes the reports that are due for this outlet.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4498,7 +4498,7 @@
                         "items": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/Report"
+                            "$ref": "#/components/schemas/StoredReport"
                           }
                         },
                         "nextCursor": {
@@ -4550,27 +4550,14 @@
         },
         "parameters": [
           {
-            "name": "cursor",
+            "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "from",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Date"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Date"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 60
             }
           }
         ]
@@ -4764,11 +4751,11 @@
     "/api/automations": {
       "get": {
         "operationId": "list_automations",
-        "summary": "List automations",
+        "summary": "List report schedules",
         "tags": [
           "Operations"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. First writes the reports that are due for this outlet. stockFindings holds the latest shortages found after stock changes, open ones first.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4800,11 +4787,18 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "stockFindings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/StockFinding"
+                          }
                         }
                       },
                       "required": [
                         "items",
-                        "nextCursor"
+                        "nextCursor",
+                        "stockFindings"
                       ]
                     },
                     "requestId": {
@@ -4837,25 +4831,7 @@
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        },
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        }
       }
     },
     "/api/automations/{id}": {
@@ -4865,7 +4841,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "P0 enable/disable existing schedule; custom schedule/timezone editing P1 after P0 stable.",
+        "description": "OWNER only. Switches a schedule on or off, or changes its time. A slot that has already passed still runs as it was planned. 409 VERSION_CONFLICT on an old version.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4927,17 +4903,6 @@
             "schema": {
               "$ref": "#/components/schemas/Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
           }
         ],
         "requestBody": {
@@ -4953,16 +4918,19 @@
                   "enabled": {
                     "type": "boolean"
                   },
-                  "schedule": {
-                    "type": "string"
-                  },
-                  "timezone": {
-                    "type": "string"
+                  "runAt": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "description": "HH:MM on the clock of the outlet."
                   }
                 },
                 "required": [
                   "version"
                 ]
+              },
+              "example": {
+                "version": 1,
+                "runAt": "08:30"
               }
             }
           }
@@ -4972,18 +4940,18 @@
     "/api/automations/{id}/trigger": {
       "post": {
         "operationId": "trigger_automation",
-        "summary": "Trigger automation",
+        "summary": "Run a report now",
         "tags": [
           "Operations"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. Gives the report of the last closed period, also while the schedule is off. 201 when it is new, 200 when it was already there with the same figures. 422 NO_SALES_ON_RECORD when nothing was recorded in that period.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
         ],
         "x-priority": "P1",
         "responses": {
-          "202": {
+          "200": {
             "description": "Success",
             "content": {
               "application/json": {
@@ -4991,18 +4959,58 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "jobId": {
-                          "$ref": "#/components/schemas/Id"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StoredReport"
                         },
-                        "status": {
-                          "$ref": "#/components/schemas/JobStatus"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "created": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "created"
+                          ]
                         }
-                      },
-                      "required": [
-                        "jobId",
-                        "status"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StoredReport"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "created": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "created"
+                          ]
+                        }
                       ]
                     },
                     "requestId": {
@@ -5050,37 +5058,8 @@
             "schema": {
               "$ref": "#/components/schemas/Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "version": {
-                    "$ref": "#/components/schemas/Version"
-                  }
-                },
-                "required": [
-                  "version"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/posters/{id}": {
@@ -5396,11 +5375,11 @@
     "/api/cron/dispatch": {
       "get": {
         "operationId": "dispatch_events",
-        "summary": "Dispatch pending events",
+        "summary": "Dispatch events and run schedules",
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",
@@ -5432,7 +5411,7 @@
                         "failedOutlets": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "Outlets whose events stay pending for the next run."
+                          "description": "Outlets that failed; their work stays pending for the next run."
                         },
                         "queue": {
                           "type": "object",
@@ -5441,13 +5420,19 @@
                             "minimum": 0
                           },
                           "description": "Number of jobs per JobStatus, over all outlets."
+                        },
+                        "reportsCreated": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "New reports."
                         }
                       },
                       "required": [
                         "events",
                         "jobsCreated",
                         "failedOutlets",
-                        "queue"
+                        "queue",
+                        "reportsCreated"
                       ]
                     },
                     "requestId": {
@@ -6711,27 +6696,31 @@
       },
       "Automation": {
         "type": "object",
+        "description": "A report schedule. nextDueAt is null while it is off.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
           },
-          "name": {
-            "type": "string"
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "DAILY_REPORT",
+              "MONTHLY_REPORT"
+            ]
           },
-          "version": {
-            "$ref": "#/components/schemas/Version"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "string"
+          "runAt": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "description": "HH:MM on the clock of the outlet."
           },
           "timezone": {
             "type": "string"
           },
-          "jobType": {
-            "type": "string"
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
           },
           "nextDueAt": {
             "anyOf": [
@@ -6743,10 +6732,24 @@
               }
             ]
           },
-          "lastJobStatus": {
+          "lastRunAt": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/JobStatus"
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastResult": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "REPORTED",
+                  "NO_DATA"
+                ]
               },
               {
                 "type": "null"
@@ -6756,10 +6759,14 @@
         },
         "required": [
           "id",
-          "name",
-          "version",
+          "jobType",
+          "runAt",
+          "timezone",
           "enabled",
-          "jobType"
+          "version",
+          "nextDueAt",
+          "lastRunAt",
+          "lastResult"
         ]
       },
       "SelectPriceAction": {
@@ -8308,6 +8315,233 @@
           "achievementPct",
           "isSynthetic",
           "notes",
+          "createdAt"
+        ]
+      },
+      "StockFinding": {
+        "type": "object",
+        "description": "An item that ran low. Quantities are those of the moment it was found.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "g",
+              "ml",
+              "pcs"
+            ]
+          },
+          "available": {
+            "type": "number"
+          },
+          "requiredQty": {
+            "type": "number"
+          },
+          "openedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit",
+          "available",
+          "requiredQty",
+          "openedAt",
+          "closedAt"
+        ]
+      },
+      "StoredReport": {
+        "type": "object",
+        "description": "Actual sales of a closed day or month, calculated by the server. aiSummary is null until the AI job has written one.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "DAILY_REPORT",
+              "MONTHLY_REPORT"
+            ]
+          },
+          "period": {
+            "type": "object",
+            "description": "Local dates, the last day included.",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/Date"
+              },
+              "to": {
+                "$ref": "#/components/schemas/Date"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Goes up when the figures of the period change."
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "SCHEDULE",
+              "MANUAL",
+              "CORRECTION"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "revenueIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "cogsIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "grossProfitIdr": {
+                "type": "integer"
+              },
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "grossMarginPct": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Length of the period."
+              },
+              "observedDays": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Days on which the outlet was already recording sales."
+              },
+              "sourceKind": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "actual",
+                      "synthetic"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "products": {
+                "type": "array",
+                "description": "Most sold first.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "offerId": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "units": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "revenueIdr": {
+                      "$ref": "#/components/schemas/Idr"
+                    },
+                    "cogsIdr": {
+                      "$ref": "#/components/schemas/Idr"
+                    },
+                    "grossProfitIdr": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "offerId",
+                    "name",
+                    "units",
+                    "revenueIdr",
+                    "cogsIdr",
+                    "grossProfitIdr"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "units",
+              "revenueIdr",
+              "cogsIdr",
+              "grossProfitIdr",
+              "transactions",
+              "grossMarginPct",
+              "days",
+              "observedDays",
+              "sourceKind",
+              "products"
+            ]
+          },
+          "aiSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "jobType",
+          "period",
+          "revision",
+          "trigger",
+          "metrics",
+          "aiSummary",
           "createdAt"
         ]
       }
