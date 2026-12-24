@@ -221,14 +221,14 @@ describe("HTTP layer", () => {
   });
 
   it("Chat HQ over HTTP: the plan it stores is the draft in GET /api/drafts and GET /api/plans, for the owner only", async () => {
-    const body = { route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const body = { clientMessageId: "m-1", route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
     const chat = (init: { cookie?: string; headers?: Record<string, string>; body?: unknown }) => h.hqChat(req("/api/plans/chat", { method: "POST", body, ...init }));
     expect((await chat({})).status).toBe(401);
     expect((await h.plansList(req("/api/plans"))).status).toBe(401);
 
     const cookie = cookieOf(await h.demoCreate(req("/api/demo", { method: "POST", body: {} })));
     expect((await json(await chat({ cookie, headers: { origin: "https://evil.example" } }))).error.code).toBe("BAD_ORIGIN");
-    expect((await chat({ cookie, body: { route: "HQ", message: " " } })).status).toBe(400);
+    expect((await chat({ cookie, body: { clientMessageId: "m-2", route: "HQ", message: " " } })).status).toBe(400);
     expect((await json(await h.plansList(req("/api/plans", { cookie })))).data).toEqual({ items: [], nextCursor: null });
 
     const res = await chat({ cookie });
@@ -238,6 +238,8 @@ describe("HTTP layer", () => {
     const drafts = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data.items;
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ id: plan.draftIds[0], status: "PENDING", planTotalIdr: 240_000 });
+    expect((await json(await chat({ cookie }))).data).toMatchObject({ replayed: true, plan: { id: plan.id } });
+    expect((await chat({ cookie, body: { ...body, message: "Siapkan 40 Paket Wisuda harga Rp22.000." } })).status).toBe(409);
     expect((await json(await h.plansList(req("/api/plans", { cookie })))).data.items).toMatchObject([{ id: plan.id, version: 1, targetQty: 50, priceIdr: 22_000, draftIds: plan.draftIds }]);
     expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
 

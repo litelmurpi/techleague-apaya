@@ -182,13 +182,14 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 
 Status: **In review** on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
 
-- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{route?, message}` or `{action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?}}`. Returns `{messages, plan}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{clientMessageId, route?, message}` or `{clientMessageId, action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?}}`. Returns `{messages, plan, replayed}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **Retry:** `clientMessageId` (required, 1 to 128 characters, as in §3) names the message. The same id and content returns the first reply, stored in `idempotency_records` in the transaction of the plan; it never makes a new version or closes a draft. The same id with other content is 409 `IDEMPOTENCY_CONFLICT`.
 - **Refusals are replies:** a guardrail refusal, a failed margin or missing data is 200 with `plan: null`, and is audited as `GUARDRAIL_BLOCKED`, `PLAN_MARGIN_FAILED` or `PLAN_AWAITING_INPUT`. STAFF gets 403 and `HQ_CHAT_DENIED`.
-- **Re-planning:** a new chat plan for a menu item supersedes its open plans and drafts, so a resend replaces a draft and never adds a second approvable one. Executed plans stay.
+- **Re-planning:** a new chat plan for a menu item supersedes its open plans and drafts, so two approvable drafts for one promo cannot exist. Executed plans stay.
 - **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. Null uses the outlet policy.
 - **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
-- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go.
-- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation itself is not stored and is empty after a reload; the plans and drafts are.
+- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is empty after a reload, because the page does not read it back; the plans and drafts are. Each reply is kept only to answer a retry.
 - **Still simulated:** Data Usaha edits, Evaluasi and drafts made by Otomasi.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)

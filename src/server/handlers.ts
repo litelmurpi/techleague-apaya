@@ -112,8 +112,8 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
 
     hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
-      const { route, message, action } = await readJson(request);
-      return ok(await runHqChat(db, actor, { route, message, action }), rid);
+      const { clientMessageId, route, message, action } = await readJson(request);
+      return ok(await runHqChat(db, actor, { clientMessageId, route, message, action }), rid);
     }),
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {

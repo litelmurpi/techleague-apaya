@@ -3418,7 +3418,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A new plan for the same menu item supersedes its open plans and drafts. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A new plan for the same menu item supersedes its open plans and drafts. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3433,6 +3433,12 @@
                   {
                     "type": "object",
                     "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
                       "route": {
                         "type": "string",
                         "enum": [
@@ -3450,12 +3456,19 @@
                       }
                     },
                     "required": [
+                      "clientMessageId",
                       "message"
                     ]
                   },
                   {
                     "type": "object",
                     "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
                       "action": {
                         "type": "object",
                         "properties": {
@@ -3497,12 +3510,14 @@
                       }
                     },
                     "required": [
+                      "clientMessageId",
                       "action"
                     ]
                   }
                 ]
               },
               "example": {
+                "clientMessageId": "synthetic-msg-001",
                 "route": "HQ",
                 "message": "Siapkan 50 Paket Wisuda harga Rp22.000."
               }
@@ -3537,11 +3552,16 @@
                             }
                           ],
                           "description": "The stored plan as PromoPlan in src/lib/workspace-model.ts, or null when nothing was stored."
+                        },
+                        "replayed": {
+                          "type": "boolean",
+                          "description": "True when this message was answered before; nothing new was stored."
                         }
                       },
                       "required": [
                         "messages",
-                        "plan"
+                        "plan",
+                        "replayed"
                       ]
                     },
                     "requestId": {
@@ -3564,6 +3584,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           },
           "503": {
             "$ref": "#/components/responses/Error503"

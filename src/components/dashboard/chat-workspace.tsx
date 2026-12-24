@@ -136,6 +136,8 @@ export function ChatWorkspace() {
   const active = useRef(0);
   const unsaved = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
+  /** Ids of messages without a final answer, by content: sending the same one again returns the first reply instead of a second plan. */
+  const unanswered = useRef(new Map<string, string>());
 
   const thread = THREADS.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
@@ -186,7 +188,11 @@ export function ChatWorkspace() {
     try {
       const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
-      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: turn.body });
+      const content = JSON.stringify(turn.body);
+      const clientMessageId = unanswered.current.get(content) ?? crypto.randomUUID();
+      unanswered.current.set(content, clientMessageId);
+      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } });
+      unanswered.current.delete(content);
       // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
       if (reply.plan) await loadServerDrafts(session).catch(() => undefined);
       const commit = () => {
@@ -202,7 +208,7 @@ export function ChatWorkspace() {
       if (e instanceof ApiFailure && e.status === 403) return simulate(); // STAFF: refused and audited there, explained here
       setRun(null);
       if (e instanceof ApiFailure && e.status === 401) return setWaiting(turn);
-      actions.notifyError(e instanceof ApiFailure && e.status === 0 ? "Server tidak menjawab. Cek Persetujuan, lalu kirim ulang; draf lama akan diganti, bukan digandakan." : messageOf(e));
+      actions.notifyError(e instanceof ApiFailure && e.status === 0 ? "Server tidak menjawab. Kirim ulang pesan yang sama; rencana yang sudah tersimpan tidak dibuat dua kali." : messageOf(e));
       if (turn.restore) setTexts((m) => (m[turn.route] ? m : { ...m, [turn.route]: turn.restore! }));
     }
   }
@@ -522,6 +528,9 @@ export function ChatWorkspace() {
             </button>
           )}
         </form>
+        <p className="hqc-foot">
+          <b>Demo berbasis aturan.</b> Balasan dihitung dari data usaha dan aturan tetap, belum memakai model AI.
+        </p>
       </section>
 
       <p className="sr-only" aria-live="polite">
