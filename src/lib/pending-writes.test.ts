@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { catalogOffers, promoPlans, sales } from "@/db/schema";
 import type { Database } from "@/db/types";
+import { api } from "./api";
 import { createHandlers } from "@/server/handlers";
 import { resolveActor } from "@/server/session";
 
@@ -26,7 +27,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     if (lose === "request") throw new TypeError("offline");
     const request = new Request(`${BASE}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), cookie } });
-    const route = { "/api/plans": h.planCreate, "/api/pos/sales": h.saleCreate }[path]!;
+    const route = { "/api/plans": h.planCreate, "/api/pos/sales": h.saleCreate, "/api/plans/chat": h.hqChat }[path]!;
     const response = await route(request);
     if (lose === "answer") throw new TypeError("connection lost");
     return response;
@@ -69,6 +70,24 @@ describe("writes without an answer", () => {
     const again = await reloaded.write<Plan>("/api/plans", body);
     expect(again).toMatchObject({ replayed: false });
     expect(again.planId).not.toBe(retry.planId);
+  });
+
+  it("a chat message whose answer was lost keeps its id after a reload, so its draft is not replaced", async () => {
+    const body = { route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000" };
+    const send = async (page: Awaited<ReturnType<typeof openPage>>) => {
+      const clientMessageId = await page.openWrite("/api/plans/chat", body);
+      const reply = await api<{ plan: { id: string; draftIds: string[] }; replayed: boolean }>("/api/plans/chat", { body: { ...body, clientMessageId } });
+      page.closeWrite(clientMessageId);
+      return reply;
+    };
+    const first = await openPage();
+    lose = "answer";
+    await expect(send(first)).rejects.toMatchObject({ status: 0 });
+    lose = null;
+    const retry = await send(await openPage());
+    expect(retry).toMatchObject({ replayed: true });
+    const stored = await db.select().from(promoPlans).where(eq(promoPlans.outletId, first.actor.outletId));
+    expect(stored).toMatchObject([{ id: retry.plan.id, version: 1, status: "DRAFT" }]);
   });
 
   it("a request that never arrived is written once by the retry, and other content is a write of its own", async () => {
