@@ -208,13 +208,15 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
     setBusy(true);
     setError(null);
     try {
-      const plan = await write<{ planStatus: "READY" | "DRAFT"; draftIds: string[] }>("/api/plans", {
+      const plan = await write<{ planStatus: "READY" | "DRAFT"; draftIds: string[]; replayed: boolean }>("/api/plans", {
         offerId,
         targetQty: Number(target),
         priceIdr: Number(price),
       });
       await onCreated(
-        plan.planStatus === "READY" ? `Stok cukup untuk ${target} porsi, jadi tidak perlu PO.` : `${plan.draftIds.length} draf PO dibuat. Belum ada pembelian sampai kamu menyetujui.`
+        plan.replayed
+          ? "Rencana ini sudah tersimpan dari percobaan sebelumnya, jadi tidak dibuat dua kali. Kirim lagi kalau memang mau rencana baru yang sama."
+          : plan.planStatus === "READY" ? `Stok cukup untuk ${target} porsi, jadi tidak perlu PO.` : `${plan.draftIds.length} draf PO dibuat. Belum ada pembelian sampai kamu menyetujui.`
       );
     } catch (err) {
       const floor = err instanceof ApiFailure && err.code === "MARGIN_FAIL" ? (err.details as { margin?: { minPriceIdr?: number } })?.margin?.minPriceIdr : undefined;
