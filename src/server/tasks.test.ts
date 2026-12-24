@@ -4,6 +4,7 @@ import { createPgliteDb } from "@/db/pglite";
 import { auditEvents, inventoryItems, inventorySnapshots, staffTasks, stockMovements } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { StaffTask } from "@/lib/staff-task-view";
+import { createItem } from "./business-data";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { createHandlers } from "./handlers";
@@ -72,6 +73,26 @@ describe("staff tasks", () => {
     await s.count(5_000);
     await s.count(1_500);
     expect((await s.checks(s.staff)).map((t) => t.status)).toEqual(["OPEN", "DONE"]);
+  });
+
+  it("a task the owner already wrote about the item counts as its check", async () => {
+    const s = await scenario();
+    const own = await createTask(db, s.owner, { title: "Hitung susu oat", itemId: s.oat.id, idempotencyKey: next() }, NOW);
+    await s.count(1_500);
+    expect((await s.checks(s.staff)).map((t) => t.id)).toEqual([own.id]);
+  });
+
+  it("an item whose stock was never recorded gets one check, also after it is finished", async () => {
+    const s = await scenario();
+    await createItem(db, s.owner, { name: "Bubuk Cokelat", kind: "RAW_MATERIAL", unit: "g" });
+    await s.count(4_800);
+    const about = async () => (await listTasks(db, s.staff)).filter((t) => t.item?.name === "Bubuk Cokelat");
+    const [check, ...others] = await about();
+    expect(others).toEqual([]);
+    expect(check).toMatchObject({ createdFrom: "OPS", sourceRef: null, item: { available: null } });
+    expect(await completeTask(db, s.staff, check.id, { version: 1, note: "Satu kantong utuh", observedQty: 1, unit: "kg", idempotencyKey: next() }, NOW)).toMatchObject({ observedQty: 1_000, recordedQty: null });
+    await s.count(4_700);
+    expect(await about()).toHaveLength(1);
   });
 
   it("completing is safe to repeat, and only the first of two people closes the task", async () => {

@@ -40,6 +40,9 @@ async function balancesAfter(tx: Tx, events: StockEvent[]) {
  * While it is open, further sales of that item create no new job. The events are read in the order they were
  * committed, so a recovery between two shortages counts even when one run has to catch up with all of it. A shortage
  * that began and ended before this run gets no job: there is nothing left to buy.
+ *
+ * An item whose stock was never recorded gets a task only, once: without a balance there is no shortage to report. No
+ * item gets a task while another one about it is open, also when the owner wrote that one.
  */
 async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Date): Promise<number> {
   const { items, quotes, usage } = await loadStockInputs(tx, outlet.id, outlet.timezone, now);
@@ -51,6 +54,14 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
     .innerJoin(jobs, eq(jobs.id, stockEpisodes.jobId))
     .where(and(eq(stockEpisodes.outletId, outlet.id), eq(stockEpisodes.status, "OPEN")));
   const policyVersion = policyVersionRef(outlet.policyVersion);
+  const tasks = await tx
+    .select({ itemId: staffTasks.inventoryItemId, status: staffTasks.status, createdBy: staffTasks.createdBy, episodeId: staffTasks.episodeId })
+    .from(staffTasks)
+    .where(eq(staffTasks.outletId, outlet.id));
+  const addCheck = async (item: StockOutlook, episodeId: string | null) => {
+    if (tasks.some((t) => t.itemId === item.itemId && t.status === "OPEN")) return;
+    await tx.insert(staffTasks).values({ outletId: outlet.id, title: `Periksa stok ${item.name}`, inventoryItemId: item.itemId, episodeId, createdAt: now });
+  };
   let created = 0;
 
   for (const item of stockOutlook(items, quotes, usage)) {
@@ -66,6 +77,8 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
       await tx.update(stockEpisodes).set({ status: "CLOSED", closedAt: recovery.at, closedByEventId: recovery.event.id }).where(eq(stockEpisodes.id, current.episode.id));
       current = undefined;
     }
+    // Once: after the count it is up to the owner to record it, and asking again after every sale would not help.
+    if (item.status === "UNKNOWN" && !tasks.some((t) => t.itemId === item.itemId && !t.createdBy && !t.episodeId)) await addCheck(item, null);
     const need = requiredQty(item);
     // Without recent use there is no quantity to ask Ops for; the dashboard still shows the item as out.
     if (!isCritical(item) || need <= 0) continue;
@@ -103,11 +116,7 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
         openedAt: start.at,
         openedByEventId: start.event.id,
       });
-      // A calculation too, so it does not wait for the job. An earlier check of this item that is still open stays the only one.
-      await tx
-        .insert(staffTasks)
-        .values({ outletId: outlet.id, title: `Periksa stok ${item.name}`, inventoryItemId: item.itemId, episodeId, createdAt: now })
-        .onConflictDoNothing();
+      await addCheck(item, episodeId); // a calculation too, so it does not wait for the job
     }
   }
   return created;

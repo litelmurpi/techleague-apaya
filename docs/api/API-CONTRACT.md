@@ -272,7 +272,7 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 Status: **In review** on branch `feat/staff-tasks` (stacked on `feat/report-schedules`). Code: `src/server/tasks.ts`, `src/components/dashboard/tasks.tsx`, migration `0008_staff_tasks`.
 
-- **From the stock watch (AT-21):** when the dispatcher opens a shortage episode (§2.9) it also adds the task "Periksa stok <item>", in the same transaction and without a model. An item has at most one open check: a new shortage adds one only after the earlier check is finished. A check stays open when the stock recovers.
+- **From the stock watch (AT-21):** when the dispatcher opens a shortage episode (§2.9) it also adds the task "Periksa stok <item>", in the same transaction and without a model. No task is added while another one about the item is open, also when the owner wrote it. A check stays open when the stock recovers. An item whose stock was never recorded gets one check too, without a shortage behind it (`sourceRef` is null). These two follow Azfa's `evaluateStaffCheckTaskRule` and `evaluateStockTrigger` in PR #15.
 - **From the owner:** a title and optionally an item to count.
 - **For whom:** everyone who works at the outlet. `assignedActorId` is always null for now.
 - **Completing never changes stock.** A counted quantity is stored next to the stock on record at that moment. If they differ, the owner corrects the stock in Data Usaha, which writes its own ledger row.
@@ -287,7 +287,7 @@ Status: **In review** on branch `feat/staff-tasks` (stacked on `feat/report-sche
 - **Staff workspace:** staff start at the POS (AT-17) and their menu holds POS and Tugas. Stock and active promos are inside the POS page. Owner pages stay locked when opened by URL. The sidebar shows the number of open tasks and refreshes every 30 seconds.
 
 Proposed, needs agreement:
-- **Azfa:** the rules above: one task per shortage, one open check per item, and a check that stays open after the stock recovers.
+- **Azfa:** a check stays open after the stock recovers, and a task is for the whole outlet, while the rule in PR #15 requires an `assigneeId`.
 - **Ilyas:** `get_my_tasks` can read `listTasks(db, actor, { status: "OPEN" })`. The dispatcher sends no `assigneeId` in the job payload, so the job runner adds no second task.
 
 **Not built:** assigning a task to one person, editing or cancelling a task, the staff assistant (Ilyas).
