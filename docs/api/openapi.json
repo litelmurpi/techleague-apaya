@@ -4482,7 +4482,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "OWNER only. The latest revision per period, newest period first. First writes the reports that are due for this outlet.",
+        "description": "OWNER only. The latest revision per period, newest period first. Only reads: the scheduler writes the reports.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4759,7 +4759,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "OWNER only. First writes the reports that are due for this outlet. stockFindings holds the latest shortages found after stock changes, open ones first.",
+        "description": "OWNER only. Only reads: the scheduler writes the reports. stockFindings holds the latest shortages found after stock changes, open ones first.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4944,11 +4944,11 @@
     "/api/automations/{id}/trigger": {
       "post": {
         "operationId": "trigger_automation",
-        "summary": "Run a report now",
+        "summary": "Run a report now (P1, not active)",
         "tags": [
           "Operations"
         ],
-        "description": "OWNER only. Gives the report of the last closed period, also while the schedule is off. 201 when it is new, 200 when it was already there with the same figures. 422 NO_SALES_ON_RECORD when nothing was recorded in that period.",
+        "description": "Proposed for P1-2; there is no route yet. OWNER only. Gives the report of the last closed period, also while the schedule is off. 201 when it is new, 200 when it was already there with the same figures. 422 NO_SALES_ON_RECORD when nothing was recorded in that period.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
