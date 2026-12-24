@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, like } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { auditEvents, catalogOffers, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
@@ -11,12 +11,27 @@ import {
 } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
+import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
 import { createPlan, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
 import type { ActorScope } from "./session";
-import { isUuid, requireIdempotencyKey } from "./validate";
+import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
 
 const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
+
+/** The draft version is the version of the plan it was made from; a revision makes new drafts instead of changing this one. */
+function requireDraftVersion(version: unknown): number {
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new ApiError(400, "INVALID_INPUT", "Versi draf wajib diisi.", { fieldErrors: { version: "Wajib diisi." } });
+  }
+  return version;
+}
+
+function assertDraftVersion(sent: number, current: number): void {
+  if (sent !== current) {
+    throw new ApiError(409, "VERSION_CONFLICT", "Draf ini bukan versi yang kamu lihat. Muat ulang lalu periksa lagi.", { currentVersion: current });
+  }
+}
 
 /** Denied attempts are audited outside any transaction, so the trail survives even though nothing else changes. */
 async function denyNonOwner(db: Database, actor: ActorScope, action: string, entityId: string): Promise<never> {
@@ -52,10 +67,13 @@ function stalenessOf(
 // Create: the owner starts a plan and its PO drafts. Nothing is bought until a draft is approved.
 // ---------------------------------------------------------------------------
 
+type CreatedPlan = Pick<Extract<PlanOutcome, { status: "CREATED" }>, "planId" | "version" | "draftIds" | "planStatus">;
+const toCreatedPlan = ({ planId, version, draftIds, planStatus }: CreatedPlan): CreatedPlan => ({ planId, version, draftIds, planStatus });
+
 export async function createPromoPlan(
   db: Database,
   actor: ActorScope,
-  input: { offerId: unknown; targetQty: unknown; priceIdr: unknown },
+  input: { offerId: unknown; targetQty: unknown; priceIdr: unknown; idempotencyKey: unknown },
   now = new Date()
 ) {
   if (actor.role !== "OWNER") {
@@ -68,6 +86,7 @@ export async function createPromoPlan(
     });
     throw forbidden();
   }
+  const key = requireIdempotencyKey(input.idempotencyKey);
   const offerId = input.offerId;
   if (typeof offerId !== "string" || !isUuid(offerId)) {
     throw new ApiError(400, "INVALID_INPUT", "Pilih paket atau menu.", { fieldErrors: { offerId: "Wajib dipilih." } });
@@ -75,10 +94,14 @@ export async function createPromoPlan(
   const targetQty = input.targetQty as number;
   const priceIdr = input.priceIdr as number;
   validatePlanInput({ targetQty, priceIdr });
+  const request = { scope: "plan.create", key, requestHash: hashRequest({ offerId: offerId.toLowerCase(), targetQty, priceIdr }) };
 
   const outcome = await db.transaction(async (tx) => {
     await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
-    // A double click or retry must not leave two identical drafts that could both be approved.
+    // A retry gets the first answer, whatever has happened to that plan since.
+    const replay = await findReplay<CreatedPlan>(tx, actor.outletId, request);
+    if (replay) return { status: "REPLAYED" as const, plan: replay };
+    // Asking again on purpose must not leave two identical drafts that could both be approved.
     const [open] = await tx
       .select({ id: promoPlans.id })
       .from(promoPlans)
@@ -105,17 +128,19 @@ export async function createPromoPlan(
         entityId: created.planId,
         payload: { targetQty, price: formatRupiah(priceIdr), drafts: created.draftIds.length, total: formatRupiah(created.stock.totalIdr) },
       });
+      await saveReplay(tx, actor.outletId, request, toCreatedPlan(created), now);
     }
     return created;
   });
 
+  if (outcome.status === "REPLAYED") return { ...outcome.plan, replayed: true };
   if (outcome.status === "MARGIN_FAIL") {
     throw new ApiError(422, "MARGIN_FAIL", "Harga ini berada di bawah batas margin.", { details: outcome });
   }
   if (outcome.status === "MISSING_DATA") {
     throw new ApiError(422, "MISSING_DATA", `Data belum lengkap. ${outcome.issues.join("; ")}.`, { details: outcome });
   }
-  return { planId: outcome.planId, version: outcome.version, draftIds: outcome.draftIds, planStatus: outcome.planStatus };
+  return { ...toCreatedPlan(outcome), replayed: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -142,11 +167,12 @@ export async function approveDraft(
   db: Database,
   actor: ActorScope,
   draftId: string,
-  input: { idempotencyKey: unknown },
+  input: { idempotencyKey: unknown; version: unknown },
   now = new Date()
 ): Promise<{ replayed: boolean; po: PurchaseOrderView }> {
   if (actor.role !== "OWNER") await denyNonOwner(db, actor, "PO_APPROVE", draftId);
   const idempotencyKey = requireIdempotencyKey(input.idempotencyKey);
+  const version = requireDraftVersion(input.version);
   if (!isUuid(draftId)) throw notFound("Draf");
 
   const result: ApproveTx = await db.transaction(async (tx) => {
@@ -159,6 +185,7 @@ export async function approveDraft(
       .where(and(eq(poDrafts.id, draftId), eq(poDrafts.outletId, actor.outletId)))
       .for("update");
     if (!draft) throw notFound("Draf");
+    assertDraftVersion(version, draft.planVersion); // before the replay, so a wrong version never reads as approved
 
     const [existing] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.draftId, draft.id));
     if (existing) return { kind: "ok", replayed: true, po: existing, supplierName: draft.supplierName };
@@ -276,7 +303,7 @@ export async function rejectDraft(
   db: Database,
   actor: ActorScope,
   draftId: string,
-  input: { reason: unknown },
+  input: { reason: unknown; version: unknown },
   now = new Date()
 ): Promise<{ draftId: string; status: "REJECTED" }> {
   if (actor.role !== "OWNER") await denyNonOwner(db, actor, "PO_REJECT", draftId);
@@ -286,6 +313,7 @@ export async function rejectDraft(
       fieldErrors: { reason: "Minimal 3 karakter." },
     });
   }
+  const version = requireDraftVersion(input.version);
   if (!isUuid(draftId)) throw notFound("Draf");
 
   const status = await db.transaction(async (tx) => {
@@ -295,6 +323,7 @@ export async function rejectDraft(
       .where(and(eq(poDrafts.id, draftId), eq(poDrafts.outletId, actor.outletId)))
       .for("update");
     if (!draft) throw notFound("Draf");
+    assertDraftVersion(version, draft.planVersion);
     if (!(OPEN_STATUSES as readonly string[]).includes(draft.status)) return draft.status;
 
     await tx
@@ -503,15 +532,21 @@ export async function listPurchaseOrders(db: Database, actor: ActorScope) {
   return rows.map((r) => toPurchaseOrderView(r.po, r.supplierName));
 }
 
-export async function listAudit(db: Database, actor: ActorScope, limit = 100) {
+/** Newest first. `cursor` is the last event already read; the next page starts right after it. */
+export async function listAudit(db: Database, actor: ActorScope, opts: { limit?: number; cursor?: string } = {}) {
   requireOwnerForReads(actor);
+  const { cursor } = opts;
+  if (cursor !== undefined && !isUuid(cursor)) throw new ApiError(400, "INVALID_INPUT", "Penanda halaman tidak valid.", { fieldErrors: { cursor: "Tidak valid." } });
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 100), 1), 500);
+  // The database compares the timestamps itself: a JS Date would drop the microseconds and skip or repeat events.
+  const after = sql`(${auditEvents.createdAt}, ${auditEvents.id}) < (select c.created_at, c.id from audit_events c where c.id = ${cursor} and c.outlet_id = ${actor.outletId})`;
   const rows = await db
     .select()
     .from(auditEvents)
-    .where(eq(auditEvents.outletId, actor.outletId))
-    .orderBy(desc(auditEvents.createdAt))
-    .limit(Math.min(Math.max(limit, 1), 500));
-  return rows.map((a) => ({
+    .where(and(eq(auditEvents.outletId, actor.outletId), cursor === undefined ? undefined : after))
+    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+    .limit(limit + 1);
+  const items = rows.slice(0, limit).map((a) => ({
     id: a.id,
     action: a.action,
     actorRole: a.actorRole,
@@ -520,4 +555,5 @@ export async function listAudit(db: Database, actor: ActorScope, limit = 100) {
     payload: a.payloadJson,
     createdAt: a.createdAt.toISOString(),
   }));
+  return { items, nextCursor: rows.length > limit ? items[items.length - 1].id : null };
 }

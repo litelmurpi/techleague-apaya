@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
+import { currentSession, switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
 import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
@@ -92,6 +93,10 @@ function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
 export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   useAutomationScheduler();
+  // Every page starts from the role of the session; without one the simulated role stays.
+  useEffect(() => {
+    currentSession().catch(() => {});
+  }, []);
   useThemeScope();
   const openDrafts = useOpenDrafts();
   useEffect(loadOpenDrafts, []);
@@ -239,7 +244,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               type="button"
               role="radio"
               aria-checked={state.role === r}
-              onClick={() => actions.setRole(r)}
+              onClick={() => void switchRole(r)}
               className={cx(
                 "flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors",
                 state.role === r ? "bg-white text-[#111211]" : "text-[var(--d-rail-mute)] hover:text-white"
