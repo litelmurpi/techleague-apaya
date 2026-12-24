@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -432,4 +433,91 @@ export const idempotencyRecords = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("idempotency_records_outlet_scope_key_unique").on(table.outletId, table.scope, table.key)]
+);
+
+/** Durable queue between the event dispatcher and the AI job runner (`JobStore` in src/lib/ai/jobs.ts). */
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    jobType: text("job_type").notNull(), // STOCK_CRITICAL | DAILY_REPORT | MONTHLY_REPORT | FORECAST_RISK | PROMO_PLAN
+    dedupeKey: text("dedupe_key").notNull(), // the same cause gives the same key, so it never becomes two jobs
+    policyVersion: text("policy_version").notNull(),
+    state: text("state").notNull().default("QUEUED"), // QUEUED | RUNNING | COMPLETED | RETRY_DELAYED | WAITING_OWNER | BLOCKED | FAILED | CANCELLED
+    payloadJson: jsonb("payload_json").notNull(),
+    allowedActions: jsonb("allowed_actions").$type<string[]>().notNull(),
+    attempt: integer("attempt").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull(),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull(),
+    leaseToken: text("lease_token"), // set while RUNNING; only its holder may write results
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    resultRefs: jsonb("result_refs").$type<string[]>().notNull().default([]),
+    errorCode: text("error_code"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("jobs_outlet_dedupe_unique").on(table.outletId, table.dedupeKey),
+    index("jobs_state_due_idx").on(table.state, table.nextAttemptAt),
+  ]
+);
+
+/** What a job produced, written once per key. */
+export const jobArtifacts = pgTable(
+  "job_artifacts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    artifactKey: text("artifact_key").notNull(),
+    artifactType: text("artifact_type").notNull(), // ops_finding | finance_report | promo_brief
+    contentJson: jsonb("content_json").notNull(),
+    sourceRefs: jsonb("source_refs").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("job_artifacts_outlet_key_unique").on(table.outletId, table.artifactKey)]
+);
+
+/** From the moment an item runs low until its stock is healthy again. One open episode per item, one finding per episode. */
+export const stockEpisodes = pgTable(
+  "stock_episodes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    inventoryItemId: uuid("inventory_item_id")
+      .notNull()
+      .references(() => inventoryItems.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("OPEN"), // OPEN | CLOSED
+    availableBaseUnit: numeric("available_base_unit", { precision: 14, scale: 4 }).notNull(), // when it opened
+    requiredBaseUnit: numeric("required_base_unit", { precision: 14, scale: 4 }).notNull(),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    // The last event of the check that opened or closed it.
+    openedByEventId: uuid("opened_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
+    closedByEventId: uuid("closed_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
+  },
+  (table) => [
+    uniqueIndex("stock_episodes_open_item_unique")
+      .on(table.inventoryItemId)
+      .where(sql`${table.status} = 'OPEN'`),
+    index("stock_episodes_outlet_idx").on(table.outletId, table.openedAt),
+  ]
 );
