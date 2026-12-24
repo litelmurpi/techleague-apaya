@@ -3039,7 +3039,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Both roles: the tasks of the outlet, open ones first, at most 100. Quantities only, no cost.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -3112,22 +3112,127 @@
         },
         "parameters": [
           {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "status",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "OPEN",
+                "DONE"
+              ]
             }
           }
         ]
+      },
+      "post": {
+        "operationId": "create_task",
+        "summary": "Create task",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. A task for the staff of the outlet, optionally about one item.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StaffTask"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
+                          ]
+                        }
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 300
+                  },
+                  "itemId": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/api/tasks/{id}/complete": {
@@ -3137,7 +3242,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "Assigned staff or owner; no stock mutation implied.",
+        "description": "Staff of the outlet or the owner. Never changes stock, also when the count differs from the record.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -3153,7 +3258,22 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/StaffTask"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StaffTask"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
+                          ]
+                        }
+                      ]
                     },
                     "requestId": {
                       "$ref": "#/components/schemas/Id"
@@ -3224,7 +3344,24 @@
                     "$ref": "#/components/schemas/Version"
                   },
                   "note": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 300
+                  },
+                  "observedQty": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Only for a task about an item. Needs unit."
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "g",
+                      "kg",
+                      "ml",
+                      "L",
+                      "pcs"
+                    ]
                   }
                 },
                 "required": [
@@ -6183,13 +6320,21 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Always null for now: a task is for everyone who works at the outlet."
           },
           "version": {
             "$ref": "#/components/schemas/Version"
           },
           "sourceRef": {
-            "$ref": "#/components/schemas/SourceRef"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "note": {
             "anyOf": [
@@ -6210,13 +6355,103 @@
                 "type": "null"
               }
             ]
+          },
+          "createdFrom": {
+            "type": "string",
+            "enum": [
+              "OPS",
+              "OWNER"
+            ],
+            "description": "OPS = made by the stock watch, OWNER = written by the owner."
+          },
+          "item": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "itemId": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "$ref": "#/components/schemas/Unit"
+                  },
+                  "available": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "itemId",
+                  "name",
+                  "unit",
+                  "available"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "observedQty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Counted by the person who completed the task, in the unit of the item."
+          },
+          "recordedQty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stock on record at the moment of completion."
+          },
+          "completedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "title",
           "status",
-          "version"
+          "version",
+          "assignedActorId",
+          "createdFrom",
+          "sourceRef",
+          "item",
+          "createdAt",
+          "note",
+          "observedQty",
+          "recordedQty",
+          "completedAt",
+          "completedBy"
         ]
       },
       "OwnerFinding": {

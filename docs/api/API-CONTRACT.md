@@ -84,8 +84,9 @@ Common conventions:
 | POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
 | GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
 | GET /api/dashboard/analytics | from, to | actual revenue/COGS/grossProfit/units, previous period, series, products, coverage, stock outlook (§2.6); job state later | Sandy; owner only |
-| GET /api/inbox; GET /api/tasks | cursor/status | role-scoped findings, report/draft refs or staff tasks | Sandy; owner/staff filtered |
-| POST /api/tasks/[id]/complete | observed result/note, version, idempotency | task status/actor/time, no implicit stock change | Sandy; assigned staff or owner |
+| GET /api/inbox | cursor/status | role-scoped findings, report/draft refs | Sandy; not built |
+| GET /api/tasks; POST /api/tasks | status; title, optional itemId, idempotency (§2.12) | tasks of the outlet; the new task | Sandy; both roles read, owner creates |
+| POST /api/tasks/[id]/complete | note, optional observedQty + unit, version, idempotency (§2.12) | task status/actor/time, no implicit stock change | Sandy; staff of the outlet or owner |
 | GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
 | GET /api/drafts; GET /api/purchase-orders; GET /api/audit | cursor/status/filter | draft, PO or audit projection | Sandy; owner |
 | POST /api/drafts/[id]/approve; /reject; /revise | draft version, allowed revision inputs or reason, idempotency key | status; approve returns unique PO/audit ref; revise supersedes prior draft | Sandy; owner; revalidate sourceHash/TTL/budget/outlet |
@@ -222,11 +223,11 @@ Status: **In review** on branch `feat/event-dispatcher-jobs` (stacked on `feat/b
 - **`GET /api/cron/dispatch`:** for the scheduler, with `Authorization: Bearer <CRON_SECRET>`; without that variable everyone gets 401. It dispatches what was left behind in all outlets and returns `{events, jobsCreated, failedOutlets, queue}`, where `queue` counts jobs per state.
 
 Proposed, needs agreement:
-- **Azfa:** `requiredQty` is the average daily use times (fastest lead time + 1 spare day + 7 days of cover), `RESTOCK_COVER_DAYS` in `dispatcher.ts`. An item without recent use gets no job, because there is no quantity to ask for. When a finding also becomes a staff task.
+- **Azfa:** `requiredQty` is the average daily use times (fastest lead time + 1 spare day + 7 days of cover), `RESTOCK_COVER_DAYS` in `dispatcher.ts`. An item without recent use gets no job, because there is no quantity to ask for.
 - **Ilyas:** nothing runs the jobs yet. `createJobRunner` works on this store in `dispatcher.test.ts`, but its `loadScope` is synchronous and outlet data comes from the database, so it has to accept a promise. `policyVersion` is `policyVersionRef(outlet.policyVersion)`.
 - **Deployment:** a scheduler has to call the route; §2.11 adds one for Vercel.
 
-**Not built:** Inbox and staff tasks. Report schedules and the Otomasi page are in §2.11.
+**Not built:** Inbox. Report schedules and the Otomasi page are in §2.11, staff tasks in §2.12.
 
 ### 2.10. Implemented by Sandy (24 Des 2026): Evaluasi on the server
 
@@ -265,7 +266,31 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
-**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery, Inbox and staff tasks. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
+**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery and Inbox. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
+
+### 2.12. Implemented by Sandy (24 Des 2026): staff tasks and the staff workspace
+
+Status: **In review** on branch `feat/staff-tasks` (stacked on `feat/report-schedules`). Code: `src/server/tasks.ts`, `src/components/dashboard/tasks.tsx`, migration `0008_staff_tasks`.
+
+- **From the stock watch (AT-21):** when the dispatcher opens a shortage episode (§2.9) it also adds the task "Periksa stok <item>", in the same transaction and without a model. An item has at most one open check: a new shortage adds one only after the earlier check is finished. A check stays open when the stock recovers.
+- **From the owner:** a title and optionally an item to count.
+- **For whom:** everyone who works at the outlet. `assignedActorId` is always null for now.
+- **Completing never changes stock.** A counted quantity is stored next to the stock on record at that moment. If they differ, the owner corrects the stock in Data Usaha, which writes its own ledger row.
+- **Staff projection:** quantities only, no cost, supplier or margin.
+
+| Route | Body and result |
+| --- | --- |
+| `GET /api/tasks?status=OPEN` | Both roles. At most 100, open ones first, then the latest completed |
+| `POST /api/tasks` | OWNER. `{title, itemId?}` with `Idempotency-Key`; 201. STAFF gets 403 and an audit row |
+| `POST /api/tasks/{id}/complete` | Both roles. `{version, note, observedQty?, unit?}` with `Idempotency-Key`. Already finished is 409 `INVALID_STATE`, another version 409 `VERSION_CONFLICT`, a wrong unit 422 `INCOMPATIBLE_UNIT`, another outlet 404 |
+
+- **Staff workspace:** staff start at the POS (AT-17) and their menu holds POS and Tugas. Stock and active promos are inside the POS page. Owner pages stay locked when opened by URL. The sidebar shows the number of open tasks and refreshes every 30 seconds.
+
+Proposed, needs agreement:
+- **Azfa:** the rules above: one task per shortage, one open check per item, and a check that stays open after the stock recovers.
+- **Ilyas:** `get_my_tasks` can read `listTasks(db, actor, { status: "OPEN" })`. The dispatcher sends no `assigneeId` in the job payload, so the job runner adds no second task.
+
+**Not built:** assigning a task to one person, editing or cancelling a task, the staff assistant (Ilyas).
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
