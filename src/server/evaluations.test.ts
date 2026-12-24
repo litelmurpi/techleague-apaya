@@ -35,9 +35,10 @@ async function scenario() {
   const sell = async (qty: number, promoRef: string | null = planId, extra: { offerId: string; qty: number }[] = []) =>
     (await createSale(db, staff, { cart: [{ offerId: idOf("Paket Wisuda"), qty }, ...extra], promoRef, idempotencyKey: `s${++key}` }, NOW)).receipt;
   const undo = (saleId: string) => voidSale(db, owner, saleId, { reason: "Salah input", version: 1, idempotencyKey: `v${++key}` }, NOW);
-  const evaluate = async (source: unknown, actualUnitsSold: unknown, idempotencyKey = `e${++key}`) =>
-    recordEvaluation(db, owner, planId, { source, actualUnitsSold, idempotencyKey });
   const plan = async () => (await listPlans(db, owner)).find((p) => p.id === planId)!;
+  /** Saves what the page shows now, unless `posRef` says that it was opened earlier. */
+  const evaluate = async (source: unknown, actualUnitsSold: unknown, idempotencyKey = `e${++key}`, posRef?: string) =>
+    recordEvaluation(db, owner, planId, { source, actualUnitsSold, idempotencyKey, posRef: posRef ?? (await plan()).posSales.ref });
   const stored = () => db.$count(campaignEvaluations, eq(campaignEvaluations.promoPlanId, planId));
   return { owner, idOf, planId, sell, undo, evaluate, plan, stored };
 }
@@ -51,13 +52,13 @@ const refusal = (promise: Promise<unknown>) =>
 describe("evaluation from till sales (AT-16)", () => {
   it("counts only committed sales of the promo, and only the promo's own menu", async () => {
     const s = await scenario();
-    expect((await s.plan()).posSales).toEqual({ units: 0, cogsIdr: 0, transactions: 0 });
+    expect((await s.plan()).posSales).toEqual({ units: 0, cogsIdr: 0, transactions: 0, ref: "none" });
     await s.sell(2, s.planId, [{ offerId: s.idOf("Kopi Susu Senja"), qty: 3 }]);
     await s.sell(1);
     await s.sell(4, null); // regular price, not this promo
     await s.undo((await s.sell(1)).saleId);
     await (await scenario()).sell(1); // another outlet
-    expect((await s.plan()).posSales).toEqual({ units: 3, cogsIdr: 3 * HPP, transactions: 2 });
+    expect((await s.plan()).posSales).toEqual({ units: 3, cogsIdr: 3 * HPP, transactions: 2, ref: expect.stringMatching(/^[0-9a-f]{32}$/) });
 
     const { evaluation } = await s.evaluate("POS", 3);
     expect(evaluation).toMatchObject({
@@ -81,11 +82,29 @@ describe("evaluation from till sales (AT-16)", () => {
   it("refuses a till figure that is no longer current", async () => {
     const s = await scenario();
     await s.sell(1);
-    const seen = (await s.plan()).posSales.units;
+    const seen = (await s.plan()).posSales;
     await s.sell(1);
-    expect(await refusal(s.evaluate("POS", seen))).toEqual({ status: 409, code: "SALES_CHANGED", details: { posUnits: 2 } });
+    expect(await refusal(s.evaluate("POS", seen.units, "old", seen.ref))).toEqual({ status: 409, code: "SALES_CHANGED", details: { posUnits: 2 } });
     expect(await s.stored()).toBe(0);
     expect((await s.evaluate("POS", 2)).replayed).toBe(false);
+  });
+
+  it("refuses figures of other sales with the same number of units, also for a manual total", async () => {
+    const s = await scenario();
+    const { saleId } = await s.sell(1);
+    const seen = (await s.plan()).posSales;
+    await s.undo(saleId);
+    const [oat] = (await db.select().from(inventoryItems).where(eq(inventoryItems.outletId, s.owner.outletId))).filter((i) => i.name === "Susu Oat");
+    await updateItem(db, s.owner, { id: oat.id, version: oat.version, unitCostIdr: Number(oat.unitCostIdr) * 2 }, NOW);
+    await s.sell(1);
+    const current = (await s.plan()).posSales;
+    expect([seen.units, current.units, current.cogsIdr > seen.cogsIdr]).toEqual([1, 1, true]);
+
+    expect((await refusal(s.evaluate("POS", 1, "p", seen.ref)))?.code).toBe("SALES_CHANGED");
+    expect((await refusal(s.evaluate("MANUAL", 5, "m", seen.ref)))?.code).toBe("SALES_CHANGED");
+    expect((await refusal(recordEvaluation(db, s.owner, s.planId, { source: "POS", actualUnitsSold: 1, idempotencyKey: "n" })))?.code).toBe("SALES_CHANGED");
+    expect(await s.stored()).toBe(0);
+    expect((await s.evaluate("POS", 1)).evaluation.actualCogsIdr).toBe(current.cogsIdr);
   });
 
   it("uses the HPP of the sales themselves, like the dashboard, and the plan's HPP for the rest", async () => {

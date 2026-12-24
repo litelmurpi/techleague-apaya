@@ -102,6 +102,43 @@ describe("event dispatcher", () => {
     expect(new Set((await s.jobsOf(s.oat)).map((j) => j.dedupeKey)).size).toBe(2);
   });
 
+  it("AT-19: catches up with a recovery and a new shortage that were committed before one run", async () => {
+    const s = await scenario();
+    await s.count(s.oat, 1_500);
+    await s.dispatch();
+    const [first] = await s.episodesOf(s.oat);
+
+    await s.receive(s.oat, 300); // 1,800 ml: enough again
+    const { receipt } = await s.sell(); // and low again
+    expect(await s.dispatch()).toMatchObject({ events: 2, jobsCreated: 1 });
+    const episodes = await s.episodesOf(s.oat);
+    expect(episodes.find((e) => e.id === first.id)).toMatchObject({ status: "CLOSED" });
+    const next = episodes.find((e) => e.id !== first.id)!;
+    expect(next.status).toBe("OPEN");
+    const events = await db.select().from(businessEvents).where(eq(businessEvents.outletId, s.owner.outletId));
+    expect(events.find((e) => e.id === episodes.find((x) => x.id === first.id)!.closedByEventId)!.type).toBe("STOCK_RECEIVED");
+    expect(events.find((e) => e.id === next.openedByEventId)!.entityId).toBe(receipt.saleId);
+    expect(new Set((await s.jobsOf(s.oat)).map((j) => j.dedupeKey)).size).toBe(2);
+
+    // Several recoveries in one run still leave one open shortage with one job.
+    await s.receive(s.oat, 1_000);
+    await s.count(s.oat, 900);
+    await s.receive(s.oat, 1_000);
+    await s.count(s.oat, 800);
+    expect(await s.dispatch()).toMatchObject({ events: 4, jobsCreated: 1 });
+    expect((await s.episodesOf(s.oat)).map((e) => e.status).sort()).toEqual(["CLOSED", "CLOSED", "OPEN"]);
+    expect(await s.jobsOf(s.oat)).toHaveLength(3);
+  });
+
+  it("a shortage that was over before the run creates no job", async () => {
+    const s = await scenario();
+    await s.count(s.oat, 1_000);
+    await s.receive(s.oat, 5_000);
+    await s.dispatch();
+    expect(await s.episodesOf(s.oat)).toHaveLength(0);
+    expect(await s.jobsOf(s.oat)).toHaveLength(0);
+  });
+
   it("a sale that makes an item low opens an episode, and its void closes it", async () => {
     const s = await scenario();
     // Learn from a first sale what one package takes, then leave just over the limit.

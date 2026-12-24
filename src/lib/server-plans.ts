@@ -15,7 +15,7 @@ export type ServerPlan = {
   status: string;
   supersedesPlanId: string | null;
   draftIds: string[];
-  posSales: RecordedSales & { transactions: number };
+  posSales: RecordedSales & { transactions: number; ref: string };
   /** Newest first. */
   evaluations: (CampaignEvaluation & { id: string; planId: string; planVersion: number; source: "POS" | "MANUAL"; posUnits: number; isSynthetic: boolean; createdAt: string })[];
   createdAt: string;

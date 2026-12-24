@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { automations, businessEvents, campaignEvaluations, catalogOffers, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
-import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
+import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
 import { createDemoSession } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { recordEvaluation } from "./evaluations";
@@ -118,20 +118,25 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     if (plan.status !== "CREATED") throw new Error("plan failed");
     const { planId } = plan;
     const sell = (i: number) => createSale(db, actor, { cart: [{ offerId, qty: 1 }], promoRef: planId, idempotencyKey: `sale-${i}` });
-    const evaluate = (units: number, idempotencyKey: string) => recordEvaluation(db, actor, planId, { source: "POS", actualUnitsSold: units, idempotencyKey });
+    const seen = async () => (await listPlans(db, actor)).find((p) => p.id === planId)!.posSales;
+    const evaluate = async (idempotencyKey: string, { units, ref } = { units: -1, ref: "" }) => {
+      const pos = units < 0 ? await seen() : { units, ref };
+      return recordEvaluation(db, actor, planId, { source: "POS", actualUnitsSold: pos.units, posRef: pos.ref, idempotencyKey });
+    };
     const rows = () => db.select().from(campaignEvaluations).where(eq(campaignEvaluations.promoPlanId, planId));
     await sell(0);
-    const copies = await Promise.all(Array.from({ length: 8 }, () => evaluate(1, "same")));
+    const first = await seen();
+    const copies = await Promise.all(Array.from({ length: 8 }, () => evaluate("same", first)));
     expect([copies.filter((c) => !c.replayed).length, (await rows()).length]).toEqual([1, 1]);
 
     // Whatever the order, a figure is stored only while it equals the till, so both sides keep their count.
-    const saves = await Promise.allSettled([1, 2, 3, 4].flatMap((i) => [sell(i), evaluate(i, `race-${i}`)]));
+    const saves = await Promise.allSettled([1, 2, 3, 4].flatMap((i) => [sell(i), evaluate(`race-${i}`)]));
     const refused = saves.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     expect(refused.every((r) => r.reason.code === "SALES_CHANGED")).toBe(true);
     const stored = await rows();
     expect(stored).toHaveLength(1 + 4 - refused.length);
     expect(stored.every((e) => e.posUnits === e.actualUnitsSold && e.actualCogsIdr === e.posUnits * 12_500)).toBe(true);
-    expect((await evaluate(5, "final")).evaluation.posUnits).toBe(5);
+    expect((await evaluate("final")).evaluation.posUnits).toBe(5);
   });
 
   it("AT-20: schedulers and the owner at the same time give one report with one job", async () => {

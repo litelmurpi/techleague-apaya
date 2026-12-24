@@ -1,8 +1,8 @@
-import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
-import { businessEvents, jobs, outlets, stockEpisodes } from "@/db/schema";
+import { and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
+import { businessEvents, jobs, outlets, stockEpisodes, stockMovements } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
-import { loadStockOutlook, RESTOCK_BUFFER_DAYS } from "./analytics";
+import { loadStockInputs, RESTOCK_BUFFER_DAYS, stockOutlook } from "./analytics";
 import { enqueueJob, policyVersionRef } from "./job-store";
 import { correctReports } from "./reports";
 
@@ -12,17 +12,39 @@ const RESTOCK_COVER_DAYS = 7;
 export type DispatchResult = { events: number; jobsCreated: number; failedOutlets: number };
 
 type Outlet = typeof outlets.$inferSelect;
+type StockEvent = Pick<typeof businessEvents.$inferSelect, "id" | "type" | "entityId" | "occurredAt">;
 
 const isCritical = (row: StockOutlook) => row.status === "LOW" || row.status === "OUT";
 const requiredQty = (row: StockOutlook) =>
   Math.ceil((row.avgDailyUse ?? 0) * ((row.leadTimeDays ?? 0) + RESTOCK_BUFFER_DAYS + RESTOCK_COVER_DAYS));
 
+/** The balance of each item after each of these events, oldest first. */
+async function balancesAfter(tx: Tx, events: StockEvent[]) {
+  const ids = events.map((e) => e.entityId);
+  const moves = await tx
+    .select()
+    .from(stockMovements)
+    .where(or(inArray(stockMovements.saleId, ids), inArray(stockMovements.operationId, ids)))
+    .orderBy(asc(stockMovements.seq));
+  const byItem = new Map<string, { event: StockEvent; balance: number }[]>();
+  for (const move of moves) {
+    // A sale and its void share the sale id, and only one of the two may still be pending.
+    const event = events.find((e) => (move.saleId ? e.entityId === move.saleId && (e.type === "SALE_VOIDED") === (move.kind === "VOID") : e.entityId === move.operationId));
+    if (event) byItem.set(move.inventoryItemId, [...(byItem.get(move.inventoryItemId) ?? []), { event, balance: Number(move.balanceAfter) }]);
+  }
+  return byItem;
+}
+
 /**
  * Opens an episode, with one job, when an item becomes low and closes it when the stock is healthy again.
- * While it is open, further sales of that item create no new job.
+ * While it is open, further sales of that item create no new job. The events are read in the order they were
+ * committed, so a recovery between two shortages counts even when one run has to catch up with all of it. A shortage
+ * that began and ended before this run gets no job: there is nothing left to buy.
  */
-async function checkStock(tx: Tx, outlet: Outlet, eventId: string, now: Date): Promise<number> {
-  const outlook = await loadStockOutlook(tx, outlet.id, outlet.timezone, now);
+async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Date): Promise<number> {
+  const { items, quotes, usage } = await loadStockInputs(tx, outlet.id, outlet.timezone, now);
+  const balances = await balancesAfter(tx, events);
+  const latest = { event: events[events.length - 1], at: now };
   const open = await tx
     .select({ episode: stockEpisodes, job: { state: jobs.state, errorCode: jobs.errorCode } })
     .from(stockEpisodes)
@@ -31,11 +53,18 @@ async function checkStock(tx: Tx, outlet: Outlet, eventId: string, now: Date): P
   const policyVersion = policyVersionRef(outlet.policyVersion);
   let created = 0;
 
-  for (const item of outlook) {
-    const current = open.find((o) => o.episode.inventoryItemId === item.itemId);
-    if (current && item.status === "OK") {
-      await tx.update(stockEpisodes).set({ status: "CLOSED", closedAt: now, closedByEventId: eventId }).where(eq(stockEpisodes.id, current.episode.id));
-      continue;
+  for (const item of stockOutlook(items, quotes, usage)) {
+    const source = items.find((i) => i.id === item.itemId)!;
+    const history = (balances.get(item.itemId) ?? []).map(({ event, balance }) => ({
+      event,
+      at: event.occurredAt,
+      isOk: stockOutlook([{ ...source, stock: balance }], quotes, usage)[0].status === "OK",
+    }));
+    let current = open.find((o) => o.episode.inventoryItemId === item.itemId);
+    const recovery = history.find((h) => h.isOk) ?? (item.status === "OK" ? latest : undefined);
+    if (current && recovery) {
+      await tx.update(stockEpisodes).set({ status: "CLOSED", closedAt: recovery.at, closedByEventId: recovery.event.id }).where(eq(stockEpisodes.id, current.episode.id));
+      current = undefined;
     }
     const need = requiredQty(item);
     // Without recent use there is no quantity to ask Ops for; the dashboard still shows the item as out.
@@ -44,6 +73,7 @@ async function checkStock(tx: Tx, outlet: Outlet, eventId: string, now: Date): P
     const isRefused = current?.job.state === "BLOCKED" && current.job.errorCode === "POLICY_CHANGED";
     if (current && !isRefused) continue;
 
+    const start = history[history.findLastIndex((h) => h.isOk) + 1] ?? latest; // the event that made it low
     const episodeId = current?.episode.id ?? crypto.randomUUID();
     const queued = await enqueueJob(
       tx,
@@ -70,8 +100,8 @@ async function checkStock(tx: Tx, outlet: Outlet, eventId: string, now: Date): P
         jobId: queued.job.jobId,
         availableBaseUnit: String(item.available ?? 0),
         requiredBaseUnit: String(need),
-        openedAt: now,
-        openedByEventId: eventId,
+        openedAt: start.at,
+        openedByEventId: start.event.id,
       });
     }
   }
@@ -85,15 +115,14 @@ async function dispatchOutlet(db: Database, outletId: string, now: Date): Promis
     const [outlet] = await tx.select().from(outlets).where(eq(outlets.id, outletId)).for("update");
     if (!outlet) return { events: 0, jobsCreated: 0 };
     const events = await tx
-      .select({ id: businessEvents.id, type: businessEvents.type, entityId: businessEvents.entityId })
+      .select({ id: businessEvents.id, type: businessEvents.type, entityId: businessEvents.entityId, occurredAt: businessEvents.occurredAt })
       .from(businessEvents)
       .where(and(eq(businessEvents.outletId, outletId), isNull(businessEvents.dispatchedAt)))
       .orderBy(asc(businessEvents.seq));
     if (events.length === 0) return { events: 0, jobsCreated: 0 };
     const voided = events.filter((e) => e.type === "SALE_VOIDED").map((e) => e.entityId);
     if (voided.length) await correctReports(tx, outlet, voided, now);
-    // Every event type so far moves stock, and only the stock as it is now matters: one check covers them all.
-    const jobsCreated = await checkStock(tx, outlet, events[events.length - 1].id, now);
+    const jobsCreated = await checkStock(tx, outlet, events, now); // every event type so far moves stock
     await tx
       .update(businessEvents)
       .set({ dispatchedAt: now })

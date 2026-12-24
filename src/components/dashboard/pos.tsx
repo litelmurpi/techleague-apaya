@@ -151,7 +151,7 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
   const [cartOpen, setCartOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ receipt: Receipt; change: number | null } | null>(null);
+  const [done, setDone] = useState<{ receipt: Receipt & { replayed: boolean }; change: number | null } | null>(null);
   const write = useIdempotentWrite();
 
   // Prices always come from the loaded menu, so a refresh updates the cart too.
@@ -188,7 +188,7 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
     setBusy(true);
     setError(null);
     try {
-      const receipt = await write<Receipt>("/api/pos/sales", {
+      const receipt = await write<Receipt & { replayed: boolean }>("/api/pos/sales", {
         cart: lines.map((l) => ({ offerId: l.item.id, qty: l.qty, sellingPriceIdr: l.price })),
         ...(promo ? { promoRef: promo.planId } : {}),
       });
@@ -341,6 +341,11 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
             <h2 className="text-[17px] font-semibold">Transaksi tersimpan</h2>
             <p className="text-[14px] text-[var(--d-mute)]">{done.receipt.lines.map((l) => `${l.qty}× ${l.name}`).join(", ")}</p>
             <p className="text-[24px] font-semibold tabular-nums">{formatRupiah(done.receipt.totalIdr)}</p>
+            {done.receipt.replayed ? (
+              <p className="rounded-[10px] bg-[var(--d-warn-bg)] px-3 py-2.5 text-[13.5px] text-[var(--d-warn)]">
+                Sudah tercatat dari percobaan sebelumnya, jadi tidak dicatat lagi. Kalau ini pesanan lain yang sama, catat sekali lagi.
+              </p>
+            ) : null}
             {done.change !== null ? (
               <p className="w-full rounded-[10px] bg-[var(--d-ok-bg)] px-3 py-2.5 text-[16px] font-semibold tabular-nums text-[var(--d-ok)]">Kembalian {formatRupiah(done.change)}</p>
             ) : null}
@@ -530,10 +535,11 @@ function StockForm({ stock, isOwner, onChanged }: { stock: StockRow[]; isOwner: 
     setBusy(true);
     setResult(null);
     try {
-      if (removing) await write("/api/inventory/adjustments", { items: [{ itemId, delta: -qty, unit }], reason });
-      else await write("/api/inventory/receipts", { items: [{ itemId, qty, unit }], reason });
+      const { replayed } = removing
+        ? await write<{ replayed: boolean }>("/api/inventory/adjustments", { items: [{ itemId, delta: -qty, unit }], reason })
+        : await write<{ replayed: boolean }>("/api/inventory/receipts", { items: [{ itemId, qty, unit }], reason });
       form.reset();
-      setResult({ ok: true, text: `Stok ${item.name} diperbarui.` });
+      setResult({ ok: true, text: replayed ? "Sudah tercatat dari percobaan sebelumnya, jadi stok tidak diubah lagi. Kalau ini catatan lain yang sama, simpan sekali lagi." : `Stok ${item.name} diperbarui.` });
       await onChanged();
     } catch (err) {
       setResult({ ok: false, text: messageOf(err) });

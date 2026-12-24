@@ -6,6 +6,7 @@ import { History, Lightbulb, Lock, MessagesSquare, Save as SaveIcon, TrendingUp 
 import { evaluateCampaign, formatPct, formatRupiah, formatWib } from "@/lib/umkm-engine";
 import { evaluablePlans, perishableNamesFor, recommendations, recordEvaluation, type PromoPlan } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
+import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
 import { loadServerDrafts } from "@/lib/server-drafts";
 import { actions } from "@/lib/workspace-store";
 import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
@@ -30,8 +31,6 @@ async function fetchEvaluations(session: Session): Promise<Session> {
 function ServerEvaluation() {
   const { ws } = useWorkspace();
   const source = useServerData(fetchEvaluations);
-  // Kept until answered, so repeating the same save after a lost answer stores it once. Other figures are another save.
-  const attempt = useRef<{ content: string; key: string } | null>(null);
   const { poll } = source;
   const ready = source.load.state === "ready";
 
@@ -43,12 +42,14 @@ function ServerEvaluation() {
   }, [ready, poll]);
 
   const save: Save = async (plan, units, from) => {
-    const content = `${plan.id} ${from} ${units}`;
-    if (attempt.current?.content !== content) attempt.current = { content, key: crypto.randomUUID() };
+    const path = `/api/plans/${plan.id}/evaluation`;
+    const body = { source: from, actualUnitsSold: units, posRef: plan.posSales?.ref };
+    const idempotencyKey = await openWrite(path, body); // repeating this save after a lost answer stores it once
     try {
-      await api(`/api/plans/${plan.id}/evaluation`, { body: { source: from, actualUnitsSold: units }, idempotencyKey: attempt.current.key });
-      attempt.current = null;
+      await api(path, { body, idempotencyKey });
+      closeWrite(idempotencyKey);
     } catch (e) {
+      if (isRefusal(e)) closeWrite(idempotencyKey);
       if (e instanceof ApiFailure) await poll(); // the refusal names figures this page may not show yet
       throw e;
     }

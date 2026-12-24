@@ -63,7 +63,7 @@ export type PromoPlan = {
   /** Stored on the server: its drafts live in Persetujuan, not in this browser workspace. */
   onServer?: true;
   /** What the till sold under this promo; only known for a plan on the server. */
-  posSales?: RecordedSales;
+  posSales?: RecordedSales & { ref: string };
 };
 
 export type PoDraft = {
