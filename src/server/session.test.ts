@@ -121,11 +121,11 @@ describe("demo sessions (AT-12)", () => {
     )!;
     await createPlan(db, s.actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000 }, NOW);
     const [draft] = await listDrafts(db, s.actor);
-    await approveDraft(db, s.actor, draft.id, { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, s.actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
 
     const fresh = await resetDemo(db, s.actor, NOW);
     expect(await listDrafts(db, fresh.actor)).toHaveLength(0);
-    expect(await listAudit(db, fresh.actor)).toHaveLength(0);
+    expect((await listAudit(db, fresh.actor)).items).toHaveLength(0);
   });
 
   it("role switching is demo-only and stays inside the workspace", async () => {
@@ -202,7 +202,7 @@ describe("post-promo evaluation (AT-16)", () => {
   it("computes revenue, COGS, profit and variance exactly, labelled synthetic in demo", async () => {
     const { actor, planId } = await executedPlan();
     const [draft] = await listDrafts(db, actor);
-    await approveDraft(db, actor, draft.id, { idempotencyKey: "po" }, NOW);
+    await approveDraft(db, actor, draft.id, { idempotencyKey: "po", version: 1 }, NOW);
 
     const { evaluation, replayed } = await recordEvaluation(db, actor, planId, {
       actualUnitsSold: 40,

@@ -17,7 +17,10 @@ beforeAll(async () => {
 
 const NOW = new Date("2026-12-24T03:00:00.000Z");
 const owner = async (preset: PresetKey = "kedai-kopi-senja") => (await createDemoSession(db, preset, NOW)).actor;
-const say = (actor: ActorScope, message: string, route = "HQ") => runHqChat(db, actor, { route, message }, NOW);
+let sent = 0;
+/** A new message each time, unless the input names its own clientMessageId. */
+const turn = (actor: ActorScope, input: Parameters<typeof runHqChat>[2]) => runHqChat(db, actor, { clientMessageId: `m-${++sent}`, ...input }, NOW);
+const say = (actor: ActorScope, message: string, route = "HQ") => turn(actor, { route, message });
 const card = <T extends Card["type"]>(reply: HqChatReply, type: T) =>
   reply.messages.at(-1)!.cards?.find((c): c is Extract<Card, { type: T }> => c.type === type);
 
@@ -34,7 +37,7 @@ describe("Chat HQ on the server", () => {
     expect(card(reply, "poster")!.posterId).toBe(reply.plan!.posterId);
     expect(await listPurchaseOrders(db, actor)).toHaveLength(0);
 
-    await approveDraft(db, actor, draft.id, { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
     expect(await listPurchaseOrders(db, actor)).toHaveLength(1);
     expect((await listPlans(db, actor))[0]).toMatchObject({ id: reply.plan!.id, status: "EXECUTED", draftIds: [draft.id] });
   });
@@ -58,11 +61,11 @@ describe("Chat HQ on the server", () => {
     expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(0);
 
     const { offerId, targetQty, budgetIdr } = pricing;
-    const picked = await runHqChat(db, actor, { action: { type: "SELECT_PRICE", offerId, targetQty, budgetIdr, priceIdr: 22_000 } }, NOW);
+    const picked = await turn(actor, { action: { type: "SELECT_PRICE", offerId, targetQty, budgetIdr, priceIdr: 22_000 } });
     expect(picked.messages[0].text).toBe("Pakai harga Rp22.000 untuk 50 Paket Wisuda.");
     expect(await listDrafts(db, actor, {}, NOW)).toHaveLength(1);
     // The figures come from the server, so a price below the floor is refused here as well.
-    const forced = await runHqChat(db, actor, { action: { type: "SELECT_PRICE", offerId, targetQty, priceIdr: 13_000 } }, NOW);
+    const forced = await turn(actor, { action: { type: "SELECT_PRICE", offerId, targetQty, priceIdr: 13_000 } });
     expect(forced.plan).toBeNull();
   });
 
@@ -79,9 +82,32 @@ describe("Chat HQ on the server", () => {
     const plans = await listPlans(db, actor);
     expect(plans.find((p) => p.id === second.plan!.id)).toMatchObject({ version: 2, supersedesPlanId: first.plan!.id });
     // A different menu keeps its own draft; an approved plan is never closed by a new one.
-    await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
     await say(actor, "Siapkan 45 Paket Wisuda harga Rp22.000.");
     expect((await listPlans(db, actor)).find((p) => p.id === second.plan!.id)!.status).toBe("EXECUTED");
+  });
+
+  it("the same message sent again returns the first reply: no second plan, and the draft on screen stays open", async () => {
+    const actor = await owner();
+    const input = { clientMessageId: "wisuda", route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const [a, b] = await Promise.all([turn(actor, input), turn(actor, input)]);
+    expect([a.replayed, b.replayed].sort()).toEqual([false, true]);
+    expect({ ...b, replayed: a.replayed }).toEqual(a);
+    expect(await listPlans(db, actor)).toHaveLength(1);
+    expect((await listDrafts(db, actor, {}, NOW)).map((d) => [d.id, d.status])).toEqual([[a.plan!.draftIds[0], "PENDING"]]);
+
+    await expect(turn(actor, { ...input, message: "Siapkan 40 Paket Wisuda harga Rp22.000." })).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    // A late retry does not reopen or replace what the owner has decided since.
+    await approveDraft(db, actor, a.plan!.draftIds[0], { idempotencyKey: "k", version: 1 }, NOW);
+    expect(await turn(actor, input)).toMatchObject({ replayed: true, plan: { id: a.plan!.id, version: 1 } });
+    expect((await listPlans(db, actor)).map((p) => p.status)).toEqual(["EXECUTED"]);
+
+    // A refusal is replayed too, and audited once.
+    const refused = { clientMessageId: "murah", message: "Siapkan 50 Paket Wisuda harga Rp13.000." };
+    expect((await turn(actor, refused)).messages).toEqual((await turn(actor, refused)).messages);
+    expect((await listAudit(db, actor)).items.filter((e) => e.action === "PLAN_MARGIN_FAILED")).toHaveLength(1);
+    // Another outlet may use the same id for its own message.
+    expect((await turn(await owner(), input)).replayed).toBe(false);
   });
 
   it("keeps the budget named in the prompt: it blocks, stays fresh, and survives a revision", async () => {
@@ -110,7 +136,7 @@ describe("Chat HQ on the server", () => {
     await expect(say(staff, "Siapkan 50 Paket Wisuda harga Rp22.000.")).rejects.toMatchObject({ status: 403 });
     await expect(listPlans(db, staff)).rejects.toMatchObject({ status: 403 });
     expect(await listPlans(db, actor)).toHaveLength(0);
-    expect((await listAudit(db, actor)).map((a) => a.action)).toEqual(expect.arrayContaining(["GUARDRAIL_BLOCKED", "HQ_CHAT_DENIED"]));
+    expect((await listAudit(db, actor)).items.map((a) => a.action)).toEqual(expect.arrayContaining(["GUARDRAIL_BLOCKED", "HQ_CHAT_DENIED"]));
   });
 
   it("remembers stored plans for follow-ups, and a rejected one is not reused", async () => {
@@ -124,7 +150,7 @@ describe("Chat HQ on the server", () => {
 
     const other = await owner();
     const stored = await say(other, "Siapkan 50 Paket Wisuda harga Rp22.000.");
-    await rejectDraft(db, other, stored.plan!.draftIds[0], { reason: "terlalu mahal" }, NOW);
+    await rejectDraft(db, other, stored.plan!.draftIds[0], { reason: "terlalu mahal", version: 1 }, NOW);
     expect(card(await say(other, "Berapa margin Paket Wisuda?"), "margin")).toBeUndefined();
   });
 
@@ -159,7 +185,9 @@ describe("Chat HQ on the server", () => {
     { action: { type: "APPROVE" } },
     { action: { type: "SELECT_PRICE", offerId: "x", targetQty: 1, priceIdr: 1 } },
     { action: null },
+    { clientMessageId: "", message: "Siapkan 50 Paket Wisuda harga Rp22.000." },
+    { clientMessageId: undefined, message: "Siapkan 50 Paket Wisuda harga Rp22.000." },
   ])("rejects invalid input %j", async (input) => {
-    await expect(runHqChat(db, await owner(), input, NOW)).rejects.toMatchObject({ status: 400 });
+    await expect(turn(await owner(), input)).rejects.toMatchObject({ status: 400 });
   });
 });

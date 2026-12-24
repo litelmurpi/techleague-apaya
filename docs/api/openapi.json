@@ -1732,6 +1732,121 @@
         }
       }
     },
+    "/api/pos/promos": {
+      "get": {
+        "operationId": "list_pos_promos",
+        "summary": "Promos the till may charge",
+        "tags": [
+          "Business data"
+        ],
+        "description": "Plans that are READY or EXECUTED, newest first, for the promo choice at checkout. Same fields for both roles: no HPP or margin. Send planId as promoRef in POST /api/pos/sales.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "planId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "version": {
+                                "$ref": "#/components/schemas/Version"
+                              },
+                              "offerId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "offerName": {
+                                "type": "string"
+                              },
+                              "priceIdr": {
+                                "$ref": "#/components/schemas/Idr"
+                              },
+                              "targetQty": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "maxQty": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Units current stock covers."
+                              }
+                            },
+                            "required": [
+                              "planId",
+                              "version",
+                              "offerId",
+                              "offerName",
+                              "priceIdr",
+                              "targetQty",
+                              "maxQty"
+                            ]
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/api/pos/sales": {
       "get": {
         "operationId": "list_sales",
@@ -3266,13 +3381,17 @@
                           "items": {
                             "$ref": "#/components/schemas/Id"
                           }
+                        },
+                        "replayed": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "planId",
                         "version",
                         "planStatus",
-                        "draftIds"
+                        "draftIds",
+                        "replayed"
                       ]
                     },
                     "requestId": {
@@ -3308,7 +3427,20 @@
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "A retry with the same key and body returns the first plan with replayed true; another body is 409."
+          }
+        ]
       }
     },
     "/api/plans/chat": {
@@ -3318,7 +3450,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A new plan for the same menu item supersedes its open plans and drafts. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A new plan for the same menu item supersedes its open plans and drafts. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3333,6 +3465,12 @@
                   {
                     "type": "object",
                     "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
                       "route": {
                         "type": "string",
                         "enum": [
@@ -3350,12 +3488,19 @@
                       }
                     },
                     "required": [
+                      "clientMessageId",
                       "message"
                     ]
                   },
                   {
                     "type": "object",
                     "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
                       "action": {
                         "type": "object",
                         "properties": {
@@ -3397,12 +3542,14 @@
                       }
                     },
                     "required": [
+                      "clientMessageId",
                       "action"
                     ]
                   }
                 ]
               },
               "example": {
+                "clientMessageId": "synthetic-msg-001",
                 "route": "HQ",
                 "message": "Siapkan 50 Paket Wisuda harga Rp22.000."
               }
@@ -3437,11 +3584,16 @@
                             }
                           ],
                           "description": "The stored plan as PromoPlan in src/lib/workspace-model.ts, or null when nothing was stored."
+                        },
+                        "replayed": {
+                          "type": "boolean",
+                          "description": "True when this message was answered before; nothing new was stored."
                         }
                       },
                       "required": [
                         "messages",
-                        "plan"
+                        "plan",
+                        "replayed"
                       ]
                     },
                     "requestId": {
@@ -3464,6 +3616,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           },
           "503": {
             "$ref": "#/components/responses/Error503"
@@ -3828,6 +3983,16 @@
               "maximum": 500,
               "default": 100
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "nextCursor of the previous page. Returns the events before it."
           }
         ]
       }

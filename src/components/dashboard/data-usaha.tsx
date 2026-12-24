@@ -5,7 +5,8 @@ import { Boxes, Calculator, Lock, Package, Pencil, Plus, Save, Scale, Trash2, Tr
 import { ApiFailure, api } from "@/lib/api";
 import { fetchBusinessData, type BusinessData, type ItemRow, type OfferRow, type QuoteRow } from "@/lib/business-data";
 import { parseNumber, showNumber } from "@/lib/number-input";
-import { loadServerDrafts, type Session } from "@/lib/server-drafts";
+import { loadServerDrafts } from "@/lib/server-drafts";
+import type { Session } from "@/lib/session-role";
 import { calculateOfferHpp, evaluateMargin, formatPct, formatQty, formatRupiah, normalizeQty, type BaseUnit, type InventoryItem, type ItemKind, type Policy, type SupplierQuote } from "@/lib/umkm-engine";
 import { addItem, addOffer, updateItem, updatePolicy, upsertQuote } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";

@@ -73,6 +73,40 @@ export async function listCatalog(db: Executor, actor: ActorScope, opts: { inclu
   return { items, nextCursor: null };
 }
 
+/**
+ * Promo plans the till may charge, newest first. For both roles, so it leaves out HPP and margin.
+ * A plan leaves the list when it is revised, rejected or evaluated.
+ */
+export async function listPromos(db: Database, actor: ActorScope) {
+  const plans = await db
+    .select()
+    .from(promoPlans)
+    .where(and(eq(promoPlans.outletId, actor.outletId), inArray(promoPlans.status, SELLABLE_PLAN)))
+    .orderBy(desc(promoPlans.createdAt), desc(promoPlans.id));
+  if (plans.length === 0) return { items: [], nextCursor: null };
+  const data = await loadOutletData(db, actor.outletId);
+  const active = await db
+    .select({ id: catalogOffers.id })
+    .from(catalogOffers)
+    .where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.isActive, true)));
+  const items = plans.flatMap((plan) => {
+    const offer = active.some((o) => o.id === plan.offerId) ? data.offers.find((o) => o.id === plan.offerId) : undefined;
+    if (!offer) return [];
+    return [
+      {
+        planId: plan.id,
+        version: plan.version,
+        offerId: offer.id,
+        offerName: offer.name,
+        priceIdr: plan.proposedPriceIdr,
+        targetQty: plan.targetQty,
+        maxQty: availability(offer, data.items).maxQty,
+      },
+    ];
+  });
+  return { items, nextCursor: null };
+}
+
 // ---------------------------------------------------------------------------
 // Receipts
 // ---------------------------------------------------------------------------

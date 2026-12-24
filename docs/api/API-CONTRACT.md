@@ -110,8 +110,8 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
 | `GET /api/drafts`, `/api/purchase-orders`, `/api/audit` | OWNER only (STAFF 403), scoped to the session outlet. |
-| `POST /api/drafts/{id}/approve` | One transaction: lock outlet row, lock draft row, return the existing PO if there is one, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) on TTL expiry or any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
-| `POST /api/drafts/{id}/reject` | Body `{reason}` (min 3 chars). Allowed from `PENDING`, `BLOCKED` or `STALE`. |
+| `POST /api/drafts/{id}/approve` | Body `{version}`: the `planVersion` of the draft on screen. Missing is 400; any other version is 409 `VERSION_CONFLICT` with `currentVersion`, also after the PO exists. One transaction: lock outlet row, lock draft row, check the version, return the existing PO if there is one, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) on TTL expiry or any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
+| `POST /api/drafts/{id}/reject` | Body `{version, reason}` (reason min 3 chars, version as above). Allowed from `PENDING`, `BLOCKED` or `STALE`. |
 | `POST /api/drafts/{id}/revise` | Body `{priceIdr?, targetQty?, supplierOverrides?}`; an empty body recalculates. See OpenAPI. 422 `MARGIN_FAIL` / `MISSING_DATA` change nothing. |
 | `POST /api/plans/{id}/evaluation` | Body `{actualUnitsSold, notes?}`. Plan must be `EXECUTED`, `READY` or `COMPLETED`. All figures come from `evaluateCampaign`; `isSynthetic` is true in demo workspaces. Response `data` includes `replayed`. |
 
@@ -135,12 +135,14 @@ Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon
 | `GET /api/catalog` | Active menu with price, recipe quantities, `maxQty` and `unavailableReason`. No cost, same for both roles. |
 | `GET /api/pos/sales`, `GET /api/inventory/movements` | **New.** Recent sales and the stock ledger, newest first. No HPP or cost. |
 | `POST /api/pos/sales` | OWNER or STAFF. In one transaction: lock outlet row, replay check, read price/recipe/cost, write sale, line snapshots (price, HPP, recipe, offer version), stock movements, audit and outbox event. 409 `INSUFFICIENT_STOCK` / `PRICE_CHANGED` / `IDEMPOTENCY_CONFLICT`, 422 `MISSING_DATA` / `STOCK_UNKNOWN` write nothing. |
+| `GET /api/pos/promos` | **New.** OWNER or STAFF. Plans the till may charge (`READY` or `EXECUTED`) with promo price, target and `maxQty`; no HPP or margin. The till sends the chosen `planId` as `promoRef`, so the sale counts towards that promo. |
 | `POST /api/pos/sales/{id}/void` | OWNER. Reverses the sale's own ledger rows, so later recipe edits do not matter. Sale and lines are kept. |
 | `GET /api/inventory` | Quantities; `unitCostIdr` is added for OWNER only. |
 | `POST /api/inventory/receipts` | OWNER or STAFF. Units g, kg, ml, L, pcs. With `poRef`, partial deliveries are allowed up to the ordered quantity. |
 | `POST /api/inventory/adjustments` | OWNER. Signed correction, never below 0. |
 
 Rules other builders rely on:
+- **The role comes from the session.** Pages read it from `GET /api/session` (`src/lib/session-role.ts`); `POST /api/demo/role` is called only when the visitor picks a role, so a reload never re-issues a STAFF cookie as OWNER.
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
 - **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
@@ -152,7 +154,7 @@ Proposed, needs agreement: void and adjustment are OWNER only, receipts are open
 
 Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/pos-stock-ledger`).
 
-- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}`, returns 201 `{planId, version, planStatus, draftIds}`. An identical plan with an open draft is 409 `PLAN_EXISTS`, so a double click cannot produce two approvable drafts. `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
+- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
 - **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
 - **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
 - **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
@@ -161,8 +163,8 @@ Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/po
 
 Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `feat/approvals-api-wiring`).
 
-- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. `nextCursor` is always null for now.
-- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500). `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
+- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. Only the audit log pages so far; elsewhere `nextCursor` is null.
+- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500) and `cursor`: pass `nextCursor` to read the events before the last one received. New events do not shift the pages. `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
 - **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
 
 ### 2.6. Implemented by Sandy (24 Des 2026): Dashboard Analytics
@@ -173,20 +175,21 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is recorded days / days in the period. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
-- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
+- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
 - **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo panels below it read server plans, drafts and audit since §2.7; the rest is still the browser simulation and says so.
 
 ### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
 
 Status: **In review** ([PR #10](https://github.com/litelmurpi/techleague-apaya/pull/10)) on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
 
-- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{route?, message}` or `{action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?}}`. Returns `{messages, plan}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{clientMessageId, route?, message}` or `{clientMessageId, action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?}}`. Returns `{messages, plan, replayed}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **Retry:** `clientMessageId` (required, 1 to 128 characters, as in §3) names the message. The same id and content returns the first reply, stored in `idempotency_records` in the transaction of the plan; it never makes a new version or closes a draft. The same id with other content is 409 `IDEMPOTENCY_CONFLICT`.
 - **Refusals are replies:** a guardrail refusal, a failed margin or missing data is 200 with `plan: null`, and is audited as `GUARDRAIL_BLOCKED`, `PLAN_MARGIN_FAILED` or `PLAN_AWAITING_INPUT`. STAFF gets 403 and `HQ_CHAT_DENIED`.
-- **Re-planning:** a new chat plan for a menu item supersedes its open plans and drafts, so a resend replaces a draft and never adds a second approvable one. Executed plans stay.
-- **Budget:** `promo_plans.budget_idr` (migration `0002_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. Null uses the outlet policy.
+- **Re-planning:** a new chat plan for a menu item supersedes its open plans and drafts, so two approvable drafts for one promo cannot exist. Executed plans stay.
+- **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. Null uses the outlet policy.
 - **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
-- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go.
-- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation itself is not stored and is empty after a reload; the plans and drafts are.
+- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is empty after a reload, because the page does not read it back; the plans and drafts are. Each reply is kept only to answer a retry.
 - **Still simulated:** Evaluasi and drafts made by Otomasi. Data Usaha moved to the server in §2.8.
 
 ### 2.8. Implemented by Sandy (24 Des 2026): Data Usaha on the server
@@ -202,7 +205,7 @@ Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-
 | `POST /api/inventory/adjustments` | Also accepts a counted balance: `{itemId, counted, unit, version}`. |
 
 - **OWNER only.** STAFF gets 403 and an audit row `*_DENIED`, and cannot read quotes, policy or cost.
-- **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0003_data_usaha_versions`.
+- **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0004_data_usaha_versions`.
 - **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08).
 - **Inactive menu items** leave the POS and Chat HQ, and a new plan for one is 409 `OFFER_INACTIVE`. Open drafts for it can still be decided.
 - **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.

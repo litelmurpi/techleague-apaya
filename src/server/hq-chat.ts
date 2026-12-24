@@ -17,10 +17,11 @@ import {
 } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden } from "./errors";
+import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
 import { createPlan, supersedePlans, validatePlanInput } from "./plans";
 import type { ActorScope } from "./session";
-import { isUuid } from "./validate";
+import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
 
 const ROUTES: Route[] = ["HQ", "FINANCE", "OPS", "CREATIVE"];
 /** What the rule-based HQ refuses or stops on is evidence too (AT-13), so it reaches the server audit log. */
@@ -100,22 +101,27 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
  * One Chat HQ turn on committed data. The rules decide the reply; a plan that passes margin is stored through
  * `createPlan` in the same transaction, so the figures in the chat are the figures of the draft in Persetujuan.
  * It never approves: drafts wait for the owner. `/api/chat` (Ilyas) can store its plans the same way.
+ * `clientMessageId` names the owner's message: sending it again returns the first reply and stores nothing.
  */
 export async function runHqChat(
   db: Database,
   actor: ActorScope,
-  input: { route?: unknown; message?: unknown; action?: unknown },
+  input: { clientMessageId?: unknown; route?: unknown; message?: unknown; action?: unknown },
   now = new Date()
-): Promise<HqChatReply> {
+): Promise<HqChatReply & { replayed: boolean }> {
   if (actor.role !== "OWNER") {
     await writeAudit(db, { actor, action: "HQ_CHAT_DENIED", entityType: "outlet", entityId: actor.outletId, payload: { reason: "Hanya OWNER yang dapat memakai Chat HQ." } });
     throw forbidden();
   }
+  const key = requireIdempotencyKey(input.clientMessageId, "clientMessageId");
   const turn = parseTurn(input);
+  const request = { scope: "hq.chat", key, requestHash: hashRequest(turn) };
 
   return db.transaction(async (tx) => {
     // Same lock as approvals and stock changes: what the reply reads cannot change before the draft is stored.
     await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
+    const replay = await findReplay<HqChatReply>(tx, actor.outletId, request);
+    if (replay) return { ...replay, replayed: true };
     const data = await loadOutletData(tx, actor.outletId);
     const before = await loadWorkspace(tx, actor, data, now);
     const run = { role: "OWNER" as const, now: now.getTime() };
@@ -138,7 +144,9 @@ export async function runHqChat(
       });
       return { ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) };
     });
-    return { messages, plan };
+    const reply: HqChatReply = { messages, plan };
+    await saveReplay(tx, actor.outletId, request, reply, now);
+    return { ...reply, replayed: false };
   });
 }
 

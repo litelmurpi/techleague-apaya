@@ -2,13 +2,12 @@ import { useSyncExternalStore } from "react";
 import { ApiFailure, api } from "./api";
 import { fetchBusinessData } from "./business-data";
 import type { ServerPlan } from "./server-plans";
+import { currentSession, type Session } from "./session-role";
 import type { DraftStatus } from "./umkm-engine";
-import type { PoDraft, Role } from "./workspace-model";
+import type { PoDraft } from "./workspace-model";
 import { actions } from "./workspace-store";
 
 // The PO drafts stored on the server, shared by Chat HQ, Ringkasan, Persetujuan and the sidebar badge.
-
-export type Session = { actor: { role: Role }; isDemo: boolean; workspace: { presetKey: string | null }; outlet: { name: string } };
 
 export type ServerDraft = Pick<PoDraft, "id" | "planId" | "planVersion" | "offerName" | "supplierName" | "totalIdr" | "planTotalIdr" | "spendingLimitIdr" | "blockReasons" | "staleDiff" | "poNumber"> & {
   status: DraftStatus;
@@ -35,12 +34,6 @@ function set(next: State) {
   listeners.forEach((l) => l());
 }
 
-/** The demo role switch in the sidebar also moves the server session, so permissions are the real ones. */
-export async function syncSession(role: Role): Promise<Session> {
-  const session = await api<Session>("/api/session");
-  return session.isDemo && session.actor.role !== role ? api<Session>("/api/demo/role", { body: { role } }) : session;
-}
-
 /** Reads drafts and plans for this session and brings the plans into the matching browser workspace. */
 export async function loadServerDrafts(session: Session): Promise<ServerDraft[]> {
   const run = ++latest;
@@ -63,9 +56,9 @@ export async function loadServerDrafts(session: Session): Promise<ServerDraft[]>
 }
 
 /** Drafts, plans and Data Usaha for this session. Best effort: signed out simply means no drafts, and a failed refresh keeps what is on screen. */
-export async function refreshServerDrafts(role: Role): Promise<void> {
+export async function refreshServerDrafts(): Promise<void> {
   try {
-    const session = await syncSession(role);
+    const session = await currentSession();
     // Data first: the plans that follow are matched to the menu by name.
     if (session.actor.role === "OWNER") actions.syncBusinessData(session.workspace.presetKey, await fetchBusinessData());
     await loadServerDrafts(session);

@@ -7,7 +7,7 @@ import { loadServerDrafts, type ServerDraft } from "@/lib/server-drafts";
 import { formatRupiah, formatWib, type DraftStatus } from "@/lib/umkm-engine";
 import { DraftView } from "./draft-card";
 import { serverDraftActions, toDraftView } from "./po-draft-card";
-import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
+import { ErrorText, OwnerOnly, ServerGate, messageOf, useIdempotentWrite, useServerData, type Session } from "./server-data";
 import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls } from "./ui";
 
 const FILTERS: (DraftStatus | "ALL")[] = ["ALL", "PENDING", "BLOCKED", "STALE", "EXECUTED", "REJECTED", "SUPERSEDED"];
@@ -104,7 +104,7 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
           ))}
         </div>
         {drafts.length ? (
-          drafts.map((d) => <DraftView key={d.id} draft={toDraftView(d)} plan={d} role="OWNER" on={serverDraftActions(d.id, { notify: setNotice, refresh })} />)
+          drafts.map((d) => <DraftView key={d.id} draft={toDraftView(d)} plan={d} role="OWNER" on={serverDraftActions(d, { notify: setNotice, refresh })} />)
         ) : (
           <Panel>
             <Empty icon={ClipboardCheck} title={data.drafts.length ? "Tidak ada draf dengan status ini." : "Belum ada draf PO. Draf dari Chat HQ atau Buat rencana muncul di sini saat bahannya kurang."} />
@@ -152,6 +152,7 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
   const [price, setPrice] = useState(String(offers[0]?.priceIdr ?? ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const write = useIdempotentWrite();
   const digits = (v: string) => v.replace(/\D/g, "");
 
   async function submit(e: FormEvent) {
@@ -160,8 +161,10 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
     setBusy(true);
     setError(null);
     try {
-      const plan = await api<{ planStatus: "READY" | "DRAFT"; draftIds: string[] }>("/api/plans", {
-        body: { offerId, targetQty: Number(target), priceIdr: Number(price) },
+      const plan = await write<{ planStatus: "READY" | "DRAFT"; draftIds: string[] }>("/api/plans", {
+        offerId,
+        targetQty: Number(target),
+        priceIdr: Number(price),
       });
       await onCreated(
         plan.planStatus === "READY" ? `Stok cukup untuk ${target} porsi, jadi tidak perlu PO.` : `${plan.draftIds.length} draf PO dibuat. Belum ada pembelian sampai kamu menyetujui.`

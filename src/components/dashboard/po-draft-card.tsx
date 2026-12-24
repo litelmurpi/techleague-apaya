@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiFailure, api } from "@/lib/api";
-import { loadServerDrafts, syncSession, useServerDrafts, type ServerDraft } from "@/lib/server-drafts";
+import { refreshServerDrafts, useServerDrafts, type ServerDraft } from "@/lib/server-drafts";
 import { actions } from "@/lib/workspace-store";
 import { DraftCard, DraftView, type DraftActions, type DraftViewData } from "./draft-card";
 import { messageOf } from "./server-data";
@@ -15,12 +15,11 @@ export const toDraftView = (d: ServerDraft): DraftViewData => ({
   rejectReason: d.reason,
 });
 
-/** The owner's decisions on a server draft, the same ones wherever the card is shown. */
-export function serverDraftActions(id: string, { notify, refresh, before }: { notify: (text: string | null) => void; refresh: () => Promise<unknown>; before?: () => Promise<unknown> }): DraftActions {
+/** The owner's decisions on a server draft, the same ones wherever the card is shown. Approve and reject name the version on screen. */
+export function serverDraftActions({ id, planVersion: version }: ServerDraft, { notify, refresh }: { notify: (text: string | null) => void; refresh: () => Promise<unknown> }): DraftActions {
   const send = async <T,>(action: string, body: unknown, message: (result: T) => string, idempotencyKey?: string) => {
     notify(null);
     try {
-      await before?.();
       const result = await api<T>(`/api/drafts/${id}/${action}`, { body, idempotencyKey });
       notify(message(result));
       await refresh();
@@ -33,8 +32,8 @@ export function serverDraftActions(id: string, { notify, refresh, before }: { no
   };
   return {
     // One key per draft: a double click or a retry after a timeout returns the same PO.
-    approve: () => send<{ poNumber: string }>("approve", {}, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
-    reject: (reason) => send("reject", { reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
+    approve: () => send<{ poNumber: string }>("approve", { version }, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
+    reject: (reason) => send("reject", { version, reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
     revise: (revision) => send<{ version: number }>("revise", revision, (r) => `Revisi disimpan sebagai versi ${r.version}. Versi baru perlu persetujuan sendiri.`),
     recalculate: () => send<{ version: number }>("revise", {}, (r) => `Dihitung ulang dengan data terbaru sebagai versi ${r.version}.`),
   };
@@ -51,11 +50,9 @@ export function PoDraftCard({ draftId, compact = false }: { draftId: string; com
       plan={draft}
       role={role}
       compact={compact}
-      on={serverDraftActions(draftId, {
+      on={serverDraftActions(draft, {
         notify: (text) => (text ? actions.notifyOk(text) : actions.dismissNotice()),
-        // The role on screen is the role the server checks, even right after the demo switch.
-        before: () => syncSession(role),
-        refresh: async () => loadServerDrafts(await syncSession(role)).catch(() => undefined),
+        refresh: refreshServerDrafts,
       })}
     />
   );

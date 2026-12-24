@@ -19,11 +19,12 @@ beforeAll(async () => {
 
 const NOW = new Date("2026-12-24T03:00:00.000Z");
 const owner = async (preset: PresetKey = "kedai-kopi-senja") => (await createDemoSession(db, preset, NOW)).actor;
-const say = (actor: ActorScope, message: string) => runHqChat(db, actor, { route: "HQ", message }, NOW);
+let sent = 0;
+const say = (actor: ActorScope, message: string) => runHqChat(db, actor, { clientMessageId: `m-${++sent}`, route: "HQ", message }, NOW);
 const item = async (actor: ActorScope, name: string) => (await listInventory(db, actor)).items.find((i) => i.name === name) as OwnerStock;
 const offer = async (actor: ActorScope, name: string) => (await listCatalog(db, actor, { includeInactive: true })).items.find((o) => o.name === name)!;
 const quote = async (actor: ActorScope, supplier: string, itemName: string) => (await listQuotes(db, actor)).items.find((q) => q.supplierName === supplier && q.itemName === itemName)!;
-const actions = async (actor: ActorScope) => (await listAudit(db, actor)).map((a) => a.action);
+const actions = async (actor: ActorScope) => (await listAudit(db, actor)).items.map((a) => a.action);
 const code = (c: string, status: number) => ({ code: c, status });
 
 describe("Data Usaha: ingredients", () => {
@@ -40,7 +41,7 @@ describe("Data Usaha: ingredients", () => {
 
     const after = await say(actor, "Siapkan 10 cup Matcha Latte harga Rp25.000.");
     expect(after.plan).toMatchObject({ offerName: "Matcha Latte", hppIdr: 15 * 400 + 200 * 24 });
-    expect((await listAudit(db, actor)).find((a) => a.action === "ITEM_UPDATED")!.payload).toEqual({ name: "Bubuk Matcha", changes: ["biaya kosong → Rp400/g"] });
+    expect((await listAudit(db, actor)).items.find((a) => a.action === "ITEM_UPDATED")!.payload).toEqual({ name: "Bubuk Matcha", changes: ["biaya kosong → Rp400/g"] });
   });
 
   it("creates an ingredient with its opening stock in the ledger, and keeps an uncounted one apart from zero", async () => {
@@ -112,7 +113,7 @@ describe("Data Usaha: menu", () => {
     expect(edited.components).toHaveLength(3);
     expect((await listSales(db, actor, 1)).items[0]).toMatchObject({ totalIdr: 22_000, lines: [{ name: "Paket Wisuda", priceIdr: 22_000 }] });
     await expect(createSale(db, actor, { cart: [{ offerId: wisuda.id, qty: 1, sellingPriceIdr: 22_000 }], idempotencyKey: "s2" }, NOW)).rejects.toMatchObject(code("PRICE_CHANGED", 409));
-    const log = (await listAudit(db, actor)).find((a) => a.action === "OFFER_UPDATED")!;
+    const log = (await listAudit(db, actor)).items.find((a) => a.action === "OFFER_UPDATED")!;
     expect((log.payload as { changes: string[] }).changes).toEqual(["nama Paket Wisuda → Paket Wisuda Hemat", "harga Rp22.000 → Rp20.000", expect.stringContaining("Susu Oat 250 ml")]);
   });
 
@@ -122,7 +123,7 @@ describe("Data Usaha: menu", () => {
     await updateOffer(db, actor, { id: wisuda.id, version: 1, active: false }, NOW);
     expect((await listCatalog(db, actor)).items.some((o) => o.id === wisuda.id)).toBe(false);
     expect((await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.")).plan).toBeNull();
-    await expect(createPromoPlan(db, actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000 }, NOW)).rejects.toMatchObject(code("OFFER_INACTIVE", 409));
+    await expect(createPromoPlan(db, actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000, idempotencyKey: "p" }, NOW)).rejects.toMatchObject(code("OFFER_INACTIVE", 409));
   });
 
   it("refuses unusable recipes and another outlet's ingredients", async () => {
@@ -146,7 +147,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
     const caramel = await item(actor, "Sirup Karamel");
     const menu = await offer(actor, "Caramel Oat Latte");
     const input = { offerId: menu.id, targetQty: 5, priceIdr: 25_000 };
-    await createPromoPlan(db, actor, input, NOW);
+    await createPromoPlan(db, actor, { ...input, idempotencyKey: "p1" }, NOW);
     const [blocked] = await listDrafts(db, actor, {}, NOW);
     expect(blocked.status).toBe("BLOCKED");
 
@@ -157,7 +158,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
     for (const bad of [{ packQty: 0 }, { packPriceIdr: 0 }, { packPriceIdr: 10.5 }, { moq: 0 }, { leadTimeDays: -1 }, { packLabel: "" }]) {
       await expect(createQuote(db, actor, { ...body, packQty: 500, ...bad }, NOW)).rejects.toMatchObject(code("INVALID_INPUT", 400));
     }
-    const plan = await createPromoPlan(db, actor, { ...input, targetQty: 6 }, NOW);
+    const plan = await createPromoPlan(db, actor, { ...input, targetQty: 6, idempotencyKey: "p2" }, NOW);
     expect((await listDrafts(db, actor, {}, NOW)).find((d) => plan.draftIds.includes(d.id))).toMatchObject({ status: "PENDING", supplierName: "KopiSupply", totalIdr: 45_000 });
   });
 
@@ -178,7 +179,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
       const [viewed] = await listDrafts(db, actor, {}, NOW);
       expect(viewed.status, diff).toBe("STALE");
       expect(viewed.staleDiff!.join(" "), diff).toContain(diff);
-      await expect(approveDraft(db, actor, draft.id, { idempotencyKey: "k" }, NOW), diff).rejects.toMatchObject(code("STALE", 409));
+      await expect(approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW), diff).rejects.toMatchObject(code("STALE", 409));
     }
   });
 

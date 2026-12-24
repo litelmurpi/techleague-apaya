@@ -12,7 +12,7 @@ import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
-import { createSale, listCatalog, listSales, voidSale } from "./pos";
+import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
 
@@ -105,15 +105,16 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
 
     planCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
-      const { offerId, targetQty, priceIdr } = await readJson(request);
-      return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr }), rid, { status: 201 });
+      const body = await readJson(request);
+      const { offerId, targetQty, priceIdr } = body;
+      return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
     }),
 
     plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
 
     hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
-      const { route, message, action } = await readJson(request);
-      return ok(await runHqChat(db, actor, { route, message, action }), rid);
+      const { clientMessageId, route, message, action } = await readJson(request);
+      return ok(await runHqChat(db, actor, { clientMessageId, route, message, action }), rid);
     }),
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
@@ -124,8 +125,9 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     purchaseOrdersList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPurchaseOrders(db, actor)), rid)),
 
     auditList: authed({ write: false }, async ({ request, db, rid, actor }) => {
-      const limit = Number(new URL(request.url).searchParams.get("limit") ?? 100);
-      return ok(page(await listAudit(db, actor, Number.isFinite(limit) ? limit : 100)), rid);
+      const query = new URL(request.url).searchParams;
+      const limit = Number(query.get("limit") ?? 100);
+      return ok(await listAudit(db, actor, { limit: Number.isFinite(limit) ? limit : 100, cursor: query.get("cursor") ?? undefined }), rid);
     }),
 
     analyticsGet: authed({ write: false }, async ({ request, db, rid, actor }) => {
@@ -135,13 +137,13 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
-      const { replayed, po } = await approveDraft(db, actor, ctx!.id, { idempotencyKey: idempotencyKeyOf(request, body) });
+      const { replayed, po } = await approveDraft(db, actor, ctx!.id, { idempotencyKey: idempotencyKeyOf(request, body), version: body.version });
       return ok({ ...po, replayed }, rid);
     }),
 
     draftReject: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
-      return ok(await rejectDraft(db, actor, ctx!.id, { reason: body.reason }), rid);
+      return ok(await rejectDraft(db, actor, ctx!.id, { reason: body.reason, version: body.version }), rid);
     }),
 
     draftRevise: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
@@ -176,6 +178,8 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     quoteUpdate: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await updateQuote(db, actor, await readJson(request)), rid)),
     policyGet: authed({ write: false }, async ({ db, rid, actor }) => ok(await getPolicy(db, actor), rid)),
     policyUpdate: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await updatePolicy(db, actor, await readJson(request)), rid)),
+
+    promosList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listPromos(db, actor), rid)),
 
     salesList: authed({ write: false }, async ({ request, db, rid, actor }) => {
       const limit = Number(new URL(request.url).searchParams.get("limit") ?? 50);

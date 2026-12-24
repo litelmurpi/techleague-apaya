@@ -416,3 +416,20 @@ export const businessEvents = pgTable(
     index("business_events_pending_idx").on(table.dispatchedAt, table.seq),
   ]
 );
+
+/** The stored answer of a write, so a retry with the same key gets that answer instead of a second write. */
+export const idempotencyRecords = pgTable(
+  "idempotency_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(), // which write, e.g. "plan.create"
+    key: text("key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    responseJson: jsonb("response_json").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("idempotency_records_outlet_scope_key_unique").on(table.outletId, table.scope, table.key)]
+);

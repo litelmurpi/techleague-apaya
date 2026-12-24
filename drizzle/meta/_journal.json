@@ -19,15 +19,22 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1798056761759,
-      "tag": "0002_plan_budget",
+      "when": 1798104442590,
+      "tag": "0002_idempotency_records",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "7",
-      "when": 1798058471675,
-      "tag": "0003_data_usaha_versions",
+      "when": 1798104821545,
+      "tag": "0003_plan_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798105187722,
+      "tag": "0004_data_usaha_versions",
       "breakpoints": true
     }
   ]

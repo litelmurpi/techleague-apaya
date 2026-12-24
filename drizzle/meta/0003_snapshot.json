@@ -1,6 +1,6 @@
 {
-  "id": "2fcdf589-1f6c-466f-a62e-5dd26507474d",
-  "prevId": "bf89b89c-6372-4451-93e5-6903ef77df41",
+  "id": "d5064cae-44c7-4d45-a761-8155f53334a9",
+  "prevId": "2b7a46f2-1c98-4b06-9a3d-e904f151cc82",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -630,6 +630,105 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.idempotency_records": {
+      "name": "idempotency_records",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "outlet_id": {
+          "name": "outlet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response_json": {
+          "name": "response_json",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idempotency_records_outlet_scope_key_unique": {
+          "name": "idempotency_records_outlet_scope_key_unique",
+          "columns": [
+            {
+              "expression": "outlet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scope",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "idempotency_records_outlet_id_outlets_id_fk": {
+          "name": "idempotency_records_outlet_id_outlets_id_fk",
+          "tableFrom": "idempotency_records",
+          "tableTo": "outlets",
+          "columnsFrom": [
+            "outlet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.inventory_items": {
       "name": "inventory_items",
       "schema": "",
@@ -678,13 +777,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
         },
         "updated_at": {
           "name": "updated_at",
@@ -1020,13 +1112,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
-        },
-        "policy_version": {
-          "name": "policy_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
         },
         "created_at": {
           "name": "created_at",
@@ -2291,13 +2376,6 @@
         },
         "lead_time_days": {
           "name": "lead_time_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "version": {
-          "name": "version",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
