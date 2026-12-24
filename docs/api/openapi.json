@@ -3230,13 +3230,17 @@
                           "items": {
                             "$ref": "#/components/schemas/Id"
                           }
+                        },
+                        "replayed": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "planId",
                         "version",
                         "planStatus",
-                        "draftIds"
+                        "draftIds",
+                        "replayed"
                       ]
                     },
                     "requestId": {
@@ -3272,7 +3276,20 @@
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "A retry with the same key and body returns the first plan with replayed true; another body is 409."
+          }
+        ]
       }
     },
     "/api/plans/{id}": {

@@ -1,10 +1,10 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { catalogOffers, purchaseOrders, users, workspaces } from "@/db/schema";
+import { catalogOffers, promoPlans, purchaseOrders, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
-import { approveDraft, listDrafts } from "./approvals";
+import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
 import { createDemoSession } from "./demo";
 import { createPlan } from "./plans";
 import type { ActorScope } from "./session";
@@ -55,6 +55,14 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect(results.filter((r) => !r.replayed)).toHaveLength(1);
     expect(new Set(results.map((r) => r.po.id)).size).toBe(1);
     expect(await db.select().from(purchaseOrders).where(eq(purchaseOrders.outletId, actor.outletId))).toHaveLength(1);
+  });
+
+  it("eight copies of one plan request store one plan", async () => {
+    const { actor, offerId } = await demo();
+    const request = { offerId, targetQty: 5, priceIdr: 22_000, idempotencyKey: "plan" };
+    const results = await Promise.all(Array.from({ length: 8 }, () => createPromoPlan(db, actor, request)));
+    expect(new Set(results.map((r) => r.planId)).size).toBe(1);
+    expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(1);
   });
 
   it("different drafts approved at once each get their own PO number", async () => {

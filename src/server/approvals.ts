@@ -11,10 +11,11 @@ import {
 } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
+import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
 import { createPlan, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
 import type { ActorScope } from "./session";
-import { isUuid, requireIdempotencyKey } from "./validate";
+import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
 
 const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
 
@@ -66,10 +67,13 @@ function stalenessOf(
 // Create: the owner starts a plan and its PO drafts. Nothing is bought until a draft is approved.
 // ---------------------------------------------------------------------------
 
+type CreatedPlan = Pick<Extract<PlanOutcome, { status: "CREATED" }>, "planId" | "version" | "draftIds" | "planStatus">;
+const toCreatedPlan = ({ planId, version, draftIds, planStatus }: CreatedPlan): CreatedPlan => ({ planId, version, draftIds, planStatus });
+
 export async function createPromoPlan(
   db: Database,
   actor: ActorScope,
-  input: { offerId: unknown; targetQty: unknown; priceIdr: unknown },
+  input: { offerId: unknown; targetQty: unknown; priceIdr: unknown; idempotencyKey: unknown },
   now = new Date()
 ) {
   if (actor.role !== "OWNER") {
@@ -82,6 +86,7 @@ export async function createPromoPlan(
     });
     throw forbidden();
   }
+  const key = requireIdempotencyKey(input.idempotencyKey);
   const offerId = input.offerId;
   if (typeof offerId !== "string" || !isUuid(offerId)) {
     throw new ApiError(400, "INVALID_INPUT", "Pilih paket atau menu.", { fieldErrors: { offerId: "Wajib dipilih." } });
@@ -89,10 +94,14 @@ export async function createPromoPlan(
   const targetQty = input.targetQty as number;
   const priceIdr = input.priceIdr as number;
   validatePlanInput({ targetQty, priceIdr });
+  const request = { scope: "plan.create", key, requestHash: hashRequest({ offerId: offerId.toLowerCase(), targetQty, priceIdr }) };
 
   const outcome = await db.transaction(async (tx) => {
     await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
-    // A double click or retry must not leave two identical drafts that could both be approved.
+    // A retry gets the first answer, whatever has happened to that plan since.
+    const replay = await findReplay<CreatedPlan>(tx, actor.outletId, request);
+    if (replay) return { status: "REPLAYED" as const, plan: replay };
+    // Asking again on purpose must not leave two identical drafts that could both be approved.
     const [open] = await tx
       .select({ id: promoPlans.id })
       .from(promoPlans)
@@ -119,17 +128,19 @@ export async function createPromoPlan(
         entityId: created.planId,
         payload: { targetQty, price: formatRupiah(priceIdr), drafts: created.draftIds.length, total: formatRupiah(created.stock.totalIdr) },
       });
+      await saveReplay(tx, actor.outletId, request, toCreatedPlan(created), now);
     }
     return created;
   });
 
+  if (outcome.status === "REPLAYED") return { ...outcome.plan, replayed: true };
   if (outcome.status === "MARGIN_FAIL") {
     throw new ApiError(422, "MARGIN_FAIL", "Harga ini berada di bawah batas margin.", { details: outcome });
   }
   if (outcome.status === "MISSING_DATA") {
     throw new ApiError(422, "MISSING_DATA", `Data belum lengkap. ${outcome.issues.join("; ")}.`, { details: outcome });
   }
-  return { planId: outcome.planId, version: outcome.version, draftIds: outcome.draftIds, planStatus: outcome.planStatus };
+  return { ...toCreatedPlan(outcome), replayed: false };
 }
 
 // ---------------------------------------------------------------------------

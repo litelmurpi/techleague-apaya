@@ -99,8 +99,9 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
 
     planCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
-      const { offerId, targetQty, priceIdr } = await readJson(request);
-      return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr }), rid, { status: 201 });
+      const body = await readJson(request);
+      const { offerId, targetQty, priceIdr } = body;
+      return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
     }),
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {

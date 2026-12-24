@@ -6,7 +6,7 @@ import { ApiFailure, api } from "@/lib/api";
 import { setOpenDrafts } from "@/lib/open-drafts";
 import { formatRupiah, formatWib, type DraftStatus } from "@/lib/umkm-engine";
 import { DraftView, type DraftActions, type DraftViewData } from "./draft-card";
-import { ErrorText, ServerGate, messageOf, useServerData, type Session } from "./server-data";
+import { ErrorText, ServerGate, messageOf, useIdempotentWrite, useServerData, type Session } from "./server-data";
 import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
 
 const FILTERS: (DraftStatus | "ALL")[] = ["ALL", "PENDING", "BLOCKED", "STALE", "EXECUTED", "REJECTED", "SUPERSEDED"];
@@ -84,7 +84,7 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
     .sort((a, b) => ORDER[a.status] - ORDER[b.status]); // the server already sorts newest first
   const count = (s: DraftStatus | "ALL") => (s === "ALL" ? data.drafts.length : data.drafts.filter((d) => d.status === s).length);
 
-  const actionsFor = (id: string): DraftActions => {
+  const actionsFor = ({ id, planVersion: version }: ServerDraft): DraftActions => {
     const send = async <T,>(action: string, body: unknown, message: (result: T) => string, idempotencyKey?: string) => {
       setNotice(null);
       try {
@@ -100,8 +100,8 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
     };
     return {
       // One key per draft: a double click or a retry after a timeout returns the same PO.
-      approve: () => send<PurchaseOrder>("approve", {}, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
-      reject: (reason) => send("reject", { reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
+      approve: () => send<PurchaseOrder>("approve", { version }, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
+      reject: (reason) => send("reject", { version, reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
       revise: (revision) => send<{ version: number }>("revise", revision, (r) => `Revisi disimpan sebagai versi ${r.version}. Versi baru perlu persetujuan sendiri.`),
       recalculate: () => send<{ version: number }>("revise", {}, (r) => `Dihitung ulang dengan data terbaru sebagai versi ${r.version}.`),
     };
@@ -148,7 +148,7 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
           ))}
         </div>
         {drafts.length ? (
-          drafts.map((d) => <DraftView key={d.id} draft={toView(d)} plan={d} role="OWNER" on={actionsFor(d.id)} />)
+          drafts.map((d) => <DraftView key={d.id} draft={toView(d)} plan={d} role="OWNER" on={actionsFor(d)} />)
         ) : (
           <Panel>
             <Empty icon={ClipboardCheck} title={data.drafts.length ? "Tidak ada draf dengan status ini." : "Belum ada draf PO. Draf muncul saat bahan untuk sebuah rencana kurang."} />
@@ -199,6 +199,7 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
   const [price, setPrice] = useState(String((chatOffer ? chatPlan.priceIdr : offers[0]?.priceIdr) ?? ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const write = useIdempotentWrite();
   const digits = (v: string) => v.replace(/\D/g, "");
 
   async function submit(e: FormEvent) {
@@ -207,8 +208,10 @@ function PlanForm({ offers, onCreated }: { offers: Offer[]; onCreated: (message:
     setBusy(true);
     setError(null);
     try {
-      const plan = await api<{ planStatus: "READY" | "DRAFT"; draftIds: string[] }>("/api/plans", {
-        body: { offerId, targetQty: Number(target), priceIdr: Number(price) },
+      const plan = await write<{ planStatus: "READY" | "DRAFT"; draftIds: string[] }>("/api/plans", {
+        offerId,
+        targetQty: Number(target),
+        priceIdr: Number(price),
       });
       await onCreated(
         plan.planStatus === "READY" ? `Stok cukup untuk ${target} porsi, jadi tidak perlu PO.` : `${plan.draftIds.length} draf PO dibuat. Belum ada pembelian sampai kamu menyetujui.`

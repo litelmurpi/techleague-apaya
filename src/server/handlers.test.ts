@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers, poDrafts } from "@/db/schema";
+import { catalogOffers, poDrafts, promoPlans } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
@@ -185,7 +185,8 @@ describe("HTTP layer", () => {
     const cookie = cookieOf(demo);
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
     const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
-    const create = (body: unknown, as = cookie) => h.planCreate(req("/api/plans", { method: "POST", cookie: as, body }));
+    const create = (body: unknown, as = cookie, key: string = crypto.randomUUID()) =>
+      h.planCreate(req("/api/plans", { method: "POST", cookie: as, headers: { "idempotency-key": key }, body }));
 
     const created = await create({ offerId, targetQty: 50, priceIdr: 22_000 });
     expect(created.status).toBe(201);
@@ -217,6 +218,38 @@ describe("HTTP layer", () => {
     const staff = cookieOf(await h.demoRole(req("/api/demo/role", { method: "POST", cookie, body: { role: "STAFF" } })));
     expect((await create({ offerId, targetQty: 20, priceIdr: 22_000 }, staff)).status).toBe(403);
     expect(await list()).toHaveLength(1);
+  });
+
+  it("retrying POST /api/plans with the same key returns the first plan, also when stock was enough or the draft has moved on", async () => {
+    const cookie = cookieOf(await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } })));
+    const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
+    const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
+    const create = (targetQty: number, key: string) =>
+      h.planCreate(req("/api/plans", { method: "POST", cookie, headers: { "idempotency-key": key }, body: { offerId, targetQty, priceIdr: 22_000 } }));
+    const stored = async () => (await db.select({ id: promoPlans.id }).from(promoPlans).where(eq(promoPlans.offerId, offerId))).length;
+
+    const [a, b] = await Promise.all([create(5, "ready"), create(5, "ready")]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    const [first, second] = [(await json(a)).data, (await json(b)).data];
+    expect(first.planStatus).toBe("READY");
+    expect(second.planId).toBe(first.planId);
+    expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    expect(await stored()).toBe(1);
+
+    const conflict = await create(6, "ready");
+    expect(conflict.status).toBe(409);
+    expect((await json(conflict)).error.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    const draft = (await json(await create(50, "draft"))).data;
+    const id = draft.draftIds[0];
+    expect((await h.draftReject(req(`/api/drafts/${id}/reject`, { method: "POST", cookie, body: { reason: "Tunda dulu", version: 1 } }), { id })).status).toBe(200);
+    expect((await json(await create(50, "draft"))).data).toMatchObject({ planId: draft.planId, draftIds: draft.draftIds, replayed: true });
+    expect(await stored()).toBe(2);
+    expect((await h.planCreate(req("/api/plans", { method: "POST", cookie, body: { offerId, targetQty: 5, priceIdr: 22_000 } }))).status).toBe(400);
+
+    // A refused plan stores no answer, so the corrected request may use the same key.
+    expect((await h.planCreate(req("/api/plans", { method: "POST", cookie, headers: { "idempotency-key": "fix" }, body: { offerId, targetQty: 5, priceIdr: 10_000 } }))).status).toBe(422);
+    expect((await create(5, "fix")).status).toBe(201);
   });
 
   it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
