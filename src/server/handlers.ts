@@ -110,13 +110,13 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
-      const { replayed, po } = await approveDraft(db, actor, ctx!.id, { idempotencyKey: idempotencyKeyOf(request, body) });
+      const { replayed, po } = await approveDraft(db, actor, ctx!.id, { idempotencyKey: idempotencyKeyOf(request, body), version: body.version });
       return ok({ ...po, replayed }, rid);
     }),
 
     draftReject: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
-      return ok(await rejectDraft(db, actor, ctx!.id, { reason: body.reason }), rid);
+      return ok(await rejectDraft(db, actor, ctx!.id, { reason: body.reason, version: body.version }), rid);
     }),
 
     draftRevise: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
