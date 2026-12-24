@@ -600,3 +600,45 @@ export const reports = pgTable(
   },
   (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
 );
+
+/** One thread of one user with one agent. Nobody else reads it. */
+export const chatConversations = pgTable(
+  "chat_conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    route: text("route").notNull(), // HQ | FINANCE | OPS | CREATIVE
+    source: text("source").notNull(), // RULES = Chat HQ without a model; AI = /api/chat
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("chat_conversations_user_idx").on(table.outletId, table.userId),
+    // The rule-based chat keeps one thread per agent; the AI chat may open as many as it likes.
+    uniqueIndex("chat_conversations_rules_unique")
+      .on(table.outletId, table.userId, table.route)
+      .where(sql`${table.source} = 'RULES'`),
+  ]
+);
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").notNull(), // the turn: a message and its replies
+    agent: text("agent"), // null = written by the user
+    text: text("text").notNull(),
+    status: text("status"), // COMPLETED | AWAITING_INPUT | FAILED; null for the user
+    contentJson: jsonb("content_json").notNull(), // cards and steps as they were shown
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("chat_messages_conversation_idx").on(table.conversationId, table.seq)]
+);

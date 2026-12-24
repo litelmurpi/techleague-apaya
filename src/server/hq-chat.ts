@@ -16,6 +16,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
+import { saveTurn } from "./chat-history";
 import { promoSales } from "./evaluations";
 import { ApiError, forbidden } from "./errors";
 import { findReplay, saveReplay } from "./idempotency";
@@ -105,6 +106,7 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
  * `createPlan` in the same transaction, so the figures in the chat are the figures of the draft in Persetujuan.
  * It never approves: drafts wait for the owner. `/api/chat` (Ilyas) can store its plans the same way.
  * `clientMessageId` names the owner's message: sending it again returns the first reply and stores nothing.
+ * The turn itself is kept too, so the conversation is still there after a reload (`chat-history.ts`).
  */
 export async function runHqChat(
   db: Database,
@@ -145,9 +147,10 @@ export async function runHqChat(
         if (c.type === "approval") return { ...c, draftIds: plan.draftIds };
         return c.type === "poster" ? { ...c, posterId: plan.posterId! } : c;
       });
-      return { ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) };
+      return { ...m, id: randomUUID(), ...(cards ? { cards } : {}) };
     });
     const reply: HqChatReply = { messages, plan };
+    await saveTurn(tx, actor, messages, now);
     await saveReplay(tx, actor.outletId, request, reply, now);
     return { ...reply, replayed: false };
   });
