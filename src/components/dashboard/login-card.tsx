@@ -28,7 +28,7 @@ export function LoginCard() {
       return setError(e instanceof Error ? e.message : "Peran gagal diganti.");
     }
     actions.enterDemo(ws, role);
-    router.push("/dashboard");
+    router.push(role === "STAFF" ? "/dashboard/pos" : "/dashboard");
   }
 
   function submit(e: FormEvent<HTMLFormElement>) {

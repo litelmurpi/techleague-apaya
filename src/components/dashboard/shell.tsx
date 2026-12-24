@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Building2,
   CalendarClock,
   ChevronsUpDown,
   ClipboardCheck,
+  ClipboardList,
   Coffee,
   Database,
   LayoutDashboard,
@@ -34,24 +35,26 @@ import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
 import { refreshServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
+import { refreshOpenTasks, useOpenTasks } from "@/lib/staff-tasks";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (openDrafts: number) => number; badgeLabel?: string };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks"; badgeLabel?: string; forStaff?: boolean };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Kerja",
     items: [
       { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
-      { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket },
+      { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket, forStaff: true },
+      { href: "/dashboard/tasks", label: "Tugas", icon: ClipboardList, badge: "tasks", badgeLabel: "tugas terbuka", forStaff: true },
       { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
       {
         href: "/dashboard/approvals",
         label: "Persetujuan",
         icon: ClipboardCheck,
-        badge: (openDrafts) => openDrafts,
+        badge: "drafts",
         badgeLabel: "draf perlu tindakan",
       },
       { href: "/dashboard/promo", label: "Promo & Poster", icon: Megaphone },
@@ -69,7 +72,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const TASK_POLL_MS = 30_000;
+const ROLE_SIMULATION = "Peran demo. POS, Tugas, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -95,13 +99,26 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const { linked, known } = useServerDrafts(state ? activeWorkspace(state).presetKey : "");
   useAutomationScheduler(linked || !known);
   useThemeScope();
-  const openDrafts = useOpenDrafts();
+  const badges = { drafts: useOpenDrafts(), tasks: useOpenTasks().length };
   const role = state?.role;
   // Every page starts from the role of the session, which this reads along with its drafts; without one the simulated role stays.
   useEffect(() => {
     if (role) void refreshServerDrafts();
   }, [role]);
   const pathname = usePathname();
+  const router = useRouter();
+  // PRD: the owner starts on the dashboard and staff at the till. Other owner pages stay reachable and say they are locked.
+  useEffect(() => {
+    if (role === "STAFF" && pathname === "/dashboard") router.replace("/dashboard/pos");
+  }, [role, pathname, router]);
+  useEffect(() => {
+    if (!role) return;
+    void refreshOpenTasks();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshOpenTasks();
+    }, TASK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [role, pathname]);
   const [drawer, setDrawer] = useState(false);
   const [switcher, setSwitcher] = useState(false);
   const createRef = useRef<HTMLDialogElement>(null);
@@ -125,6 +142,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   // Chat HQ is its own full-screen workspace with its own rail (back to Ringkasan, Antrean, Reset).
   if (isChat) return <>{children}</>;
 
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => state.role === "OWNER" || i.forStaff) })).filter((g) => g.items.length > 0);
   const rail = (
     <nav aria-label="Navigasi dashboard" className="flex h-full flex-col gap-1 text-[var(--d-rail-ink)]">
       <div className="flex h-[var(--d-header-height)] items-center gap-2.5 px-4">
@@ -203,13 +221,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       </div>
 
       <div className="d-rail-scroll mt-3 flex-1 overflow-y-auto px-3">
-        {NAV.map((g) => (
+        {nav.map((g) => (
           <div key={g.group} className="mb-4">
             <p className="px-2 pb-1.5 text-[11.5px] font-medium text-[var(--d-rail-mute)]">{g.group}</p>
             <ul className="flex flex-col gap-0.5">
               {g.items.map((item) => {
                 const active = item === current;
-                const count = item.badge?.(openDrafts) ?? 0;
+                const count = item.badge ? badges[item.badge] : 0;
                 return (
                   <li key={item.href}>
                     <Link
