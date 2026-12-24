@@ -1,37 +1,54 @@
 import { useSyncExternalStore } from "react";
 import { ApiFailure, api } from "./api";
+import type { InboxItem } from "./inbox-view";
 import type { StaffTask } from "./staff-task-view";
 
-// The open tasks of the outlet, for the badge in the sidebar and to tell the page when there is something new.
+// The numbers in the sidebar. The page behind a badge watches it too, to know when there is something new.
 
 const NONE: readonly string[] = [];
-let open = NONE;
-let latest = 0;
-const listeners = new Set<() => void>();
 
-function set(ids: readonly string[]) {
-  if (ids.join() === open.join()) return;
-  open = ids;
-  listeners.forEach((l) => l());
-}
+function createBadge(load: () => Promise<string[]>) {
+  let ids = NONE;
+  let latest = 0;
+  const listeners = new Set<() => void>();
 
-/** Never throws: a badge is not worth an error message. */
-export async function refreshOpenTasks(): Promise<void> {
-  const run = ++latest;
-  try {
-    const { items } = await api<{ items: StaffTask[] }>("/api/tasks?status=OPEN");
-    if (run === latest) set(items.map((t) => t.id));
-  } catch (e) {
-    if (run === latest && e instanceof ApiFailure && e.status === 401) set(NONE);
+  function set(next: readonly string[]) {
+    if (next.join() === ids.join()) return;
+    ids = next;
+    listeners.forEach((l) => l());
   }
-}
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  return {
+    /** Never throws: a badge is not worth an error message. */
+    async refresh(): Promise<void> {
+      const run = ++latest;
+      try {
+        const next = await load();
+        if (run === latest) set(next);
+      } catch (e) {
+        if (run === latest && e instanceof ApiFailure && (e.status === 401 || e.status === 403)) set(NONE);
+      }
+    },
+    /** The ids behind the number. The array changes only when they do. */
+    useIds: () => useSyncExternalStore(subscribe, () => ids, () => NONE),
   };
 }
 
-/** The ids of the open tasks. The array changes only when the tasks do. */
-export const useOpenTasks = () => useSyncExternalStore(subscribe, () => open, () => NONE);
+const openTasks = createBadge(async () => (await api<{ items: StaffTask[] }>("/api/tasks?status=OPEN")).items.map((t) => t.id));
+const inboxNews = createBadge(async () => (await api<{ items: InboxItem[] }>("/api/inbox")).items.filter((i) => i.isNew).map((i) => i.id));
+
+export const refreshOpenTasks = openTasks.refresh;
+export const useOpenTasks = openTasks.useIds;
+export const refreshInboxNews = inboxNews.refresh;
+export const useInboxNews = inboxNews.useIds;
+
+export const refreshBadges = async () => {
+  await Promise.all([refreshOpenTasks(), refreshInboxNews()]);
+};
