@@ -4342,7 +4342,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Deduplicate POS/manual source; actual metrics computed by engine. Persist outcome linked to plan and previous decision; idempotent learning memory update via internal job/service.",
+        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. 409 SALES_CHANGED when source is POS and the till has recorded another number since; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4357,32 +4357,21 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "actual": {
-                          "$ref": "#/components/schemas/ActualMetrics"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/CampaignEvaluation"
                         },
-                        "varianceUnits": {
-                          "type": "integer"
-                        },
-                        "source": {
-                          "type": "string",
-                          "enum": [
-                            "POS",
-                            "MANUAL"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
                           ]
-                        },
-                        "resultRef": {
-                          "$ref": "#/components/schemas/SourceRef"
-                        },
-                        "outcomeRef": {
-                          "$ref": "#/components/schemas/SourceRef"
                         }
-                      },
-                      "required": [
-                        "actual",
-                        "varianceUnits",
-                        "source"
                       ]
                     },
                     "requestId": {
@@ -4448,57 +4437,34 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "version": {
-                        "$ref": "#/components/schemas/Version"
-                      },
-                      "source": {
-                        "type": "string",
-                        "enum": [
-                          "POS"
-                        ]
-                      },
-                      "period": {
-                        "$ref": "#/components/schemas/Period"
-                      }
-                    },
-                    "required": [
-                      "version",
-                      "source",
-                      "period"
-                    ]
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "POS",
+                      "MANUAL"
+                    ],
+                    "description": "POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes the till sales.",
+                    "default": "MANUAL"
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "version": {
-                        "$ref": "#/components/schemas/Version"
-                      },
-                      "source": {
-                        "type": "string",
-                        "enum": [
-                          "MANUAL"
-                        ]
-                      },
-                      "actualUnits": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "period": {
-                        "$ref": "#/components/schemas/Period"
-                      }
-                    },
-                    "required": [
-                      "version",
-                      "source",
-                      "actualUnits",
-                      "period"
-                    ]
+                  "actualUnitsSold": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Total units sold, including those sold through POS."
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 500
                   }
+                },
+                "required": [
+                  "actualUnitsSold"
                 ]
+              },
+              "example": {
+                "source": "MANUAL",
+                "actualUnitsSold": 40
               }
             }
           }
@@ -8192,6 +8158,35 @@
           },
           "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "posSales": {
+            "type": "object",
+            "description": "Committed POS sales that used this promo, counting only its own menu.",
+            "properties": {
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cogsIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "units",
+              "cogsIdr",
+              "transactions"
+            ]
+          },
+          "evaluations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignEvaluation"
+            },
+            "description": "Newest first."
           }
         },
         "required": [
@@ -8205,6 +8200,114 @@
           "status",
           "supersedesPlanId",
           "draftIds",
+          "createdAt",
+          "posSales",
+          "evaluations"
+        ]
+      },
+      "CampaignEvaluation": {
+        "type": "object",
+        "description": "Result of a promo against its target, computed by the engine. It does not change after it is stored.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "planId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "planVersion": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "POS",
+              "MANUAL"
+            ],
+            "description": "POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes the till sales."
+          },
+          "posUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Units the till had recorded when this was stored; part of actualUnitsSold."
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "actualUnitsSold": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total units sold."
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "hppIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "targetRevenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualRevenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "revenueVarianceIdr": {
+            "type": "integer"
+          },
+          "actualCogsIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualGrossProfitIdr": {
+            "type": "integer"
+          },
+          "targetGrossProfitIdr": {
+            "type": "integer"
+          },
+          "unitVariance": {
+            "type": "integer"
+          },
+          "achievementPct": {
+            "type": "number",
+            "minimum": 0
+          },
+          "isSynthetic": {
+            "type": "boolean"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "planId",
+          "planVersion",
+          "source",
+          "posUnits",
+          "targetQty",
+          "actualUnitsSold",
+          "priceIdr",
+          "hppIdr",
+          "targetRevenueIdr",
+          "actualRevenueIdr",
+          "revenueVarianceIdr",
+          "actualCogsIdr",
+          "actualGrossProfitIdr",
+          "targetGrossProfitIdr",
+          "unitVariance",
+          "achievementPct",
+          "isSynthetic",
+          "notes",
           "createdAt"
         ]
       }

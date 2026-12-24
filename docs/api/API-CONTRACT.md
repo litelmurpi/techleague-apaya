@@ -89,7 +89,7 @@ Common conventions:
 | GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
 | GET /api/drafts; GET /api/purchase-orders; GET /api/audit | cursor/status/filter | draft, PO or audit projection | Sandy; owner |
 | POST /api/drafts/[id]/approve; /reject; /revise | draft version, allowed revision inputs or reason, idempotency key | status; approve returns unique PO/audit ref; revise supersedes prior draft | Sandy; owner; revalidate sourceHash/TTL/budget/outlet |
-| POST /api/plans/[id]/evaluation | version, actual units source/period or POS reference, idempotency | actual metrics, variance, coverage | Sandy; owner; dedupe POS/manual |
+| POST /api/plans/[id]/evaluation | source POS or MANUAL, total units sold, idempotency (§2.10) | actual metrics, variance, source | Sandy; owner; dedupe POS/manual |
 | GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
 | GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
 | GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | schedule config / version; Trigger Now idempotency | schedule/status/jobs/nextDueAt | Sandy; owner; custom schedule/trigger P1 |
@@ -113,7 +113,7 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 | `POST /api/drafts/{id}/approve` | Body `{version}`: the `planVersion` of the draft on screen. Missing is 400; any other version is 409 `VERSION_CONFLICT` with `currentVersion`, also after the PO exists. One transaction: lock outlet row, lock draft row, check the version, return the existing PO if there is one, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) on TTL expiry or any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
 | `POST /api/drafts/{id}/reject` | Body `{version, reason}` (reason min 3 chars, version as above). Allowed from `PENDING`, `BLOCKED` or `STALE`. |
 | `POST /api/drafts/{id}/revise` | Body `{priceIdr?, targetQty?, supplierOverrides?}`; an empty body recalculates. See OpenAPI. 422 `MARGIN_FAIL` / `MISSING_DATA` change nothing. |
-| `POST /api/plans/{id}/evaluation` | Body `{actualUnitsSold, notes?}`. Plan must be `EXECUTED`, `READY` or `COMPLETED`. All figures come from `evaluateCampaign`; `isSynthetic` is true in demo workspaces. Response `data` includes `replayed`. |
+| `POST /api/plans/{id}/evaluation` | Body `{source?, actualUnitsSold, notes?}`, see §2.10. Plan must be `EXECUTED`, `READY` or `COMPLETED`. All figures come from `evaluateCampaign`; `isSynthetic` is true in demo workspaces. Response `data` includes `replayed`. |
 
 Decisions taken while building (please object if you disagree):
 - **Idempotency key:** the `Idempotency-Key` header wins; an `idempotencyKey` body field is accepted as a fallback. Keys are scoped per outlet. Reusing a key for a different draft is 409; replaying the same draft returns the original PO.
@@ -228,6 +228,21 @@ Proposed, needs agreement:
 - **Deployment:** a scheduler has to call the route; none is configured.
 
 **Not built:** daily and monthly report schedules, `/api/automations`, Inbox, staff tasks, and the Otomasi page, which is still the browser simulation.
+
+### 2.10. Implemented by Sandy (24 Des 2026): Evaluasi on the server
+
+Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/event-dispatcher-jobs`). Code: `src/server/evaluations.ts`, `/dashboard/evaluation`, migration `0006_evaluation_source`.
+
+- **`POST /api/plans/{id}/evaluation`:** body `{source, actualUnitsSold, notes?}` with `Idempotency-Key`. `actualUnitsSold` is always the total, so a sale is never counted twice.
+  - `POS`: the figure the owner saw. It must still equal what the till has recorded, otherwise 409 `SALES_CHANGED`.
+  - `MANUAL` (default): includes the till sales. Below them is 422 `BELOW_POS_SALES`. Both errors carry `details.posUnits`.
+- **Till sales of a promo:** committed sales with that `promoRef`, and in them only the promo's own menu. Voided sales do not count.
+- **HPP:** units the till recorded keep the HPP stored on their sale, so the figures match the dashboard. Other units cost the HPP of the plan, as in PRD §6. Both are equal while costs have not changed.
+- **`GET /api/plans`:** each plan adds `posSales: {units, cogsIdr, transactions}` and `evaluations`, newest first.
+- **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
+- **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
+
+Differs from the first proposal: no `version` (a revision is a new plan id) and no `period` (all sales of the promo count). For Azfa: please confirm the HPP rule. For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
