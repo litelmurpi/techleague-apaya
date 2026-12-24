@@ -224,6 +224,13 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const second = (await listDrafts(db, s.owner)).find((d) => d.id !== first.id)!;
     await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
     expect(await countPos(s.owner.outletId)).toBe(1);
+
+    // The same answer once both drafts have a PO; the key of the right draft still replays.
+    const own = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: 1 }, NOW);
+    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
+    await expectApiError(approveDraft(db, s.owner, first.id, { idempotencyKey: "second-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
+    const replay = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: 1 }, NOW);
+    expect(replay).toMatchObject({ replayed: true, po: { id: own.po.id } });
   });
 
   it("PO numbers count up within an outlet and day", async () => {
