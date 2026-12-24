@@ -47,7 +47,8 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
-import { loadServerDrafts, syncSession, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
+import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
+import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
 import { resetDemoSession } from "@/lib/demo-reset";
 import { PoDraftCard } from "./po-draft-card";
@@ -183,7 +184,7 @@ export function ChatWorkspace() {
 
     setRun(next);
     try {
-      const session = await syncSession(role);
+      const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
       const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: turn.body });
       // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
@@ -208,7 +209,7 @@ export function ChatWorkspace() {
 
   async function startDemo(turn: Turn) {
     try {
-      await api("/api/demo", { body: { presetKey: ws.presetKey } });
+      await startDemoSession({ presetKey: ws.presetKey });
     } catch (e) {
       return actions.notifyError(messageOf(e));
     }

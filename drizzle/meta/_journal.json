@@ -19,8 +19,15 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1798056761759,
-      "tag": "0002_plan_budget",
+      "when": 1798104442590,
+      "tag": "0002_idempotency_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798104821545,
+      "tag": "0003_plan_budget",
       "breakpoints": true
     }
   ]

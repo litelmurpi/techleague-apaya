@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers, poDrafts } from "@/db/schema";
+import { catalogOffers, poDrafts, promoPlans } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
@@ -85,7 +85,7 @@ describe("HTTP layer", () => {
     expect((await h.draftsList(req("/api/drafts", { cookie: staffCookie }))).status).toBe(403);
     expect((await h.auditList(req("/api/audit", { cookie: staffCookie }))).status).toBe(403);
     const approve = await h.draftApprove(
-      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie: staffCookie, headers: { "idempotency-key": "x" } }),
+      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie: staffCookie, headers: { "idempotency-key": "x" }, body: { version: 1 } }),
       { id: draftId }
     );
     expect(approve.status).toBe(403);
@@ -95,7 +95,7 @@ describe("HTTP layer", () => {
   it("AT-06/AT-10 over HTTP: the retry returns the same PO flagged as replayed, and it is still there on the next read", async () => {
     const { cookie, draftId } = await startDemo();
     const approve = (key: string) =>
-      h.draftApprove(req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": key } }), {
+      h.draftApprove(req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": key }, body: { version: 1 } }), {
         id: draftId,
       });
 
@@ -122,10 +122,22 @@ describe("HTTP layer", () => {
     expect((await json(missing)).error.fieldErrors).toHaveProperty("idempotencyKey");
 
     const viaBody = await h.draftApprove(
-      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, body: { idempotencyKey: "from-body" } }),
+      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, body: { idempotencyKey: "from-body", version: 1 } }),
       { id: draftId }
     );
     expect(viaBody.status).toBe(200);
+  });
+
+  it("passes the draft version on: none is 400, a wrong one is 409 with the current version and no PO", async () => {
+    const { cookie, draftId } = await startDemo();
+    const approve = (body: unknown) =>
+      h.draftApprove(req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k" }, body }), { id: draftId });
+    expect((await approve({})).status).toBe(400);
+    const wrong = await approve({ version: 999 });
+    expect(wrong.status).toBe(409);
+    expect((await json(wrong)).error).toMatchObject({ code: "VERSION_CONFLICT", currentVersion: 1 });
+    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
+    expect((await approve({ version: 1 })).status).toBe(200);
   });
 
   it("returns 409 STALE with the diff when the data moved, and 404 for malformed ids", async () => {
@@ -133,7 +145,7 @@ describe("HTTP layer", () => {
     const { outlets } = await import("@/db/schema");
     await db.update(outlets).set({ spendingLimitIdr: 900_000 }).where(eq(outlets.id, actor.outletId));
     const res = await h.draftApprove(
-      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k" } }),
+      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k" }, body: { version: 1 } }),
       { id: draftId }
     );
     expect(res.status).toBe(409);
@@ -142,7 +154,7 @@ describe("HTTP layer", () => {
     expect(body.error.details.diff.join(" ")).toContain("Batas belanja");
 
     const bad = await h.draftApprove(
-      req("/api/drafts/not-a-uuid/approve", { method: "POST", cookie, headers: { "idempotency-key": "k" } }),
+      req("/api/drafts/not-a-uuid/approve", { method: "POST", cookie, headers: { "idempotency-key": "k" }, body: { version: 1 } }),
       { id: "not-a-uuid" }
     );
     expect(bad.status).toBe(404);
@@ -160,7 +172,7 @@ describe("HTTP layer", () => {
     const drafts = (await json(await h.draftsList(req("/api/drafts", { cookie })))).data.items;
     const open = drafts.find((d: { status: string }) => d.status === "PENDING");
     const rejected = await h.draftReject(
-      req(`/api/drafts/${open.id}/reject`, { method: "POST", cookie, body: { reason: "Ganti rencana" } }),
+      req(`/api/drafts/${open.id}/reject`, { method: "POST", cookie, body: { reason: "Ganti rencana", version: 2 } }),
       { id: open.id }
     );
     expect(rejected.status).toBe(200);
@@ -173,7 +185,8 @@ describe("HTTP layer", () => {
     const cookie = cookieOf(demo);
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
     const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
-    const create = (body: unknown, as = cookie) => h.planCreate(req("/api/plans", { method: "POST", cookie: as, body }));
+    const create = (body: unknown, as = cookie, key: string = crypto.randomUUID()) =>
+      h.planCreate(req("/api/plans", { method: "POST", cookie: as, headers: { "idempotency-key": key }, body }));
 
     const created = await create({ offerId, targetQty: 50, priceIdr: 22_000 });
     expect(created.status).toBe(201);
@@ -233,6 +246,38 @@ describe("HTTP layer", () => {
     expect((await h.plansList(req("/api/plans", { cookie: staff }))).status).toBe(403);
   });
 
+  it("retrying POST /api/plans with the same key returns the first plan, also when stock was enough or the draft has moved on", async () => {
+    const cookie = cookieOf(await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } })));
+    const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
+    const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
+    const create = (targetQty: number, key: string) =>
+      h.planCreate(req("/api/plans", { method: "POST", cookie, headers: { "idempotency-key": key }, body: { offerId, targetQty, priceIdr: 22_000 } }));
+    const stored = async () => (await db.select({ id: promoPlans.id }).from(promoPlans).where(eq(promoPlans.offerId, offerId))).length;
+
+    const [a, b] = await Promise.all([create(5, "ready"), create(5, "ready")]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    const [first, second] = [(await json(a)).data, (await json(b)).data];
+    expect(first.planStatus).toBe("READY");
+    expect(second.planId).toBe(first.planId);
+    expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    expect(await stored()).toBe(1);
+
+    const conflict = await create(6, "ready");
+    expect(conflict.status).toBe(409);
+    expect((await json(conflict)).error.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    const draft = (await json(await create(50, "draft"))).data;
+    const id = draft.draftIds[0];
+    expect((await h.draftReject(req(`/api/drafts/${id}/reject`, { method: "POST", cookie, body: { reason: "Tunda dulu", version: 1 } }), { id })).status).toBe(200);
+    expect((await json(await create(50, "draft"))).data).toMatchObject({ planId: draft.planId, draftIds: draft.draftIds, replayed: true });
+    expect(await stored()).toBe(2);
+    expect((await h.planCreate(req("/api/plans", { method: "POST", cookie, body: { offerId, targetQty: 5, priceIdr: 22_000 } }))).status).toBe(400);
+
+    // A refused plan stores no answer, so the corrected request may use the same key.
+    expect((await h.planCreate(req("/api/plans", { method: "POST", cookie, headers: { "idempotency-key": "fix" }, body: { offerId, targetQty: 5, priceIdr: 10_000 } }))).status).toBe(422);
+    expect((await create(5, "fix")).status).toBe(201);
+  });
+
   it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
     const { cookie, draftId } = await startDemo();
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string; priceIdr: number }[];
@@ -261,7 +306,7 @@ describe("HTTP layer", () => {
 
   it("AT-16 over HTTP: 40 of 50 sold -> Rp880.000 revenue, Rp380.000 gross profit, labelled synthetic", async () => {
     const { cookie, planId, draftId } = await startDemo();
-    await h.draftApprove(req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "po" } }), {
+    await h.draftApprove(req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "po" }, body: { version: 1 } }), {
       id: draftId,
     });
     const res = await h.planEvaluation(
@@ -286,6 +331,7 @@ describe("HTTP layer", () => {
         method: "POST",
         cookie,
         headers: { "idempotency-key": "k", origin: "https://evil.example" },
+        body: { version: 1 },
       }),
       { id: draftId }
     );
@@ -294,7 +340,7 @@ describe("HTTP layer", () => {
     expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
 
     const same = await h.draftApprove(
-      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k", origin: BASE } }),
+      req(`/api/drafts/${draftId}/approve`, { method: "POST", cookie, headers: { "idempotency-key": "k", origin: BASE }, body: { version: 1 } }),
       { id: draftId }
     );
     expect(same.status).toBe(200);

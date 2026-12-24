@@ -34,7 +34,7 @@ describe("Chat HQ on the server", () => {
     expect(card(reply, "poster")!.posterId).toBe(reply.plan!.posterId);
     expect(await listPurchaseOrders(db, actor)).toHaveLength(0);
 
-    await approveDraft(db, actor, draft.id, { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
     expect(await listPurchaseOrders(db, actor)).toHaveLength(1);
     expect((await listPlans(db, actor))[0]).toMatchObject({ id: reply.plan!.id, status: "EXECUTED", draftIds: [draft.id] });
   });
@@ -79,7 +79,7 @@ describe("Chat HQ on the server", () => {
     const plans = await listPlans(db, actor);
     expect(plans.find((p) => p.id === second.plan!.id)).toMatchObject({ version: 2, supersedesPlanId: first.plan!.id });
     // A different menu keeps its own draft; an approved plan is never closed by a new one.
-    await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
     await say(actor, "Siapkan 45 Paket Wisuda harga Rp22.000.");
     expect((await listPlans(db, actor)).find((p) => p.id === second.plan!.id)!.status).toBe("EXECUTED");
   });
@@ -110,7 +110,7 @@ describe("Chat HQ on the server", () => {
     await expect(say(staff, "Siapkan 50 Paket Wisuda harga Rp22.000.")).rejects.toMatchObject({ status: 403 });
     await expect(listPlans(db, staff)).rejects.toMatchObject({ status: 403 });
     expect(await listPlans(db, actor)).toHaveLength(0);
-    expect((await listAudit(db, actor)).map((a) => a.action)).toEqual(expect.arrayContaining(["GUARDRAIL_BLOCKED", "HQ_CHAT_DENIED"]));
+    expect((await listAudit(db, actor)).items.map((a) => a.action)).toEqual(expect.arrayContaining(["GUARDRAIL_BLOCKED", "HQ_CHAT_DENIED"]));
   });
 
   it("remembers stored plans for follow-ups, and a rejected one is not reused", async () => {
@@ -124,7 +124,7 @@ describe("Chat HQ on the server", () => {
 
     const other = await owner();
     const stored = await say(other, "Siapkan 50 Paket Wisuda harga Rp22.000.");
-    await rejectDraft(db, other, stored.plan!.draftIds[0], { reason: "terlalu mahal" }, NOW);
+    await rejectDraft(db, other, stored.plan!.draftIds[0], { reason: "terlalu mahal", version: 1 }, NOW);
     expect(card(await say(other, "Berapa margin Paket Wisuda?"), "margin")).toBeUndefined();
   });
 

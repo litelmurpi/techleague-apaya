@@ -1,13 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { ApiFailure, api } from "./api";
 import type { ServerPlan } from "./server-plans";
+import { currentSession, type Session } from "./session-role";
 import type { DraftStatus } from "./umkm-engine";
-import type { PoDraft, Role } from "./workspace-model";
+import type { PoDraft } from "./workspace-model";
 import { actions } from "./workspace-store";
 
 // The PO drafts stored on the server, shared by Chat HQ, Ringkasan, Persetujuan and the sidebar badge.
-
-export type Session = { actor: { role: Role }; isDemo: boolean; workspace: { presetKey: string | null }; outlet: { name: string } };
 
 export type ServerDraft = Pick<PoDraft, "id" | "planId" | "planVersion" | "offerName" | "supplierName" | "totalIdr" | "planTotalIdr" | "spendingLimitIdr" | "blockReasons" | "staleDiff" | "poNumber"> & {
   status: DraftStatus;
@@ -34,12 +33,6 @@ function set(next: State) {
   listeners.forEach((l) => l());
 }
 
-/** The demo role switch in the sidebar also moves the server session, so permissions are the real ones. */
-export async function syncSession(role: Role): Promise<Session> {
-  const session = await api<Session>("/api/session");
-  return session.isDemo && session.actor.role !== role ? api<Session>("/api/demo/role", { body: { role } }) : session;
-}
-
 /** Reads drafts and plans for this session and brings the plans into the matching browser workspace. */
 export async function loadServerDrafts(session: Session): Promise<ServerDraft[]> {
   const run = ++latest;
@@ -62,9 +55,9 @@ export async function loadServerDrafts(session: Session): Promise<ServerDraft[]>
 }
 
 /** Best effort: signed out simply means no drafts, and a failed refresh keeps what is on screen. */
-export async function refreshServerDrafts(role: Role): Promise<void> {
+export async function refreshServerDrafts(): Promise<void> {
   try {
-    await loadServerDrafts(await syncSession(role));
+    await loadServerDrafts(await currentSession());
   } catch (e) {
     if (e instanceof ApiFailure && e.status === 401) set({ presetKey: null, drafts: [] });
   }
