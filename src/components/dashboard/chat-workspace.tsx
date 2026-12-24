@@ -185,6 +185,7 @@ export function ChatWorkspace() {
     if (presetKey === "custom") return simulate();
 
     setRun(next);
+    actions.dismissNotice(); // an error from the previous try no longer applies
     try {
       const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
