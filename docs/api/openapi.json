@@ -1735,6 +1735,121 @@
         }
       }
     },
+    "/api/pos/promos": {
+      "get": {
+        "operationId": "list_pos_promos",
+        "summary": "Promos the till may charge",
+        "tags": [
+          "Business data"
+        ],
+        "description": "Plans that are READY or EXECUTED, newest first, for the promo choice at checkout. Same fields for both roles: no HPP or margin. Send planId as promoRef in POST /api/pos/sales.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "planId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "version": {
+                                "$ref": "#/components/schemas/Version"
+                              },
+                              "offerId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "offerName": {
+                                "type": "string"
+                              },
+                              "priceIdr": {
+                                "$ref": "#/components/schemas/Idr"
+                              },
+                              "targetQty": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "maxQty": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Units current stock covers."
+                              }
+                            },
+                            "required": [
+                              "planId",
+                              "version",
+                              "offerId",
+                              "offerName",
+                              "priceIdr",
+                              "targetQty",
+                              "maxQty"
+                            ]
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/api/pos/sales": {
       "get": {
         "operationId": "list_sales",
