@@ -206,8 +206,8 @@ Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-
 
 - **OWNER only.** STAFF gets 403 and an audit row `*_DENIED`, and cannot read quotes, policy or cost.
 - **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0004_data_usaha_versions`.
-- **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08).
-- **Inactive menu items** leave the POS and Chat HQ, and a new plan for one is 409 `OFFER_INACTIVE`. Open drafts for it can still be decided.
+- **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08). Changes are compared on the stored values, to four decimals.
+- **Inactive menu items** leave the POS and Chat HQ, and a new plan or a revision for one is 409 `OFFER_INACTIVE`. Its open drafts are reported `STALE` and cannot be approved; rejecting still works.
 - **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.
 - **Not built:** deleting rows (deactivate instead), renaming an ingredient in the page (the API can), stock thresholds and `enabledTriggers` (Azfa), a custom business on the server.
 

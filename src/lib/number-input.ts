@@ -9,5 +9,8 @@ export function parseNumber(value: unknown): number | null {
   return /^\d+([.,]\d+)?$/.test(s) ? Number(s.replace(",", ".")) : NaN;
 }
 
+/** A quantity as it is stored, in its base unit. `formatQty` drops digits ("1,25 kg" for 1.255 g), which would hide a small edit. */
+export const exactQty = (qty: number, unit: string) => `${qty.toLocaleString("id-ID", { maximumFractionDigits: 4 })} ${unit}`;
+
 /** The form `parseNumber` reads back as the same number. */
 export const showNumber = (value: number | null | undefined) => (value === null || value === undefined ? "" : String(value).replace(".", ","));

@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Boxes, Calculator, Lock, Package, Pencil, Plus, Save, Scale, Trash2, Truck, X } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import { fetchBusinessData, type BusinessData, type ItemRow, type OfferRow, type QuoteRow } from "@/lib/business-data";
-import { parseNumber, showNumber } from "@/lib/number-input";
+import { exactQty, parseNumber, showNumber } from "@/lib/number-input";
 import { loadServerDrafts } from "@/lib/server-drafts";
 import type { Session } from "@/lib/session-role";
 import { calculateOfferHpp, evaluateMargin, formatPct, formatQty, formatRupiah, normalizeQty, type BaseUnit, type InventoryItem, type ItemKind, type Policy, type SupplierQuote } from "@/lib/umkm-engine";
@@ -239,7 +239,7 @@ function Offers({ data, ops, onServer, busy }: Source) {
                     {o.components
                       .map((c) => {
                         const it = data.items.find((i) => i.id === c.itemId);
-                        return it ? `${it.name} ${formatQty(c.qty * (c.unit === "L" || c.unit === "kg" ? 1000 : 1), it.baseUnit)}` : c.itemId;
+                        return it ? `${it.name} ${exactQty(c.qty * (c.unit === "L" || c.unit === "kg" ? 1000 : 1), it.baseUnit)}` : c.itemId;
                       })
                       .join(" · ")}
                   </p>

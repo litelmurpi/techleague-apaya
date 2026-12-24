@@ -4,7 +4,7 @@ import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
 import { catalogOffers, inventoryItems, supplierQuotes } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { approveDraft, createPromoPlan, listAudit, listDrafts } from "./approvals";
+import { approveDraft, createPromoPlan, listAudit, listDrafts, listPurchaseOrders, reviseDraft } from "./approvals";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { runHqChat } from "./hq-chat";
@@ -126,6 +126,41 @@ describe("Data Usaha: menu", () => {
     await expect(createPromoPlan(db, actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000, idempotencyKey: "p" }, NOW)).rejects.toMatchObject(code("OFFER_INACTIVE", 409));
   });
 
+  it("deactivating a menu item makes its open draft STALE, and approving it creates no PO", async () => {
+    const actor = await owner();
+    await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    const [draft] = await listDrafts(db, actor, {}, NOW);
+    expect(draft.status).toBe("PENDING");
+    const wisuda = await offer(actor, "Paket Wisuda");
+    const off = await updateOffer(db, actor, { id: wisuda.id, version: wisuda.version, active: false }, NOW);
+    expect((await listDrafts(db, actor, {}, NOW))[0]).toMatchObject({ status: "STALE", staleDiff: ["Paket Wisuda sedang nonaktif"] });
+
+    // Active again before anyone tried to approve: nothing the draft was computed from has changed.
+    const on = await updateOffer(db, actor, { id: wisuda.id, version: off.version, active: true }, NOW);
+    expect((await listDrafts(db, actor, {}, NOW))[0]).toMatchObject({ status: "PENDING", staleDiff: [] });
+
+    await updateOffer(db, actor, { id: wisuda.id, version: on.version, active: false }, NOW);
+    await expect(approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW)).rejects.toMatchObject(code("STALE", 409));
+    await expect(reviseDraft(db, actor, draft.id, {}, NOW)).rejects.toMatchObject(code("OFFER_INACTIVE", 409));
+    expect(await listPurchaseOrders(db, actor)).toHaveLength(0);
+  });
+
+  it("saves the smallest recipe change the database can hold, and nothing when only the order differs", async () => {
+    const actor = await owner();
+    const wisuda = await offer(actor, "Paket Wisuda");
+    const withOat = (qty: number) => wisuda.components.map((c) => ({ itemId: c.itemId, qty: c.name === "Susu Oat" ? qty : c.qty, unit: c.unit }));
+    let version = wisuda.version;
+    for (const qty of [300.001, 300.002, 1_250, 1_255]) {
+      const saved = await updateOffer(db, actor, { id: wisuda.id, version, components: withOat(qty) }, NOW);
+      expect(saved.version).toBe(++version);
+      expect(saved.components.find((c) => c.name === "Susu Oat")!.qty).toBe(qty);
+    }
+    const log = async () => (await listAudit(db, actor)).items.filter((a) => a.action === "OFFER_UPDATED");
+    expect(JSON.stringify((await log())[0].payload)).toMatch(/Susu Oat 1\.250 ml.*Susu Oat 1\.255 ml/);
+    expect((await updateOffer(db, actor, { id: wisuda.id, version, components: withOat(1_255).reverse() }, NOW)).version).toBe(version);
+    expect(await log()).toHaveLength(4);
+  });
+
   it("refuses unusable recipes and another outlet's ingredients", async () => {
     const actor = await owner();
     const other = await owner();
@@ -160,6 +195,17 @@ describe("Data Usaha: quotes, policy and drafts", () => {
     }
     const plan = await createPromoPlan(db, actor, { ...input, targetQty: 6, idempotencyKey: "p2" }, NOW);
     expect((await listDrafts(db, actor, {}, NOW)).find((d) => plan.draftIds.includes(d.id))).toMatchObject({ status: "PENDING", supplierName: "KopiSupply", totalIdr: 45_000 });
+  });
+
+  it("saves a small change in pack size", async () => {
+    const actor = await owner();
+    const q = await quote(actor, "FreshDairy", "Susu Oat");
+    let version = q.version;
+    for (const packQty of [1_250, 1_255, 1_255.0001]) {
+      expect(await updateQuote(db, actor, { id: q.id, version, packQty }, NOW)).toMatchObject({ packQty, version: ++version });
+    }
+    expect((await updateQuote(db, actor, { id: q.id, version, packQty: 1_255.0001 }, NOW)).version).toBe(version);
+    expect((await listAudit(db, actor)).items.find((a) => a.action === "QUOTE_UPDATED")!.payload).toMatchObject({ changes: ["isi 1.255 ml → 1.255,0001 ml"] });
   });
 
   it("AT-08: every kind of edit makes an open draft STALE and blocks its approval", async () => {

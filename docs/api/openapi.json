@@ -783,7 +783,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "OWNER only; a STAFF attempt is 403 and audited. Send only the fields to change; `components` replaces the whole recipe. Past sales keep their own price, HPP and recipe. An inactive item leaves the POS and Chat HQ. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Send only the fields to change; `components` replaces the whole recipe. Past sales keep their own price, HPP and recipe. An inactive item leaves the POS and Chat HQ, and its open drafts turn STALE and cannot be approved. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"

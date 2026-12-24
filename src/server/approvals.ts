@@ -55,6 +55,8 @@ function stalenessOf(
   if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
   const offer = plan?.offerId ? data.offers.find((o) => o.id === plan.offerId) : undefined;
   if (!plan || !offer) return [...diff, "Paket tidak ada lagi di katalog"];
+  // Nobody can sell it, so its ingredients must not be bought. The hash does not cover this.
+  if (!offer.isActive) diff.push(`${offer.name} sedang nonaktif`);
   const current = buildSourceSnapshot(offer, data.items, data.quotes, effectivePolicy(data, plan.budgetIdr));
   if (hashSnapshot(current) !== draft.sourceDataHash) {
     diff.push(...diffSnapshots(draft.sourceSnapshotJson as SourceSnapshot, current));

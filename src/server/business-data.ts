@@ -1,7 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
 import { catalogOffers, inventoryItems, inventorySnapshots, offerComponents, outlets, supplierQuotes } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
-import { formatPct, formatQty, formatRupiah, normalizeQty, type BaseUnit, type InputUnit, type ItemKind } from "@/lib/umkm-engine";
+import { exactQty } from "@/lib/number-input";
+import { formatPct, formatRupiah, normalizeQty, type BaseUnit, type InputUnit, type ItemKind } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { listCatalog } from "./pos";
@@ -98,9 +99,9 @@ function assertUnique(rows: { id: string; name: string }[], name: string, selfId
   }
 }
 
-/** Lists what really changed as "label lama → baru", so an unchanged save writes nothing. */
-function changesOf(pairs: [label: string, before: string, after: string][]): string[] {
-  return pairs.filter(([, before, after]) => before !== after).map(([label, before, after]) => `${label} ${before} → ${after}`);
+/** Lists what really changed as "label lama → baru", so an unchanged save writes nothing. The texts must show every stored digit. */
+function changesOf(pairs: [label: string, before: string, after: string, changed?: boolean][]): string[] {
+  return pairs.filter(([, before, after, changed = before !== after]) => changed).map(([label, before, after]) => `${label} ${before} → ${after}`);
 }
 
 const yesNo = (v: boolean) => (v ? "ya" : "tidak");
@@ -204,8 +205,12 @@ function parseRecipe(raw: unknown, items: (typeof inventoryItems.$inferSelect)[]
 const recipeText = (recipe: Recipe) =>
   [...recipe]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((r) => `${r.name} ${formatQty(r.qty, r.unit)}`)
+    .map((r) => `${r.name} ${exactQty(r.qty, r.unit)}`)
     .join(" + ");
+
+/** Same ingredients in the same stored quantities; the order does not matter. */
+const sameRecipe = (a: Recipe, b: Recipe) =>
+  a.length === b.length && a.every((x) => b.some((y) => y.itemId === x.itemId && y.unit === x.unit && y.qty === x.qty));
 
 const readOffer = async (tx: Tx, actor: ActorScope, offerId: string) => (await listCatalog(tx, actor, { includeInactive: true })).items.find((o) => o.id === offerId)!;
 
@@ -256,13 +261,13 @@ export async function updateOffer(db: Database, actor: ActorScope, body: Body, n
       recipe: has(body, "components") ? parseRecipe(body.components, await itemsOf(tx, actor)) : current,
     };
     assertUnique(rows, after.name, row.id);
-    const recipeChanged = recipeText(current) !== recipeText(after.recipe);
+    const recipeChanged = !sameRecipe(current, after.recipe);
     const changes = changesOf([
       ["nama", row.name, after.name],
       ["harga", rupiahText(row.priceIdr, "belum diisi"), rupiahText(after.price, "belum diisi")],
       ["paket", yesNo(row.isBundle), yesNo(after.isBundle)],
       ["aktif", yesNo(row.isActive), yesNo(after.active)],
-      ["resep", recipeText(current), recipeText(after.recipe)],
+      ["resep", recipeText(current), recipeText(after.recipe), recipeChanged],
     ]);
     if (changes.length) {
       await tx
@@ -400,7 +405,7 @@ export async function updateQuote(db: Database, actor: ActorScope, body: Body, n
     const unit = row.unit as BaseUnit;
     const changes = changesOf([
       ["supplier", q.supplierName, next.supplier],
-      ["isi", formatQty(Number(q.packSizeBaseUnit), unit), formatQty(next.pack, unit)],
+      ["isi", exactQty(Number(q.packSizeBaseUnit), unit), exactQty(next.pack, unit), next.pack !== Number(q.packSizeBaseUnit)],
       ["label", q.packUnitLabel, next.label],
       ["harga", formatRupiah(q.pricePerPackIdr), formatRupiah(next.price)],
       ["MOQ", String(q.moqPacks), String(next.moq)],
