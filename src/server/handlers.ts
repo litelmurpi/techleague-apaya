@@ -175,6 +175,7 @@ export function createHandlers(
       const { replayed, evaluation } = await recordEvaluation(db, actor, ctx!.id, {
         source: body.source,
         actualUnitsSold: body.actualUnitsSold,
+        posRef: body.posRef,
         idempotencyKey: idempotencyKeyOf(request, body),
         notes: body.notes,
       });

@@ -233,12 +233,12 @@ Proposed, needs agreement:
 
 Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/event-dispatcher-jobs`). Code: `src/server/evaluations.ts`, `/dashboard/evaluation`, migration `0006_evaluation_source`.
 
-- **`POST /api/plans/{id}/evaluation`:** body `{source, actualUnitsSold, notes?}` with `Idempotency-Key`. `actualUnitsSold` is always the total, so a sale is never counted twice.
-  - `POS`: the figure the owner saw. It must still equal what the till has recorded, otherwise 409 `SALES_CHANGED`.
+- **`POST /api/plans/{id}/evaluation`:** body `{source, actualUnitsSold, posRef, notes?}` with `Idempotency-Key`. `posRef` is the `posSales.ref` the owner reviewed (left out: no till sales). If the sales on record are no longer exactly those, also with the same number of units, it is 409 `SALES_CHANGED` and nothing is stored. `actualUnitsSold` is always the total, so a sale is never counted twice.
+  - `POS`: the figure the owner saw. It must equal what the till has recorded.
   - `MANUAL` (default): includes the till sales. Below them is 422 `BELOW_POS_SALES`. Both errors carry `details.posUnits`.
 - **Till sales of a promo:** committed sales with that `promoRef`, and in them only the promo's own menu. Voided sales do not count.
 - **HPP:** units the till recorded keep the HPP stored on their sale, so the figures match the dashboard. Other units cost the HPP of the plan, as in PRD §6. Both are equal while costs have not changed.
-- **`GET /api/plans`:** each plan adds `posSales: {units, cogsIdr, transactions}` and `evaluations`, newest first.
+- **`GET /api/plans`:** each plan adds `posSales: {units, cogsIdr, transactions, ref}` and `evaluations`, newest first.
 - **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
 - **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
 

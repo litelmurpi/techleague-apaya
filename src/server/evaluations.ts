@@ -25,8 +25,9 @@ export type EvaluationView = CampaignEvaluation & {
 const EVALUABLE = ["EXECUTED", "READY", "COMPLETED"];
 const MAX_REVENUE_IDR = 2_000_000_000; // integer column limit
 
-export type PromoSales = { units: number; cogsIdr: number; transactions: number };
-export const NO_SALES: PromoSales = { units: 0, cogsIdr: 0, transactions: 0 };
+/** `ref` names exactly these sales. It changes with every sale or void, also when the totals happen to stay the same. */
+export type PromoSales = { units: number; cogsIdr: number; transactions: number; ref: string };
+export const NO_SALES: PromoSales = { units: 0, cogsIdr: 0, transactions: 0, ref: "none" };
 
 /** What the till sold under each promo: committed sales that carry the plan, and in them only the promo's own menu. */
 export async function promoSales(ex: Executor, outletId: string): Promise<Map<string, PromoSales>> {
@@ -36,6 +37,8 @@ export async function promoSales(ex: Executor, outletId: string): Promise<Map<st
       units: sql`sum(${saleLines.qty})`.mapWith(Number),
       cogsIdr: sql`sum(${saleLines.unitHppIdr}::bigint * ${saleLines.qty})`.mapWith(Number),
       transactions: sql`count(distinct ${sales.id})`.mapWith(Number),
+      // The lines of a sale never change after it is stored, so the ids are enough.
+      ref: sql<string>`md5(string_agg(distinct ${sales.id}::text, ',' order by ${sales.id}::text))`,
     })
     .from(sales)
     .innerJoin(promoPlans, eq(promoPlans.id, sales.promoPlanId))
@@ -63,14 +66,15 @@ export const toEvaluationView = (plan: typeof promoPlans.$inferSelect, row: type
 /**
  * Post-promo evaluation (AT-16). Every figure is computed here by the deterministic engine from the
  * approved price and HPP stored on the plan and the HPP of the till sales; the model only reads the result afterwards.
- * `actualUnitsSold` is always the total, so till sales and a manual figure are never added up. With source POS it is
- * the number the owner saw, and it must still be what the till has recorded.
+ * `actualUnitsSold` is always the total, so till sales and a manual figure are never added up. `posRef` names the
+ * till sales the owner reviewed (left out: none), and those must still be the ones on record: a void and a new sale
+ * can keep the number of units and change the HPP.
  */
 export async function recordEvaluation(
   db: Database,
   actor: ActorScope,
   planId: string,
-  input: { source?: unknown; actualUnitsSold: unknown; idempotencyKey: unknown; notes?: unknown }
+  input: { source?: unknown; actualUnitsSold: unknown; posRef?: unknown; idempotencyKey: unknown; notes?: unknown }
 ): Promise<{ replayed: boolean; evaluation: EvaluationView }> {
   if (actor.role !== "OWNER") {
     await writeAudit(db, {
@@ -126,8 +130,9 @@ export async function recordEvaluation(
 
     // Sales take the same outlet lock, so this count cannot change before the evaluation is stored.
     const recorded = (await promoSales(tx, actor.outletId)).get(plan.id) ?? NO_SALES;
-    if (chosen === "POS" && actualUnitsSold !== recorded.units) {
-      throw new ApiError(409, "SALES_CHANGED", `Catatan kasir sekarang ${recorded.units} paket. Periksa lagi sebelum menyimpan.`, { details: { posUnits: recorded.units } });
+    if ((input.posRef ?? NO_SALES.ref) !== recorded.ref || (chosen === "POS" && actualUnitsSold !== recorded.units)) {
+      const now = recorded.units ? `${recorded.units} paket dengan HPP ${formatRupiah(recorded.cogsIdr)}` : "0 paket";
+      throw new ApiError(409, "SALES_CHANGED", `Catatan kasir sudah berubah, sekarang ${now}. Periksa angka terbaru sebelum menyimpan.`, { details: { posUnits: recorded.units } });
     }
     if (actualUnitsSold < recorded.units) {
       throw new ApiError(422, "BELOW_POS_SALES", `Kasir sudah mencatat ${recorded.units} paket untuk promo ini, jadi totalnya tidak bisa lebih kecil. Batalkan transaksinya di POS kalau salah.`, {

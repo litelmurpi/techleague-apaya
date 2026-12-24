@@ -4342,7 +4342,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. 409 SALES_CHANGED when source is POS and the till has recorded another number since; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server.",
+        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. posRef names the till sales the owner reviewed (posSales.ref of the plan; left out: none). 409 SALES_CHANGED when the sales on record are no longer exactly those; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4456,6 +4456,10 @@
                   "notes": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "posRef": {
+                    "type": "string",
+                    "description": "posSales.ref of the plan as reviewed. Left out means that the till had no sales of this promo."
                   }
                 },
                 "required": [
@@ -8173,12 +8177,17 @@
               "transactions": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "ref": {
+                "type": "string",
+                "description": "Names exactly these sales; send it back as posRef. Changes with every sale or void."
               }
             },
             "required": [
               "units",
               "cogsIdr",
-              "transactions"
+              "transactions",
+              "ref"
             ]
           },
           "evaluations": {
