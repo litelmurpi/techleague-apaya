@@ -9,7 +9,7 @@ import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from
 import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
-import { createSale, listCatalog, listSales, voidSale } from "./pos";
+import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
 
@@ -138,6 +138,8 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     }),
 
     catalogList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listCatalog(db, actor), rid)),
+
+    promosList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listPromos(db, actor), rid)),
 
     salesList: authed({ write: false }, async ({ request, db, rid, actor }) => {
       const limit = Number(new URL(request.url).searchParams.get("limit") ?? 50);

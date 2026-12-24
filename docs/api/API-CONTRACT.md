@@ -135,12 +135,14 @@ Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon
 | `GET /api/catalog` | Active menu with price, recipe quantities, `maxQty` and `unavailableReason`. No cost, same for both roles. |
 | `GET /api/pos/sales`, `GET /api/inventory/movements` | **New.** Recent sales and the stock ledger, newest first. No HPP or cost. |
 | `POST /api/pos/sales` | OWNER or STAFF. In one transaction: lock outlet row, replay check, read price/recipe/cost, write sale, line snapshots (price, HPP, recipe, offer version), stock movements, audit and outbox event. 409 `INSUFFICIENT_STOCK` / `PRICE_CHANGED` / `IDEMPOTENCY_CONFLICT`, 422 `MISSING_DATA` / `STOCK_UNKNOWN` write nothing. |
+| `GET /api/pos/promos` | **New.** OWNER or STAFF. Plans the till may charge (`READY` or `EXECUTED`) with promo price, target and `maxQty`; no HPP or margin. The till sends the chosen `planId` as `promoRef`, so the sale counts towards that promo. |
 | `POST /api/pos/sales/{id}/void` | OWNER. Reverses the sale's own ledger rows, so later recipe edits do not matter. Sale and lines are kept. |
 | `GET /api/inventory` | Quantities; `unitCostIdr` is added for OWNER only. |
 | `POST /api/inventory/receipts` | OWNER or STAFF. Units g, kg, ml, L, pcs. With `poRef`, partial deliveries are allowed up to the ordered quantity. |
 | `POST /api/inventory/adjustments` | OWNER. Signed correction, never below 0. |
 
 Rules other builders rely on:
+- **The role comes from the session.** Pages read it from `GET /api/session` (`src/lib/session-role.ts`); `POST /api/demo/role` is called only when the visitor picks a role, so a reload never re-issues a STAFF cookie as OWNER.
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
 - **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.

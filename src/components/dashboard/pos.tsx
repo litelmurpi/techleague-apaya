@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownUp, Ban, Boxes, CircleAlert, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket, Store } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
+import { currentSession, startDemoSession, type Session } from "@/lib/session-role";
 import { formatQty, formatRupiah, type BaseUnit } from "@/lib/umkm-engine";
 import { Btn, Empty, Field, Panel, PanelHead, StatusBadge, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
 
 // Flow adapted from Sandy's Kedai De Santos cashier: menu grid on the left, cart with cash change on the right,
 // and a bottom bar that opens the cart on narrow screens.
 
-type Session = { actor: { role: "OWNER" | "STAFF" }; isDemo: boolean; outlet: { name: string } };
 type MenuItem = {
   id: string;
   name: string;
@@ -25,9 +25,12 @@ type Receipt = {
   version: number;
   lines: { name: string; qty: number; priceIdr: number; lineTotalIdr: number }[];
   totalIdr: number;
+  promoRef: string | null;
   voidReason: string | null;
   createdAt: string;
 };
+/** A plan the owner has cleared for sale, at its promo price. */
+type Promo = { planId: string; offerId: string; offerName: string; priceIdr: number; targetQty: number; maxQty: number };
 type StockRow = { itemId: string; name: string; unit: BaseUnit; available: number | null; asOf: string; unitCostIdr?: number | null };
 type Movement = {
   movementId: string;
@@ -39,7 +42,7 @@ type Movement = {
   reason: string | null;
   createdAt: string;
 };
-type PosData = { session: Session; menu: MenuItem[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
+type PosData = { session: Session; menu: MenuItem[]; promos: Promo[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
 type Load = { state: "loading" } | { state: "signed-out" } | { state: "error"; message: string } | { state: "ready"; data: PosData };
 
 const REASON_LABEL = { NO_PRICE: "Belum ada harga", DATA_INCOMPLETE: "Data belum lengkap", OUT_OF_STOCK: "Bahan habis" };
@@ -78,17 +81,16 @@ function useIdempotentWrite() {
   }, []);
 }
 
-async function fetchData(role: Session["actor"]["role"]): Promise<PosData> {
-  let session = await api<Session>("/api/session");
-  // The demo role switch in the sidebar also moves the server session, so permissions here are the real ones.
-  if (session.isDemo && session.actor.role !== role) session = await api<Session>("/api/demo/role", { body: { role } });
-  const [menu, sales, stock, movements] = await Promise.all([
+async function fetchData(): Promise<PosData> {
+  const session = await currentSession();
+  const [menu, promos, sales, stock, movements] = await Promise.all([
     api<{ items: MenuItem[] }>("/api/catalog"),
+    api<{ items: Promo[] }>("/api/pos/promos"),
     api<{ items: Receipt[] }>("/api/pos/sales"),
     api<{ items: StockRow[] }>("/api/inventory"),
     api<{ items: Movement[] }>("/api/inventory/movements"),
   ]);
-  return { session, menu: menu.items, sales: sales.items, stock: stock.items, movements: movements.items };
+  return { session, menu: menu.items, promos: promos.items, sales: sales.items, stock: stock.items, movements: movements.items };
 }
 
 export function Pos() {
@@ -101,21 +103,21 @@ export function Pos() {
     const run = ++latest.current;
     let next: Load;
     try {
-      next = { state: "ready", data: await fetchData(role) };
+      next = { state: "ready", data: await fetchData() };
     } catch (e) {
       next = e instanceof ApiFailure && e.status === 401 ? { state: "signed-out" } : { state: "error", message: messageOf(e) };
     }
     if (run === latest.current) setLoad(next); // an older, slower load never overwrites a newer one
-  }, [role]);
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, role]);
 
   async function startDemo() {
     setLoad({ state: "loading" });
     try {
-      await api("/api/demo", { body: ws.presetKey === "custom" ? {} : { presetKey: ws.presetKey } });
+      await startDemoSession(ws.presetKey === "custom" ? {} : { presetKey: ws.presetKey });
     } catch (e) {
       return setLoad({ state: "error", message: messageOf(e) });
     }
@@ -173,7 +175,7 @@ export function Pos() {
       </div>
       {/* The till stays mounted so switching tabs does not empty the cart. */}
       <div role="tabpanel" id="pos-panel-sell" aria-labelledby="pos-tab-sell" hidden={tab !== "sell"}>
-        <Till menu={data.menu} onChanged={refresh} />
+        <Till menu={data.menu} promos={data.promos} onChanged={refresh} />
       </div>
       {tab === "sales" ? (
         <div role="tabpanel" id="pos-panel-sales" aria-labelledby="pos-tab-sales">
@@ -219,8 +221,9 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 
 type Cart = Record<string, number>;
 
-function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<void> }) {
+function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; onChanged: () => Promise<void> }) {
   const [cart, setCart] = useState<Cart>({});
+  const [promoId, setPromoId] = useState("");
   const [cash, setCash] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -229,14 +232,33 @@ function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<
   const write = useIdempotentWrite();
 
   // Prices always come from the loaded menu, so a refresh updates the cart too.
-  const lines = menu.flatMap((item) => (cart[item.id] && item.priceIdr !== null ? [{ item, price: item.priceIdr, qty: cart[item.id] }] : []));
+  const chosen = promos.find((p) => p.planId === promoId);
+  const lines = menu.flatMap((item) => {
+    const price = chosen?.offerId === item.id ? chosen.priceIdr : item.priceIdr;
+    return cart[item.id] && price !== null ? [{ item, price, qty: cart[item.id] }] : [];
+  });
+  const promo = chosen && cart[chosen.offerId] ? chosen : undefined; // a promo counts only while its menu is in the cart
+  const maxOf = (item: MenuItem) => (chosen?.offerId === item.id ? chosen.maxQty : item.maxQty);
   const total = lines.reduce((s, l) => s + l.price * l.qty, 0);
   const count = lines.reduce((s, l) => s + l.qty, 0);
   const received = Number(cash.replace(/\D/g, "")) || 0;
 
   const change = (item: MenuItem, delta: number) => {
     setError(null);
-    setCart((c) => ({ ...c, [item.id]: Math.max(0, Math.min(item.maxQty, (c[item.id] ?? 0) + delta)) }));
+    const qty = Math.max(0, Math.min(maxOf(item), (cart[item.id] ?? 0) + delta));
+    setCart({ ...cart, [item.id]: qty });
+    if (qty === 0 && chosen?.offerId === item.id) setPromoId("");
+  };
+
+  const pickPromo = (planId: string) => {
+    const next = promos.find((p) => p.planId === planId);
+    setError(null);
+    setPromoId(planId);
+    if (next) setCart((c) => ({ ...c, [next.offerId]: Math.min(next.maxQty, c[next.offerId] || 1) }));
+  };
+  const empty = () => {
+    setCart({});
+    setPromoId("");
   };
 
   async function submit() {
@@ -245,9 +267,10 @@ function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<
     try {
       const receipt = await write<Receipt>("/api/pos/sales", {
         cart: lines.map((l) => ({ offerId: l.item.id, qty: l.qty, sellingPriceIdr: l.price })),
+        ...(promo ? { promoRef: promo.planId } : {}),
       });
       setDone({ receipt, change: received > 0 ? received - receipt.totalIdr : null });
-      setCart({});
+      empty();
       setCash("");
       setCartOpen(false);
       await onChanged();
@@ -264,7 +287,7 @@ function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<
       <div className="flex min-h-8 items-center justify-between">
         <h2 className="text-[16px] font-semibold">Pesanan baru</h2>
         {count > 0 ? (
-          <Btn size="sm" variant="ghost" disabled={busy} onClick={() => setCart({})}>
+          <Btn size="sm" variant="ghost" disabled={busy} onClick={empty}>
             Kosongkan
           </Btn>
         ) : null}
@@ -277,7 +300,9 @@ function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<
             <li key={item.id} className="flex items-center gap-3 border-b border-[var(--d-line)] py-2.5 last:border-b-0">
               <div className="min-w-0 flex-1">
                 <p className="text-[14.5px] font-medium leading-tight">{item.name}</p>
-                <p className="text-[13px] tabular-nums text-[var(--d-mute)]">{formatRupiah(price * qty)}</p>
+                <p className="text-[13px] tabular-nums text-[var(--d-mute)]">{formatRupiah(price * qty)}
+                  {promo?.offerId === item.id ? " · harga promo" : ""}
+                </p>
               </div>
               <button type="button" disabled={busy} onClick={() => change(item, -1)} aria-label={`Kurangi ${item.name}`} className="grid size-10 place-items-center rounded-[9px] border border-[var(--d-line-strong)] hover:bg-[var(--d-soft)]">
                 <Minus className="size-4" aria-hidden="true" />
@@ -285,13 +310,25 @@ function Till({ menu, onChanged }: { menu: MenuItem[]; onChanged: () => Promise<
               <span className="w-7 text-center text-[15px] font-semibold tabular-nums" aria-label={`Jumlah ${item.name}`}>
                 {qty}
               </span>
-              <button type="button" disabled={busy || qty >= item.maxQty} onClick={() => change(item, 1)} aria-label={`Tambah ${item.name}`} className="grid size-10 place-items-center rounded-[9px] border border-[var(--d-line-strong)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-40">
+              <button type="button" disabled={busy || qty >= maxOf(item)} onClick={() => change(item, 1)} aria-label={`Tambah ${item.name}`} className="grid size-10 place-items-center rounded-[9px] border border-[var(--d-line-strong)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-40">
                 <Plus className="size-4" aria-hidden="true" />
               </button>
             </li>
           ))}
         </ul>
       )}
+      {promos.length > 0 ? (
+        <Field label="Promo" hint="Penjualan tercatat sebagai hasil promo ini.">
+          <select value={promo?.planId ?? ""} disabled={busy} onChange={(e) => pickPromo(e.target.value)} className={inputCls}>
+            <option value="">Tanpa promo</option>
+            {promos.map((p) => (
+              <option key={p.planId} value={p.planId} disabled={p.maxQty === 0}>
+                {`${p.offerName} · ${formatRupiah(p.priceIdr)} · target ${p.targetQty}${p.maxQty === 0 ? " · bahan habis" : ""}`}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
       <div className="flex items-baseline justify-between">
         <span className="text-[14px] text-[var(--d-mute)]">Total</span>
         <span className="text-[24px] font-semibold tabular-nums">{formatRupiah(total)}</span>
@@ -413,6 +450,7 @@ function Sales({ sales, canVoid, onChanged }: { sales: Receipt[]; canVoid: boole
                 <p className={cx("text-[14.5px] font-medium", s.status === "VOIDED" && "text-[var(--d-mute)] line-through")}>{s.lines.map((l) => `${l.qty}× ${l.name}`).join(", ")}</p>
                 <p className="text-[13px] text-[var(--d-mute)]">
                   {when(s.createdAt)}
+                  {s.promoRef ? " · Promo" : ""}
                   {s.voidReason ? ` · ${s.voidReason}` : ""}
                 </p>
               </div>
