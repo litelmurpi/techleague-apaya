@@ -220,6 +220,8 @@ export type ChatMessage = {
   status?: "COMPLETED" | "AWAITING_INPUT" | "FAILED";
   steps?: TraceStep[];
   cards?: Card[];
+  /** Stored on the server; absent in the browser simulation. */
+  onServer?: true;
 };
 
 export type Workspace = {
