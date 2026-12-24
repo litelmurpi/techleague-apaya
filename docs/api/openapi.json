@@ -5426,6 +5426,84 @@
           }
         ]
       }
+    },
+    "/api/cron/dispatch": {
+      "get": {
+        "operationId": "dispatch_events",
+        "summary": "Dispatch pending events",
+        "tags": [
+          "Operations"
+        ],
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [],
+        "x-priority": "P0",
+        "security": [
+          {
+            "CronSecret": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "events": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Events handled in this run."
+                        },
+                        "jobsCreated": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failedOutlets": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Outlets whose events stay pending for the next run."
+                        },
+                        "queue": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "description": "Number of jobs per JobStatus, over all outlets."
+                        }
+                      },
+                      "required": [
+                        "events",
+                        "jobsCreated",
+                        "failedOutlets",
+                        "queue"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5435,6 +5513,11 @@
         "in": "cookie",
         "name": "session",
         "description": "Proposed cookie name; signed HttpOnly cookie issued by login. Server verifies role, membership, active outlet and CSRF/Origin on writes."
+      },
+      "CronSecret": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "CRON_SECRET of the deployment. Only the scheduler has it."
       }
     },
     "schemas": {

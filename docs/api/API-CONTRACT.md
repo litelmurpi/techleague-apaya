@@ -124,7 +124,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), event dispatcher and job tables, memory/insight persistence, `GET /api/plans/[id]`.
+- **Not built yet:** rate limiting (15 runs per hour), memory/insight persistence, `GET /api/plans/[id]`.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -144,7 +144,7 @@ Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon
 Rules other builders rely on:
 - **The role comes from the session.** Pages read it from `GET /api/session` (`src/lib/session-role.ts`); `POST /api/demo/role` is called only when the visitor picks a role, so a reload never re-issues a STAFF cookie as OWNER.
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
-- **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
+- **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. The dispatcher of §2.9 reads it.
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
 - **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
@@ -175,7 +175,7 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is recorded days / days in the period. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
-- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
+- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; §2.9 stores an episode when the same rule finds an item low.
 - **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo panels below it read server plans, drafts and audit since §2.7; the rest is still the browser simulation and says so.
 
 ### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
@@ -210,6 +210,24 @@ Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-
 - **Inactive menu items** leave the POS and Chat HQ, and a new plan or a revision for one is 409 `OFFER_INACTIVE`. Its open drafts are reported `STALE` and cannot be approved; rejecting still works.
 - **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.
 - **Not built:** deleting rows (deactivate instead), renaming an ingredient in the page (the API can), stock thresholds and `enabledTriggers` (Azfa), a custom business on the server.
+
+### 2.9. Implemented by Sandy (24 Des 2026): event dispatcher and durable job queue
+
+Status: **In review** on branch `feat/event-dispatcher-jobs` (stacked on `feat/business-data-api`). Code: `src/server/dispatcher.ts`, `src/server/job-store.ts`, migration `0005_event_jobs` (`jobs`, `job_artifacts`, `stock_episodes`).
+
+- **Flow:** a sale, void, receipt or adjustment commits with its event. After the response, `dispatchEvents` checks the stock of that outlet once for all pending events and marks them dispatched. Events, episodes and jobs change in one transaction under the outlet row lock, so a crash leaves the events pending.
+- **One job per shortage (AT-19):** an item that becomes `LOW` or `OUT` (rule of §2.6) opens a `stock_episodes` row and one `STOCK_CRITICAL` job. Further sales add nothing. The episode closes when the item is `OK` again; the next shortage is a new episode. Key: `STOCK_CRITICAL:<itemId>:<episodeId>:policy-v<n>`. If the runner refused the job with `POLICY_CHANGED`, the next event queues one under the current policy.
+- **Payload:** `{itemId, requiredQty, persistDeterministicOnLlmFailure: true}`, `allowedActions: ["persist_finding"]`. The job never creates a PO.
+- **Job queue:** `createJobStore(db)` implements `JobStore` from `src/lib/ai/jobs.ts`: exclusive claim (`FOR UPDATE SKIP LOCKED`), lease of 150 s, retry time, four attempts, results written once. A worker without a current lease gets `stale`.
+- **`GET /api/cron/dispatch`:** for the scheduler, with `Authorization: Bearer <CRON_SECRET>`; without that variable everyone gets 401. It dispatches what was left behind in all outlets and returns `{events, jobsCreated, failedOutlets, queue}`, where `queue` counts jobs per state.
+
+Proposed, needs agreement:
+- **Azfa:** `requiredQty` is the average daily use times (fastest lead time + 1 spare day + 7 days of cover), `RESTOCK_COVER_DAYS` in `dispatcher.ts`. An item without recent use gets no job, because there is no quantity to ask for. When a finding also becomes a staff task.
+- **Ilyas:** nothing runs the jobs yet. `createJobRunner` works on this store in `dispatcher.test.ts`, but its `loadScope` is synchronous and outlet data comes from the database, so it has to accept a promise. `policyVersion` is `policyVersionRef(outlet.policyVersion)`.
+- **Ilyas:** results are written once per key, so a report cannot be recalculated after a void in a closed period yet. That needs a revision in `artifactKey`.
+- **Deployment:** a scheduler has to call the route; none is configured.
+
+**Not built:** daily and monthly report schedules, `/api/automations`, Inbox, staff tasks, and the Otomasi page, which is still the browser simulation.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
