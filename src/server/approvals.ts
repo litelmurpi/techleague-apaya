@@ -18,6 +18,20 @@ import { isUuid, requireIdempotencyKey } from "./validate";
 
 const OPEN_STATUSES = ["PENDING", "BLOCKED", "STALE"] as const;
 
+/** The draft version is the version of the plan it was made from; a revision makes new drafts instead of changing this one. */
+function requireDraftVersion(version: unknown): number {
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new ApiError(400, "INVALID_INPUT", "Versi draf wajib diisi.", { fieldErrors: { version: "Wajib diisi." } });
+  }
+  return version;
+}
+
+function assertDraftVersion(sent: number, current: number): void {
+  if (sent !== current) {
+    throw new ApiError(409, "VERSION_CONFLICT", "Draf ini bukan versi yang kamu lihat. Muat ulang lalu periksa lagi.", { currentVersion: current });
+  }
+}
+
 /** Denied attempts are audited outside any transaction, so the trail survives even though nothing else changes. */
 async function denyNonOwner(db: Database, actor: ActorScope, action: string, entityId: string): Promise<never> {
   await writeAudit(db, {
@@ -54,11 +68,12 @@ export async function approveDraft(
   db: Database,
   actor: ActorScope,
   draftId: string,
-  input: { idempotencyKey: unknown },
+  input: { idempotencyKey: unknown; version: unknown },
   now = new Date()
 ): Promise<{ replayed: boolean; po: PurchaseOrderView }> {
   if (actor.role !== "OWNER") await denyNonOwner(db, actor, "PO_APPROVE", draftId);
   const idempotencyKey = requireIdempotencyKey(input.idempotencyKey);
+  const version = requireDraftVersion(input.version);
   if (!isUuid(draftId)) throw notFound("Draf");
 
   const result: ApproveTx = await db.transaction(async (tx) => {
@@ -71,6 +86,7 @@ export async function approveDraft(
       .where(and(eq(poDrafts.id, draftId), eq(poDrafts.outletId, actor.outletId)))
       .for("update");
     if (!draft) throw notFound("Draf");
+    assertDraftVersion(version, draft.planVersion); // before the replay, so a wrong version never reads as approved
 
     const [existing] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.draftId, draft.id));
     if (existing) return { kind: "ok", replayed: true, po: existing, supplierName: draft.supplierName };
@@ -197,7 +213,7 @@ export async function rejectDraft(
   db: Database,
   actor: ActorScope,
   draftId: string,
-  input: { reason: unknown },
+  input: { reason: unknown; version: unknown },
   now = new Date()
 ): Promise<{ draftId: string; status: "REJECTED" }> {
   if (actor.role !== "OWNER") await denyNonOwner(db, actor, "PO_REJECT", draftId);
@@ -207,6 +223,7 @@ export async function rejectDraft(
       fieldErrors: { reason: "Minimal 3 karakter." },
     });
   }
+  const version = requireDraftVersion(input.version);
   if (!isUuid(draftId)) throw notFound("Draf");
 
   const status = await db.transaction(async (tx) => {
@@ -216,6 +233,7 @@ export async function rejectDraft(
       .where(and(eq(poDrafts.id, draftId), eq(poDrafts.outletId, actor.outletId)))
       .for("update");
     if (!draft) throw notFound("Draf");
+    assertDraftVersion(version, draft.planVersion);
     if (!(OPEN_STATUSES as readonly string[]).includes(draft.status)) return draft.status;
 
     await tx

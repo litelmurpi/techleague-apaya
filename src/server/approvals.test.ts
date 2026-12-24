@@ -123,7 +123,7 @@ describe("plan creation (AT-01..AT-05, AT-15)", () => {
     const [draft] = await listDrafts(db, s.owner);
     expect(draft.status).toBe("BLOCKED");
     expect(draft.blockReasons[0]).toContain("melebihi batas");
-    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k1" }, NOW), 409, "INVALID_STATE");
+    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k1", version: 1 }, NOW), 409, "INVALID_STATE");
     expect(await countPos(s.owner.outletId)).toBe(0);
   });
 
@@ -148,7 +148,7 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
 
-    const res = await approveDraft(db, s.owner, draft.id, { idempotencyKey: "approve-1" }, NOW);
+    const res = await approveDraft(db, s.owner, draft.id, { idempotencyKey: "approve-1", version: 1 }, NOW);
     expect(res.replayed).toBe(false);
     expect(res.po.poNumber).toBe("PO-20261224-0001");
     expect(res.po.totalIdr).toBe(240_000);
@@ -172,8 +172,8 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
 
-    await expectApiError(approveDraft(db, s.staff, draft.id, { idempotencyKey: "x" }, NOW), 403);
-    await expectApiError(rejectDraft(db, s.staff, draft.id, { reason: "tidak boleh" }, NOW), 403);
+    await expectApiError(approveDraft(db, s.staff, draft.id, { idempotencyKey: "x", version: 1 }, NOW), 403);
+    await expectApiError(rejectDraft(db, s.staff, draft.id, { reason: "tidak boleh", version: 1 }, NOW), 403);
     await expectApiError(reviseDraft(db, s.staff, draft.id, { priceIdr: 25_000 }, NOW), 403);
     await expectApiError(listPurchaseOrders(db, s.staff), 403);
     await expectApiError(listDrafts(db, s.staff), 403);
@@ -189,8 +189,8 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     await wisudaPlan(a);
     const [draft] = await listDrafts(db, a.owner);
 
-    await expectApiError(approveDraft(db, b.owner, draft.id, { idempotencyKey: "intruder" }, NOW), 404);
-    await expectApiError(rejectDraft(db, b.owner, draft.id, { reason: "intruder" }, NOW), 404);
+    await expectApiError(approveDraft(db, b.owner, draft.id, { idempotencyKey: "intruder", version: 1 }, NOW), 404);
+    await expectApiError(rejectDraft(db, b.owner, draft.id, { reason: "intruder", version: 1 }, NOW), 404);
     expect(await listDrafts(db, b.owner)).toHaveLength(0);
     expect((await listDrafts(db, a.owner))[0].status).toBe("PENDING");
     expect(await countPos(a.owner.outletId)).toBe(0);
@@ -202,13 +202,13 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const [draft] = await listDrafts(db, s.owner);
 
     const [r1, r2] = await Promise.all([
-      approveDraft(db, s.owner, draft.id, { idempotencyKey: "double-click" }, NOW),
-      approveDraft(db, s.owner, draft.id, { idempotencyKey: "double-click" }, NOW),
+      approveDraft(db, s.owner, draft.id, { idempotencyKey: "double-click", version: 1 }, NOW),
+      approveDraft(db, s.owner, draft.id, { idempotencyKey: "double-click", version: 1 }, NOW),
     ]);
     expect(r1.po.poNumber).toBe(r2.po.poNumber);
     expect([r1.replayed, r2.replayed].sort()).toEqual([false, true]);
 
-    const retry = await approveDraft(db, s.owner, draft.id, { idempotencyKey: "after-timeout" }, NOW);
+    const retry = await approveDraft(db, s.owner, draft.id, { idempotencyKey: "after-timeout", version: 1 }, NOW);
     expect(retry.replayed).toBe(true);
     expect(retry.po.id).toBe(r1.po.id);
     expect(await countPos(s.owner.outletId)).toBe(1);
@@ -218,11 +218,11 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const s = await scenario();
     await wisudaPlan(s);
     const [first] = await listDrafts(db, s.owner);
-    await approveDraft(db, s.owner, first.id, { idempotencyKey: "same-key" }, NOW);
+    await approveDraft(db, s.owner, first.id, { idempotencyKey: "same-key", version: 1 }, NOW);
 
     await wisudaPlan(s); // a second plan, so a second draft exists
     const second = (await listDrafts(db, s.owner)).find((d) => d.id !== first.id)!;
-    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key" }, NOW), 409, "IDEMPOTENCY_CONFLICT");
+    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
     expect(await countPos(s.owner.outletId)).toBe(1);
   });
 
@@ -233,16 +233,39 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const drafts = await listDrafts(db, s.owner);
     const numbers: string[] = [];
     for (const [i, d] of drafts.entries()) {
-      numbers.push((await approveDraft(db, s.owner, d.id, { idempotencyKey: `k${i}` }, NOW)).po.poNumber);
+      numbers.push((await approveDraft(db, s.owner, d.id, { idempotencyKey: `k${i}`, version: 1 }, NOW)).po.poNumber);
     }
     expect(numbers.sort()).toEqual(["PO-20261224-0001", "PO-20261224-0002"]);
+  });
+
+  it("only the version on screen can be decided: a missing or wrong one changes nothing, a valid retry replays", async () => {
+    const s = await scenario();
+    await wisudaPlan(s);
+    const [draft] = await listDrafts(db, s.owner);
+    const approve = (version: unknown, idempotencyKey = "k") => approveDraft(db, s.owner, draft.id, { idempotencyKey, version }, NOW);
+
+    for (const version of [undefined, null, "1", 0, 1.5]) {
+      const err = await expectApiError(approve(version), 400, "INVALID_INPUT");
+      expect(err.extra.fieldErrors).toHaveProperty("version");
+    }
+    expect((await expectApiError(approve(999), 409, "VERSION_CONFLICT")).extra.currentVersion).toBe(1);
+    await expectApiError(rejectDraft(db, s.owner, draft.id, { reason: "Tunggu dulu", version: 999 }, NOW), 409, "VERSION_CONFLICT");
+    await expectApiError(rejectDraft(db, s.owner, draft.id, { reason: "Tunggu dulu", version: undefined }, NOW), 400, "INVALID_INPUT");
+    expect(await countPos(s.owner.outletId)).toBe(0);
+    expect((await listDrafts(db, s.owner))[0].status).toBe("PENDING");
+
+    const first = await approve(1);
+    const retry = await approve(1);
+    expect([first.replayed, retry.replayed, retry.po.id]).toEqual([false, true, first.po.id]);
+    await expectApiError(approve(999), 409, "VERSION_CONFLICT"); // also once the PO exists
+    expect(await countPos(s.owner.outletId)).toBe(1);
   });
 
   it("requires an idempotency key", async () => {
     const s = await scenario();
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "" }, NOW), 400, "INVALID_INPUT");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "", version: 1 }, NOW), 400, "INVALID_INPUT");
     expect(err.extra.fieldErrors).toHaveProperty("idempotencyKey");
   });
 });
@@ -257,7 +280,7 @@ describe("staleness (AT-08)", () => {
       .set({ stockBaseUnit: "4000" })
       .where(eq(inventorySnapshots.inventoryItemId, s.itemId("Susu Oat")));
 
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, NOW), 409, "STALE");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "STALE");
     expect((err.extra.details as { diff: string[] }).diff.join(" ")).toContain("Stok Susu Oat");
     const [after] = await listDrafts(db, s.owner);
     expect(after.status).toBe("STALE");
@@ -270,7 +293,7 @@ describe("staleness (AT-08)", () => {
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
     await db.update(outlets).set({ spendingLimitIdr: 900_000 }).where(eq(outlets.id, s.owner.outletId));
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, NOW), 409, "STALE");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "STALE");
     expect((err.extra.details as { diff: string[] }).diff.join(" ")).toContain("Batas belanja");
   });
 
@@ -279,7 +302,7 @@ describe("staleness (AT-08)", () => {
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
     const later = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, later), 409, "STALE");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, later), 409, "STALE");
     expect((err.extra.details as { diff: string[] }).diff).toContain("Draf kedaluwarsa");
     expect(await countPos(s.owner.outletId)).toBe(0);
   });
@@ -292,14 +315,14 @@ describe("staleness (AT-08)", () => {
       .update(inventorySnapshots)
       .set({ stockBaseUnit: "4000" })
       .where(eq(inventorySnapshots.inventoryItemId, s.itemId("Susu Oat")));
-    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, NOW), 409, "STALE");
+    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "STALE");
 
     const revised = await reviseDraft(db, s.owner, draft.id, {}, NOW);
     expect(revised.version).toBe(2);
     const fresh = (await listDrafts(db, s.owner)).find((d) => d.planId === revised.planId)!;
     expect(fresh.status).toBe("PENDING");
     expect(fresh.totalIdr).toBeGreaterThan(240_000); // 1 L more is missing now: 11 packs
-    const ok = await approveDraft(db, s.owner, fresh.id, { idempotencyKey: "k2" }, NOW);
+    const ok = await approveDraft(db, s.owner, fresh.id, { idempotencyKey: "k2", version: 2 }, NOW);
     expect(ok.replayed).toBe(false);
   });
 });
@@ -309,14 +332,14 @@ describe("reject and revise (AT-07, AT-14)", () => {
     const s = await scenario();
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
-    await expectApiError(rejectDraft(db, s.owner, draft.id, { reason: " " }, NOW), 400, "INVALID_INPUT");
+    await expectApiError(rejectDraft(db, s.owner, draft.id, { reason: " ", version: 1 }, NOW), 400, "INVALID_INPUT");
 
-    await rejectDraft(db, s.owner, draft.id, { reason: "Harga susu kemahalan" }, NOW);
+    await rejectDraft(db, s.owner, draft.id, { reason: "Harga susu kemahalan", version: 1 }, NOW);
     const [after] = await listDrafts(db, s.owner);
     expect([after.status, after.reason]).toEqual(["REJECTED", "Harga susu kemahalan"]);
     expect(await countPos(s.owner.outletId)).toBe(0);
     expect((await listAudit(db, s.owner)).some((a) => a.action === "PO_REJECTED")).toBe(true);
-    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k" }, NOW), 409, "INVALID_STATE");
+    await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "INVALID_STATE");
     const [plan] = await db.select().from(promoPlans).where(eq(promoPlans.outletId, s.owner.outletId));
     expect(plan.status).toBe("REJECTED");
   });
@@ -338,7 +361,7 @@ describe("reject and revise (AT-07, AT-14)", () => {
     const [oldPlan] = await db.select().from(promoPlans).where(eq(promoPlans.id, draft.planId));
     expect(oldPlan.status).toBe("SUPERSEDED");
     expect(await countPos(s.owner.outletId)).toBe(0);
-    await expectApiError(approveDraft(db, s.owner, old.id, { idempotencyKey: "k" }, NOW), 409, "INVALID_STATE");
+    await expectApiError(approveDraft(db, s.owner, old.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "INVALID_STATE");
   });
 
   it("AT-14: revising the price marks the old poster OUTDATED", async () => {
@@ -380,7 +403,7 @@ describe("audit trail", () => {
     const b = await scenario();
     await wisudaPlan(a);
     const [draft] = await listDrafts(db, a.owner);
-    await approveDraft(db, a.owner, draft.id, { idempotencyKey: "k" }, NOW);
+    await approveDraft(db, a.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
     expect((await listAudit(db, a.owner)).length).toBeGreaterThan(0);
     expect(await listAudit(db, b.owner)).toHaveLength(0);
     const rows = await db.select().from(auditEvents).where(eq(auditEvents.outletId, a.owner.outletId));
