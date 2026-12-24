@@ -1,11 +1,12 @@
 import { ApiFailure, api } from "./api";
+import { scopePendingWrites } from "./pending-writes";
 import type { Role } from "./workspace-model";
 import { actions, getState } from "./workspace-store";
 
 // The role belongs to the server session. The browser shows it and never changes it on its own: only the visitor
 // choosing a role does, so reloading a STAFF session cannot turn it back into an OWNER one.
 
-export type Session = { actor: { role: Role }; isDemo: boolean; workspace: { presetKey: string | null }; outlet: { name: string } };
+export type Session = { actor: { role: Role; userId: string }; isDemo: boolean; workspace: { presetKey: string | null }; outlet: { id: string; name: string } };
 
 /** Goes up at the start and end of every switch, so a session read from around a switch is not mistaken for the new role. */
 let switches = 0;
@@ -14,6 +15,7 @@ let switches = 0;
 export async function currentSession(): Promise<Session> {
   const before = switches;
   const session = await api<Session>("/api/session");
+  scopePendingWrites(session);
   if (switches === before && getState().role !== session.actor.role) actions.adoptRole(session.actor.role);
   return session;
 }

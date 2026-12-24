@@ -188,16 +188,17 @@ export async function approveDraft(
     if (!draft) throw notFound("Draf");
     assertDraftVersion(version, draft.planVersion); // before the replay, so a wrong version never reads as approved
 
-    const [existing] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.draftId, draft.id));
-    if (existing) return { kind: "ok", replayed: true, po: existing, supplierName: draft.supplierName };
-
+    // Also when this draft has its own PO already: a key of another draft is never an answer about this one.
     const [keyOwner] = await tx
       .select({ draftId: purchaseOrders.draftId })
       .from(purchaseOrders)
       .where(and(eq(purchaseOrders.outletId, actor.outletId), eq(purchaseOrders.idempotencyKey, idempotencyKey)));
-    if (keyOwner) {
+    if (keyOwner && keyOwner.draftId !== draft.id) {
       throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci persetujuan sudah terpakai untuk draf lain.");
     }
+
+    const [existing] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.draftId, draft.id));
+    if (existing) return { kind: "ok", replayed: true, po: existing, supplierName: draft.supplierName };
 
     if (draft.status !== "PENDING") {
       await writeAudit(tx, {
