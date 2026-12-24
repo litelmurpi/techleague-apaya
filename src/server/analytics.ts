@@ -167,12 +167,14 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
           ? await tx
               .select({ itemId: stockMovements.inventoryItemId, qty: sql`-sum(${stockMovements.deltaBaseUnit})`.mapWith(Number) })
               .from(stockMovements)
+              // By the day of the sale, not of the movement: a void takes its sale out of the day it was sold on.
+              .innerJoin(sales, eq(sales.id, stockMovements.saleId))
               .where(
                 and(
-                  eq(stockMovements.outletId, actor.outletId),
+                  eq(sales.outletId, actor.outletId),
                   inArray(stockMovements.kind, ["SALE", "VOID"]),
-                  gte(stockMovements.createdAt, startOf(usageFrom, timezone)),
-                  lt(stockMovements.createdAt, startOf(today, timezone))
+                  gte(sales.createdAt, startOf(usageFrom, timezone)),
+                  lt(sales.createdAt, startOf(today, timezone))
                 )
               )
               .groupBy(stockMovements.inventoryItemId)

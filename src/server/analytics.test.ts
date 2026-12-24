@@ -179,6 +179,28 @@ describe("stockOutlook", () => {
   const item = (id: string, stock: number | null): InventoryItem => ({ id, name: id, kind: "RAW_MATERIAL", baseUnit: "g", unitCostIdr: 1, stock, isPerishable: false });
   const quote = (itemId: string, leadTimeDays: number) => ({ itemId, leadTimeDays }) as SupplierQuote;
 
+  it("counts ingredient use on the day of the sale: a void corrects that day, whenever it is made", async () => {
+    const s = await scenario();
+    const usage = async () => (await s.analytics()).stock.find((a) => a.name === "Susu Oat")!.avgDailyUse!;
+    const stock = async () => (await s.analytics()).stock.find((a) => a.name === "Susu Oat")!.available!;
+    const at = (days: number) => new Date(NOW.getTime() - days * 24 * HOUR);
+    const undo = (receipt: { saleId: string; version: number }, key: string, when: Date) =>
+      voidSale(db, s.owner, receipt.saleId, { reason: "Salah input", version: receipt.version, idempotencyKey: key }, when);
+    const [base, stocked] = [await usage(), await stock()];
+
+    // Sold nine days ago, before the seven-day window; voided inside it.
+    const old = await s.sell("old", 1, at(9));
+    expect([await usage(), await stock()]).toEqual([base, stocked - 300]);
+    await undo(old.receipt, "v-old", at(1));
+    expect([await usage(), await stock()]).toEqual([base, stocked]);
+
+    // Sold inside the window: counted until it is voided, also when that happens today, after the window.
+    const recent = await s.sell("recent", 7, at(3));
+    expect(await usage()).toBeCloseTo(base + 300, 0);
+    await undo(recent.receipt, "v-recent", NOW);
+    expect([await usage(), await stock()]).toEqual([base, stocked]);
+  });
+
   it("warns when stock runs out within the fastest lead time plus one day", () => {
     const items = [item("aman", 301), item("tipis", 300), item("habis", 0), item("kosong", null), item("diam", 1)];
     const quotes = [quote("aman", 2), quote("tipis", 5), quote("tipis", 2), quote("habis", 1)];

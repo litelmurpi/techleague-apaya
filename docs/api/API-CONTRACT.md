@@ -175,7 +175,7 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is recorded days / days in the period. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
-- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
+- **Stock outlook (proposed, Azfa decides):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the fastest supplier lead time plus one day at the average use of the last seven closed days. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
 - **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo and agent panels below it still use the browser simulation and say so.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
