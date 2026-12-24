@@ -14,6 +14,7 @@ import {
 } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, listAudit, listDrafts, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
+import { writeAudit } from "./audit";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { ApiError } from "./errors";
 import { createPlan, type PlanOutcome } from "./plans";
@@ -157,7 +158,7 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const pos = await listPurchaseOrders(db, s.owner);
     expect(pos.map((p) => p.poNumber)).toEqual(["PO-20261224-0001"]);
     expect((await listDrafts(db, s.owner))[0].status).toBe("EXECUTED");
-    const audit = await listAudit(db, s.owner);
+    const audit = (await listAudit(db, s.owner)).items;
     expect(audit.some((a) => a.action === "PO_APPROVED" && a.entityId === res.po.id)).toBe(true);
 
     // PO approval alone never touches stock.
@@ -180,7 +181,7 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
 
     expect(await countPos(s.owner.outletId)).toBe(0);
     expect((await listDrafts(db, s.owner))[0].status).toBe("PENDING");
-    expect((await listAudit(db, s.owner)).filter((a) => a.action.endsWith("_DENIED")).length).toBe(3);
+    expect((await listAudit(db, s.owner)).items.filter((a) => a.action.endsWith("_DENIED")).length).toBe(3);
   });
 
   it("AT-09: another workspace's owner cannot see or approve this draft (404, nothing changes)", async () => {
@@ -339,7 +340,7 @@ describe("reject and revise (AT-07, AT-14)", () => {
     const [after] = await listDrafts(db, s.owner);
     expect([after.status, after.reason]).toEqual(["REJECTED", "Harga susu kemahalan"]);
     expect(await countPos(s.owner.outletId)).toBe(0);
-    expect((await listAudit(db, s.owner)).some((a) => a.action === "PO_REJECTED")).toBe(true);
+    expect((await listAudit(db, s.owner)).items.some((a) => a.action === "PO_REJECTED")).toBe(true);
     await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "INVALID_STATE");
     const [plan] = await db.select().from(promoPlans).where(eq(promoPlans.outletId, s.owner.outletId));
     expect(plan.status).toBe("REJECTED");
@@ -399,14 +400,38 @@ describe("reject and revise (AT-07, AT-14)", () => {
 });
 
 describe("audit trail", () => {
+  it("pages through every event once, newest first, without leaving the outlet", async () => {
+    const a = await scenario();
+    const b = await scenario();
+    // Same transaction, same timestamp: only the id separates these three.
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < 3; i++) await writeAudit(tx, { actor: a.owner, action: `TOGETHER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
+    });
+    for (let i = 0; i < 4; i++) await writeAudit(db, { actor: a.owner, action: `LATER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
+    const all = (await listAudit(db, a.owner)).items.map((e) => e.id);
+    expect(all).toHaveLength(7);
+
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listAudit(db, a.owner, { limit: 2, cursor });
+      paged.push(...page.items.map((e) => e.id));
+      cursor = page.nextCursor ?? undefined;
+      await writeAudit(db, { actor: a.owner, action: "MEANWHILE", entityType: "outlet", entityId: a.owner.outletId }); // new events do not shift the pages
+    } while (cursor);
+    expect(paged).toEqual(all);
+    expect((await listAudit(db, b.owner, { cursor: all[0] })).items).toEqual([]);
+    await expectApiError(listAudit(db, a.owner, { cursor: "x" }), 400, "INVALID_INPUT");
+  });
+
   it("is append-only evidence scoped to the outlet", async () => {
     const a = await scenario();
     const b = await scenario();
     await wisudaPlan(a);
     const [draft] = await listDrafts(db, a.owner);
     await approveDraft(db, a.owner, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
-    expect((await listAudit(db, a.owner)).length).toBeGreaterThan(0);
-    expect(await listAudit(db, b.owner)).toHaveLength(0);
+    expect((await listAudit(db, a.owner)).items.length).toBeGreaterThan(0);
+    expect((await listAudit(db, b.owner)).items).toHaveLength(0);
     const rows = await db.select().from(auditEvents).where(eq(auditEvents.outletId, a.owner.outletId));
     expect(rows.every((r) => r.actorId === a.owner.userId)).toBe(true);
   });

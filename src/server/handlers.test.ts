@@ -136,7 +136,7 @@ describe("HTTP layer", () => {
     const wrong = await approve({ version: 999 });
     expect(wrong.status).toBe(409);
     expect((await json(wrong)).error).toMatchObject({ code: "VERSION_CONFLICT", currentVersion: 1 });
-    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data).toHaveLength(0);
+    expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
     expect((await approve({ version: 1 })).status).toBe(200);
   });
 

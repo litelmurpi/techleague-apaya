@@ -5,32 +5,53 @@ import { Search, ScrollText } from "lucide-react";
 import { api } from "@/lib/api";
 import { auditActionLabel, auditDetail, auditOutcome, auditTarget, type AuditEntry } from "@/lib/audit-view";
 import { formatWib } from "@/lib/umkm-engine";
-import { OwnerOnly, ServerGate, useServerData, type Session } from "./server-data";
+import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
 import { Btn, Empty, Panel, StatusBadge, cx, inputCls, tdCls, thCls } from "./ui";
 
-const LIMIT = 200;
+const LIMIT = 100;
 const ACTOR_LABEL: Record<AuditEntry["actorRole"], string> = { OWNER: "Pemilik", STAFF: "Staf" };
 
+type Page = { items: AuditEntry[]; nextCursor: string | null };
+const readPage = (cursor?: string) => api<Page>(`/api/audit?limit=${LIMIT}${cursor ? `&cursor=${cursor}` : ""}`);
+
 /** null = the session is STAFF, which the server refuses to show the log. */
-async function fetchAudit(session: Session): Promise<AuditEntry[] | null> {
-  if (session.actor.role !== "OWNER") return null;
-  return (await api<{ items: AuditEntry[] }>(`/api/audit?limit=${LIMIT}`)).items;
-}
+const fetchAudit = async (session: Session): Promise<Page | null> => (session.actor.role === "OWNER" ? readPage() : null);
 
 export function AuditLog() {
   const source = useServerData(fetchAudit);
   return (
     <ServerGate source={source} label="audit log" signedOut="Audit log dicatat di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri.">
-      {(events) => (events ? <Log events={events} refresh={source.refresh} /> : <OwnerOnly>Hanya Pemilik yang dapat melihat audit log.</OwnerOnly>)}
+      {(latest) => (latest ? <Log latest={latest} refresh={source.refresh} /> : <OwnerOnly>Hanya Pemilik yang dapat melihat audit log.</OwnerOnly>)}
     </ServerGate>
   );
 }
 
-function Log({ events, refresh }: { events: AuditEntry[]; refresh: () => Promise<void> }) {
+function Log({ latest, refresh }: { latest: Page; refresh: () => Promise<void> }) {
+  // Older pages follow the page they were read after; a reload starts again from the newest events.
+  const [older, setOlder] = useState<{ after: Page; items: AuditEntry[]; nextCursor: string | null } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const more = older?.after === latest ? older : { after: latest, items: [], nextCursor: latest.nextCursor };
+  const events = [...latest.items, ...more.items];
   const [actor, setActor] = useState<AuditEntry["actorRole"] | "ALL">("ALL");
   const [action, setAction] = useState("ALL");
   const [q, setQ] = useState("");
   const actionsList = [...new Set(events.map((e) => e.action))].sort((a, b) => auditActionLabel(a).localeCompare(auditActionLabel(b)));
+
+  async function loadOlder() {
+    if (!more.nextCursor || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await readPage(more.nextCursor);
+      setOlder({ after: latest, items: [...more.items, ...page.items], nextCursor: page.nextCursor });
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const query = q.trim().toLowerCase();
   const rows = events // newest first from the server
     .map((e) => {
@@ -73,7 +94,7 @@ function Log({ events, refresh }: { events: AuditEntry[]; refresh: () => Promise
         </label>
         <Btn onClick={refresh}>Muat ulang</Btn>
         <p className="pb-2.5 text-[13px] tabular-nums text-[var(--d-mute)]">
-          {rows.length} dari {events.length} kejadian{events.length === LIMIT ? " terakhir" : ""} · terbaru di atas
+          {rows.length} dari {events.length} kejadian{more.nextCursor ? " yang dimuat" : ""} · terbaru di atas
         </p>
       </div>
 
@@ -120,7 +141,16 @@ function Log({ events, refresh }: { events: AuditEntry[]; refresh: () => Promise
             title={events.length ? "Tidak ada kejadian yang cocok dengan filter." : "Belum ada kejadian. Penjualan, mutasi stok, rencana, dan keputusan PO tercatat di sini."}
           />
         )}
+        {more.nextCursor ? (
+          <div className="flex flex-wrap items-center gap-3 border-t border-[var(--d-line)] px-4 py-3">
+            <Btn disabled={loading} onClick={loadOlder}>
+              {loading ? "Memuat…" : "Muat kejadian lebih lama"}
+            </Btn>
+            <p className="text-[13px] text-[var(--d-mute)]">Pencarian dan filter berlaku untuk kejadian yang sudah dimuat.</p>
+          </div>
+        ) : null}
       </Panel>
+      {error ? <ErrorText>{error}</ErrorText> : null}
     </div>
   );
 }

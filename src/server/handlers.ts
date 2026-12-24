@@ -115,8 +115,9 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     purchaseOrdersList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPurchaseOrders(db, actor)), rid)),
 
     auditList: authed({ write: false }, async ({ request, db, rid, actor }) => {
-      const limit = Number(new URL(request.url).searchParams.get("limit") ?? 100);
-      return ok(page(await listAudit(db, actor, Number.isFinite(limit) ? limit : 100)), rid);
+      const query = new URL(request.url).searchParams;
+      const limit = Number(query.get("limit") ?? 100);
+      return ok(await listAudit(db, actor, { limit: Number.isFinite(limit) ? limit : 100, cursor: query.get("cursor") ?? undefined }), rid);
     }),
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {

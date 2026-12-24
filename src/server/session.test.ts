@@ -125,7 +125,7 @@ describe("demo sessions (AT-12)", () => {
 
     const fresh = await resetDemo(db, s.actor, NOW);
     expect(await listDrafts(db, fresh.actor)).toHaveLength(0);
-    expect(await listAudit(db, fresh.actor)).toHaveLength(0);
+    expect((await listAudit(db, fresh.actor)).items).toHaveLength(0);
   });
 
   it("role switching is demo-only and stays inside the workspace", async () => {

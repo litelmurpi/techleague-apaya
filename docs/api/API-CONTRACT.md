@@ -163,8 +163,8 @@ Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/po
 
 Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `feat/approvals-api-wiring`).
 
-- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. `nextCursor` is always null for now.
-- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500). `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
+- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. Only the audit log pages so far; elsewhere `nextCursor` is null.
+- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500) and `cursor`: pass `nextCursor` to read the events before the last one received. New events do not shift the pages. `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
 - **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)

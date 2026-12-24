@@ -3649,6 +3649,16 @@
               "maximum": 500,
               "default": 100
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "nextCursor of the previous page. Returns the events before it."
           }
         ]
       }
