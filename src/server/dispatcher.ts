@@ -3,7 +3,8 @@ import { businessEvents, jobs, outlets, stockEpisodes } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
 import { loadStockOutlook, RESTOCK_BUFFER_DAYS } from "./analytics";
-import { enqueueJob } from "./job-store";
+import { enqueueJob, policyVersionRef } from "./job-store";
+import { correctReports } from "./reports";
 
 /** Proposed, needs Azfa: the need sent to Ops lasts this many days after the order arrives. */
 const RESTOCK_COVER_DAYS = 7;
@@ -11,9 +12,6 @@ const RESTOCK_COVER_DAYS = 7;
 export type DispatchResult = { events: number; jobsCreated: number; failedOutlets: number };
 
 type Outlet = typeof outlets.$inferSelect;
-
-/** What the job runner compares with the current policy before it works on a job. */
-export const policyVersionRef = (version: number) => `policy-v${version}`;
 
 const isCritical = (row: StockOutlook) => row.status === "LOW" || row.status === "OUT";
 const requiredQty = (row: StockOutlook) =>
@@ -87,11 +85,13 @@ async function dispatchOutlet(db: Database, outletId: string, now: Date): Promis
     const [outlet] = await tx.select().from(outlets).where(eq(outlets.id, outletId)).for("update");
     if (!outlet) return { events: 0, jobsCreated: 0 };
     const events = await tx
-      .select({ id: businessEvents.id })
+      .select({ id: businessEvents.id, type: businessEvents.type, entityId: businessEvents.entityId })
       .from(businessEvents)
       .where(and(eq(businessEvents.outletId, outletId), isNull(businessEvents.dispatchedAt)))
       .orderBy(asc(businessEvents.seq));
     if (events.length === 0) return { events: 0, jobsCreated: 0 };
+    const voided = events.filter((e) => e.type === "SALE_VOIDED").map((e) => e.entityId);
+    if (voided.length) await correctReports(tx, outlet, voided, now);
     // Every event type so far moves stock, and only the stock as it is now matters: one check covers them all.
     const jobsCreated = await checkStock(tx, outlet, events[events.length - 1].id, now);
     await tx

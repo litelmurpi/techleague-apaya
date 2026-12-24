@@ -4,6 +4,7 @@ import { memberships, users, workspaces } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { seedDemoHistory } from "./demo-history";
 import { forbidden, notFound } from "./errors";
+import { ensureAutomations } from "./reports";
 import { signSession, type ActorScope, type Role } from "./session";
 
 export const DEMO_TTL_MS = 24 * 60 * 60 * 1000;
@@ -31,6 +32,7 @@ async function insertDemoWorkspace(ex: Executor, presetKey: PresetKey, now: Date
   ]);
   const demo = { workspaceId: preset.workspaceId, outletId: preset.outletId, ownerId: owner.id, staffId: staff.id };
   await seedDemoHistory(ex, demo, presetKey, now);
+  await ensureAutomations(ex, demo.outletId, true, now);
   return demo;
 }
 

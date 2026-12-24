@@ -16,6 +16,7 @@ import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
+import { listAutomations, listReports, runSchedules, triggerAutomation, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
 
@@ -85,6 +86,11 @@ export function createHandlers(
   /** The stock write is already committed with its event; if this run is lost, the scheduler picks the event up. */
   const dispatchLater = (db: Database, actor: ActorScope) =>
     afterResponse(() => dispatchEvents(db, { outletId: actor.outletId }).catch((error) => console.error("Event dispatch failed", error)));
+
+  /** Without a scheduler the reports that are due are written when the owner looks for them. */
+  const runDueFirst = async (db: Database, actor: ActorScope) => {
+    if (actor.role === "OWNER") await runSchedules(db, { outletId: actor.outletId });
+  };
 
   const withSession = async (db: Database, issued: IssuedSession, rid: string) =>
     ok(await describeSession(db, issued.actor), rid, { headers: { "set-cookie": sessionCookieHeader(issued.token) } });
@@ -256,7 +262,29 @@ export function createHandlers(
 
     cronDispatch: route({ write: false }, async ({ request, db, rid }) => {
       assertScheduler(request);
-      return ok({ ...(await dispatchEvents(db)), queue: await queueCounts(db) }, rid);
+      const events = await dispatchEvents(db);
+      const schedules = await runSchedules(db);
+      return ok({ ...events, ...schedules, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+    }),
+
+    automationsList: authed({ write: false }, async ({ db, rid, actor }) => {
+      await runDueFirst(db, actor);
+      const { items, stockFindings } = await listAutomations(db, actor);
+      return ok({ ...page(items), stockFindings }, rid);
+    }),
+
+    automationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
+      ok(await updateAutomation(db, actor, ctx!.id, await readJson(request)), rid)
+    ),
+
+    automationTrigger: authed({ write: true }, async ({ db, rid, actor, ctx }) => {
+      const { report, created } = await triggerAutomation(db, actor, ctx!.id);
+      return ok({ ...report, created }, rid, { status: created ? 201 : 200 });
+    }),
+
+    reportsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      await runDueFirst(db, actor);
+      return ok(page(await listReports(db, actor, Number(new URL(request.url).searchParams.get("limit")))), rid);
     }),
   };
 }

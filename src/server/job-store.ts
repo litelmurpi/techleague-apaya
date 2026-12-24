@@ -9,6 +9,9 @@ const LEASE_MS = 150_000;
 /** The first attempt and three retries. */
 const MAX_ATTEMPTS = 4;
 
+/** What the job runner compares with the current policy before it works on a job. */
+export const policyVersionRef = (version: number) => `policy-v${version}`;
+
 type JobRow = typeof jobs.$inferSelect;
 
 const toSnapshot = (row: JobRow): JobSnapshot => ({

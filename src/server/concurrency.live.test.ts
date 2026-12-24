@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { businessEvents, campaignEvaluations, catalogOffers, jobs, promoPlans, purchaseOrders, stockEpisodes, users, workspaces } from "@/db/schema";
+import { automations, businessEvents, campaignEvaluations, catalogOffers, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
@@ -12,6 +12,7 @@ import { runHqChat } from "./hq-chat";
 import { createJobStore, enqueueJob } from "./job-store";
 import { createPlan } from "./plans";
 import { createSale } from "./pos";
+import { listAutomations, runSchedules, triggerAutomation } from "./reports";
 import type { ActorScope } from "./session";
 
 // PGlite has one connection and runs transactions in turn, so row locks only count against a real server.
@@ -131,5 +132,20 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect(stored).toHaveLength(1 + 4 - refused.length);
     expect(stored.every((e) => e.posUnits === e.actualUnitsSold && e.actualCogsIdr === e.posUnits * 12_500)).toBe(true);
     expect((await evaluate(5, "final")).evaluation.posUnits).toBe(5);
+  });
+
+  it("AT-20: schedulers and the owner at the same time give one report with one job", async () => {
+    const { actor, offerId } = await demo();
+    const [daily] = (await listAutomations(db, actor)).items;
+    const now = new Date();
+    await db.update(automations).set({ nextDueAt: new Date(now.getTime() - 60_000) }).where(eq(automations.id, daily.id));
+    const results = await Promise.all([
+      ...Array.from({ length: 4 }, () => runSchedules(db, { outletId: actor.outletId, now }).then((r) => r.reportsCreated)),
+      ...Array.from({ length: 4 }, () => triggerAutomation(db, actor, daily.id, now).then((r) => Number(r.created))),
+      createSale(db, actor, { cart: [{ offerId, qty: 1 }], idempotencyKey: "sale" }).then(() => 0),
+    ]);
+    expect(results.reduce((a, b) => a + b)).toBe(1);
+    expect(await db.select().from(reports).where(eq(reports.outletId, actor.outletId))).toHaveLength(1);
+    expect((await db.select().from(jobs).where(eq(jobs.outletId, actor.outletId))).filter((j) => j.jobType === "DAILY_REPORT")).toHaveLength(1);
   });
 });

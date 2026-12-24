@@ -40,6 +40,10 @@ const ACTION_LABEL: Record<string, string> = {
   QUOTE_UPDATE_DENIED: "Ubah penawaran ditolak",
   POLICY_UPDATED: "Kebijakan diubah",
   POLICY_UPDATE_DENIED: "Ubah kebijakan ditolak",
+  AUTOMATION_UPDATED: "Otomasi diubah",
+  AUTOMATION_UPDATE_DENIED: "Ubah otomasi ditolak",
+  AUTOMATION_RUN_DENIED: "Jalankan otomasi ditolak",
+  REPORT_CREATED: "Laporan dibuat",
   SALE_COMMITTED: "Penjualan",
   SALE_VOIDED: "Penjualan dibatalkan",
   SALE_VOID_DENIED: "Pembatalan ditolak",
@@ -57,6 +61,8 @@ const ENTITY_LABEL: Record<string, string> = {
   catalog_offer: "Produk",
   supplier_quote: "Penawaran",
   campaign_evaluation: "Evaluasi",
+  automation: "Otomasi",
+  report: "Laporan",
   outlet: "Outlet",
 };
 /** Payload fields worth reading, in display order. Ids and flags are left out on purpose. */

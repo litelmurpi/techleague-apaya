@@ -5,6 +5,7 @@ import type { Database, Executor } from "@/db/types";
 import type { ProductSales, SalesAnalytics, SalesPoint, SalesTotals, StockOutlook } from "@/lib/analytics-view";
 import type { InventoryItem, SupplierQuote } from "@/lib/umkm-engine";
 import { ApiError, forbidden } from "./errors";
+import { addDays, daysBetween, localDate, localHour, startOf } from "./local-time";
 import { loadOutletData } from "./outlet-data";
 import type { ActorScope } from "./session";
 
@@ -16,18 +17,9 @@ const USAGE_DAYS = 7;
 /** Proposed, needs Azfa: warn this many days before the last moment an order from the fastest supplier arrives in time. */
 export const RESTOCK_BUFFER_DAYS = 1;
 
-/** Calendar arithmetic on YYYY-MM-DD, independent of any clock or timezone. */
-const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
-const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / DAY;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-/** Local "YYYY-MM-DDTHH" (sv-SE formats as ISO); its first ten characters are the date. */
-const localHour = (at: Date, timezone: string) =>
-  new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short", timeStyle: "medium" }).format(at).replace(" ", "T").slice(0, 13);
-const localDate = (at: Date, timezone: string) => localHour(at, timezone).slice(0, 10);
 const hoursOf = (date: string) => Array.from({ length: 24 }, (_, h) => `${date}T${String(h).padStart(2, "0")}`);
-/** The instant a local calendar day starts. */
-const startOf = (date: string, timezone: string) => sql`(${date}::date::timestamp at time zone ${timezone})`;
 
 function resolvePeriod(input: { from?: string; to?: string }, today: string) {
   const fieldErrors: Record<string, string> = {};
@@ -147,6 +139,27 @@ export async function loadStockOutlook(ex: Executor, outletId: string, timezone:
   return stockOutlook(items, quotes, new Map(used.map((u) => [u.itemId, u.qty / usageDays])));
 }
 
+/** What was sold on the local days `from` to `to`. A day counts as observed once the outlet has sales on record. */
+export async function loadPeriodSales(ex: Executor, outletId: string, timezone: string, from: string, to: string) {
+  const recordedFrom = await firstSaleDate(ex, outletId, timezone);
+  const isRecorded = (date: string) => recordedFrom !== null && date >= recordedFrom;
+  const { rows, transactions } = await salesRows(ex, outletId, timezone, startOf(from, timezone), startOf(addDays(to, 1), timezone));
+  const dates = Array.from({ length: daysBetween(from, to) + 1 }, (_, i) => addDays(from, i));
+  const observedDays = dates.filter(isRecorded).length;
+  // A renamed product stays one row, under the name it was last sold with.
+  const products: ProductSales[] = [...groupBy(rows, (r) => r.offerId ?? r.name).values()]
+    .map((group) => ({ offerId: group[0].offerId, name: group[group.length - 1].name, ...addUp(group) }))
+    .sort((a, b) => b.units - a.units || b.revenueIdr - a.revenueIdr || a.name.localeCompare(b.name));
+  const actual: SalesAnalytics["actual"] = {
+    ...totalsOf(rows, transactions),
+    period: { from, to, timezone },
+    observedDays,
+    coverage: observedDays / dates.length,
+    sourceKind: rows.length ? (rows.some((r) => r.synthetic) ? "synthetic" : "actual") : null,
+  };
+  return { rows, dates, isRecorded, actual, products };
+}
+
 /** OWNER only: revenue, HPP and gross profit from committed POS sales, plus how long the stock lasts. */
 export async function getSalesAnalytics(db: Database, actor: ActorScope, input: { from?: string; to?: string } = {}, now = new Date()): Promise<SalesAnalytics> {
   if (actor.role !== "OWNER") throw forbidden();
@@ -156,21 +169,12 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       const [{ timezone }] = await tx.select({ timezone: outlets.timezone }).from(outlets).where(eq(outlets.id, actor.outletId));
       const today = localDate(now, timezone);
       const { from, to, days } = resolvePeriod(input, today);
-      const recordedFrom = await firstSaleDate(tx, actor.outletId, timezone);
-      const isRecorded = (date: string) => recordedFrom !== null && date >= recordedFrom;
-
-      const current = await salesRows(tx, actor.outletId, timezone, startOf(from, timezone), startOf(addDays(to, 1), timezone));
-      const dates = Array.from({ length: days }, (_, i) => addDays(from, i));
-      const observedDays = dates.filter(isRecorded).length;
-      // A renamed product stays one row, under the name it was last sold with.
-      const products: ProductSales[] = [...groupBy(current.rows, (r) => r.offerId ?? r.name).values()]
-        .map((rows) => ({ offerId: rows[0].offerId, name: rows[rows.length - 1].name, ...addUp(rows) }))
-        .sort((a, b) => b.units - a.units || b.revenueIdr - a.revenueIdr || a.name.localeCompare(b.name));
+      const { rows, dates, isRecorded, actual, products } = await loadPeriodSales(tx, actor.outletId, timezone, from, to);
 
       // An unfinished day is compared with the same hours, never with a full day.
       const previousFrom = addDays(from, -days);
       const cutoff = new Date(now.getTime() - days * DAY);
-      let previousRows: typeof current.rows | null = null;
+      let previousRows: typeof rows | null = null;
       let previous: SalesAnalytics["previous"] = null;
       if (isRecorded(previousFrom)) {
         const p = await salesRows(tx, actor.outletId, timezone, startOf(previousFrom, timezone), to === today ? sql`${cutoff.toISOString()}::timestamptz` : startOf(from, timezone));
@@ -183,7 +187,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       const slots = granularity === "hour" ? hoursOf(from) : dates;
       const previousSlots = granularity === "hour" ? hoursOf(previousFrom) : dates.map((d) => addDays(d, -days));
       const size = slots[0].length;
-      const bySlot = groupBy(current.rows, (r) => r.hour.slice(0, size));
+      const bySlot = groupBy(rows, (r) => r.hour.slice(0, size));
       const previousBySlot = groupBy(previousRows ?? [], (r) => r.hour.slice(0, size));
       const [nowSlot, cutoffSlot] = [now, cutoff].map((at) => localHour(at, timezone).slice(0, size));
       const series: SalesPoint[] = slots.map((at, i) => ({
@@ -195,13 +199,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       return {
         asOf: now.toISOString(),
         today,
-        actual: {
-          ...totalsOf(current.rows, current.transactions),
-          period: { from, to, timezone },
-          observedDays,
-          coverage: observedDays / days,
-          sourceKind: current.rows.length ? (current.rows.some((r) => r.synthetic) ? "synthetic" : "actual") : null,
-        },
+        actual,
         previous,
         granularity,
         series,
