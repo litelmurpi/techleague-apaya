@@ -544,7 +544,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi dan audit log di server juga diganti outlet contoh baru.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server juga diganti outlet contoh baru.</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal

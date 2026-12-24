@@ -33,12 +33,12 @@ import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type W
 import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
-import { refreshServerDrafts, useOpenDrafts } from "@/lib/server-drafts";
+import { refreshServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (ws: Workspace, openDrafts: number) => number; badgeLabel?: string };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (openDrafts: number) => number; badgeLabel?: string };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -51,12 +51,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
         href: "/dashboard/approvals",
         label: "Persetujuan",
         icon: ClipboardCheck,
-        badge: (_ws, openDrafts) => openDrafts,
+        badge: (openDrafts) => openDrafts,
         badgeLabel: "draf perlu tindakan",
       },
       { href: "/dashboard/promo", label: "Promo & Poster", icon: Megaphone },
       { href: "/dashboard/evaluation", label: "Evaluasi", icon: TrendingUp },
-      { href: "/dashboard/automations", label: "Otomasi", icon: CalendarClock, badge: (ws) => ws.automations.filter((job) => job.active).length, badgeLabel: "otomasi aktif" },
+      { href: "/dashboard/automations", label: "Otomasi", icon: CalendarClock },
     ],
   },
   {
@@ -69,7 +69,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Evaluasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -92,7 +92,8 @@ function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
 
 export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
-  useAutomationScheduler();
+  const { linked, known } = useServerDrafts(state ? activeWorkspace(state).presetKey : "");
+  useAutomationScheduler(linked || !known);
   useThemeScope();
   const openDrafts = useOpenDrafts();
   const role = state?.role;
@@ -208,7 +209,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <ul className="flex flex-col gap-0.5">
               {g.items.map((item) => {
                 const active = item === current;
-                const count = item.badge?.(ws, openDrafts) ?? 0;
+                const count = item.badge?.(openDrafts) ?? 0;
                 return (
                   <li key={item.href}>
                     <Link
@@ -353,7 +354,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Transaksi POS, stok, draf PO, PO, evaluasi dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster, otomasi dan usaha buatan sendiri, juga kembali ke data awal.
+            Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster dan usaha buatan sendiri, juga kembali ke data awal.
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">

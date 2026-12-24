@@ -7,6 +7,7 @@ import type { AgentKey } from "@/lib/workspace-model";
 import { RecentAudit } from "./audit";
 import { useServerDrafts } from "@/lib/server-drafts";
 import { PoDraftCard } from "./po-draft-card";
+import { LatestReport } from "./report-schedules";
 import { SalesAnalyticsSection } from "./sales-analytics";
 import { AGENT_META, Empty, Meter, PLAN_STATUS_LABEL, Panel, PanelHead, StatusBadge, cx, useWorkspace } from "./ui";
 
@@ -21,7 +22,7 @@ export function Overview() {
   const livePlans = ws.plans.filter((p) => p.status !== "SUPERSEDED");
   const plan = [...livePlans].sort((a, b) => b.createdAt - a.createdAt)[0];
   const { drafts: serverDrafts } = useServerDrafts(ws.presetKey);
-  const drafts = [...serverDrafts, ...ws.drafts]; // automations still draft in the browser only
+  const drafts = [...serverDrafts, ...ws.drafts]; // a simulated business drafts in the browser only
   const pending = drafts.filter((d) => d.status === "PENDING");
   const attention = drafts.filter((d) => d.status === "PENDING" || d.status === "BLOCKED" || d.status === "STALE");
   const orders = drafts.filter((d) => d.status === "EXECUTED").length;
@@ -35,6 +36,7 @@ export function Overview() {
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-5">
       <SalesAnalyticsSection />
+      <LatestReport />
 
       <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.01em]">
         Promo dan tim agen <span className="text-[13px] font-normal text-[var(--d-mute)]">· rencana, draf dan evaluasi dari server, sisanya masih simulasi</span>

@@ -719,7 +719,9 @@ describe("Public demo store", () => {
       const store = await import("./workspace-store");
       const current = () => store.activeWorkspace(store.getState());
       store.actions.setRole("STAFF");
-      store.useAutomationScheduler();
+      store.useAutomationScheduler(true); // a business on the server runs its schedules there
+      expect([cleanups.pop(), vi.getTimerCount()]).toEqual([undefined, 0]);
+      store.useAutomationScheduler(false);
       vi.advanceTimersByTime(15_000);
       expect(current().automationRuns).toHaveLength(0);
 
@@ -730,7 +732,7 @@ describe("Public demo store", () => {
       expect(current().purchaseOrders).toHaveLength(0);
 
       cleanups.pop()?.();
-      store.useAutomationScheduler();
+      store.useAutomationScheduler(false);
       vi.advanceTimersByTime(15_000);
       expect(current().automationRuns).toHaveLength(1);
 
