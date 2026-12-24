@@ -1,8 +1,8 @@
 "use client";
 
-// Chat HQ: a full-screen agent workspace (rail, thread list, thread pane) over the real
-// workspace store. Threads are the routing targets; every reply comes from runHq /
-// runPlanFromChat, and draft actions reuse DraftCard (the same actions as Persetujuan).
+// Chat HQ: a full-screen agent workspace (rail, thread list, thread pane). Threads are the
+// routing targets. By default replies come from runHq / runPlanFromChat on the workspace
+// store and draft actions reuse DraftCard; with NEXT_PUBLIC_CHAT_API=1 they come from /api/chat.
 import Link from "next/link";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -48,7 +48,10 @@ import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
 import { DraftCard } from "./draft-card";
 import { PosterSvg } from "./poster";
 import { NoticeBar } from "./shell";
+import { ServerCardView } from "./server-cards";
+import { toSteps, type ViewMessage } from "./server-chat-model";
 import { ThemeToggle } from "./theme-toggle";
+import { serverChatEnabled, useServerChat } from "./use-server-chat";
 import { Btn, Meter, StatusBadge, cx, numCls, tdCls, thCls, useWorkspace } from "./ui";
 import { AGENT_NAME, STEP_STATUS, THREADS, dayStamp, draftsForCard, pendingDraftCount, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ThreadDef } from "./hq-chat-model";
 import "./hq-chat.css";
@@ -113,11 +116,17 @@ export function ChatWorkspace() {
   const resetRef = useRef<HTMLDialogElement>(null);
   const [now] = useState(() => Date.now());
 
+  const useServer = serverChatEnabled(ws);
+  const server = useServerChat(useServer, ws, role);
+  // In server mode the thread list, badges and search read the server's messages instead of the store's.
+  const view: Workspace = useServer ? { ...ws, chat: server.messages } : ws;
+
   const thread = THREADS.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
   const setText = (v: string) => setTexts((m) => ({ ...m, [route]: v }));
-  const running = !!run;
-  const runningHere = run?.route === route;
+  const running = !!run || !!server.live;
+  const busyRoute = server.live?.route ?? run?.route;
+  const runningHere = busyRoute === route;
   const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
 
   // Reveal the run's steps, then commit it to the store (reduced motion: at once).
@@ -150,12 +159,18 @@ export function ChatWorkspace() {
   function send(raw: string) {
     const p = raw.trim();
     if (!p || p.length > 500 || running) return;
+    if (useServer) {
+      server.send(route, p, () => setTexts((m) => ({ ...m, [route]: raw })));
+      setText("");
+      return;
+    }
     start(route, p, (w, rl, now) => runHq(w, p, route, { role: rl, now }), raw);
     setText("");
   }
 
   function choosePrice(card: Extract<Card, { type: "pricing" }>, priceIdr: number) {
     if (running || card.budgetIdr === undefined) return;
+    if (useServer) return server.choosePrice(priceIdr);
     const userText = `Pakai harga ${formatRupiah(priceIdr)} untuk ${card.targetQty} ${card.offerName}.`;
     start("HQ", userText, (w, rl, now) => runPlanFromChat(w, { offerId: card.offerId, targetQty: card.targetQty, priceIdr, budgetIdr: card.budgetIdr ?? null }, userText, { role: rl, now }), null);
   }
@@ -187,14 +202,18 @@ export function ChatWorkspace() {
 
   // Messages of this thread: saved ones, locally stopped runs, then the run in progress.
   type Item = { kind: "msg"; m: ChatMessage } | { kind: "stopped"; s: Stopped } | { kind: "run" };
-  const itemAt = (it: Item) => (it.kind === "msg" ? it.m.at : it.kind === "stopped" ? it.s.at : (run?.at ?? 0));
+  const itemAt = (it: Item) => (it.kind === "msg" ? it.m.at : it.kind === "stopped" ? it.s.at : (server.live?.at ?? run?.at ?? 0));
   const items: Item[] = [
-    ...threadMessages(ws, route).map((m): Item => ({ kind: "msg", m })),
+    ...threadMessages(view, route).map((m): Item => ({ kind: "msg", m })),
     ...stopped.filter((s) => s.route === route).map((s): Item => ({ kind: "stopped", s })),
   ].sort((a, b) => itemAt(a) - itemAt(b));
   if (runningHere) items.push({ kind: "run" });
 
-  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}`;
+  const liveText = server.live?.userText ?? run?.preview.find((m) => m.role === "user")?.text;
+  const liveSteps = server.live ? toSteps(server.live.turn?.steps ?? []) : steps;
+  const serverError = useServer && server.error?.route === route ? server.error : null;
+
+  const lastKey = `${route}:${view.chat.length}:${stopped.length}:${run?.shown ?? -1}:${liveSteps.length}:${serverError ? 1 : 0}`;
   const lastRoute = useRef(route);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -204,8 +223,8 @@ export function ChatWorkspace() {
     el.scrollTo({ top: el.scrollHeight, behavior: jump ? "auto" : "smooth" });
   }, [lastKey, route, reduced, pane]);
 
-  const visible = searchThreads(ws, query, onlyAction);
-  const actionCount = THREADS.filter((t) => threadNeedsAction(ws, t.route)).length;
+  const visible = searchThreads(view, query, onlyAction);
+  const actionCount = THREADS.filter((t) => threadNeedsAction(view, t.route)).length;
   const pending = pendingDraftCount(ws);
   const chips = quickPrompts(ws);
 
@@ -316,7 +335,7 @@ export function ChatWorkspace() {
               {groupOpen || query ? (
                 <ul>
                   {visible.map((t) => (
-                    <ThreadItem key={t.route} t={t} ws={ws} now={now} current={t.route === route} running={run?.route === t.route} onOpen={() => openThread(t.route)} />
+                    <ThreadItem key={t.route} t={t} ws={view} now={now} current={t.route === route} running={busyRoute === t.route} onOpen={() => openThread(t.route)} />
                   ))}
                 </ul>
               ) : null}
@@ -386,11 +405,9 @@ export function ChatWorkspace() {
                     </>
                   ) : (
                     <>
-                      {run!.preview.filter((m) => m.role === "user").map((m) => (
-                        <OwnerBubble key={m.id} text={m.text} live />
-                      ))}
+                      {liveText ? <OwnerBubble text={liveText} live /> : null}
                       <div className="hqc-msg is-agent is-live">
-                        {steps.length ? <Steps id="run" steps={steps} shown={run!.shown} running open={openSteps} toggle={toggleStep} /> : null}
+                        {liveSteps.length ? <Steps id="run" steps={liveSteps} shown={server.live ? liveSteps.length : run!.shown} running open={openSteps} toggle={toggleStep} /> : null}
                         <p className="hqc-typing" aria-hidden="true">
                           <i />
                           <i />
@@ -403,6 +420,16 @@ export function ChatWorkspace() {
               );
             })
           )}
+          {serverError ? (
+            <div className="hqc-msg is-agent" role="alert">
+              <p className="hqc-bubble is-failed">{serverError.text}</p>
+              {serverError.retry ? (
+                <button type="button" className="hqc-btn" disabled={running} onClick={serverError.retry}>
+                  Coba lagi
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         <form
@@ -426,7 +453,7 @@ export function ChatWorkspace() {
             onKeyDown={onKey}
           />
           {text.length > 400 ? <span className="hqc-counter">{text.length}/500</span> : null}
-          {runningHere ? (
+          {runningHere && !useServer ? (
             <button key="stop" type="button" className="hqc-send is-stop" aria-label="Hentikan" title="Hentikan" onClick={stop}>
               <Square size={13} fill="currentColor" aria-hidden="true" />
             </button>
@@ -448,7 +475,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Semua rencana, draf PO, PO, poster, evaluasi dan percakapan di browser ini kembali ke data awal.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Semua rencana, draf PO, PO, poster, evaluasi dan percakapan di browser ini kembali ke data awal.{useServer ? " Riwayat di server tidak dihapus." : ""}</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -461,6 +488,7 @@ export function ChatWorkspace() {
                 setRun(null);
                 setStopped([]);
                 setTexts({});
+                server.reset();
                 actions.reset();
               }}
             >
@@ -504,7 +532,7 @@ function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
   );
 }
 
-function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ViewMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
   const steps = m.steps ?? [];
   return (
     <div className="hqc-msg is-agent">
@@ -512,6 +540,9 @@ function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; o
       <p className={cx("hqc-bubble", m.status === "FAILED" && "is-failed")}>{m.text}</p>
       {m.cards?.map((c, i) => (
         <CardView key={i} card={c} onChoose={onChoose} disabled={disabled} />
+      ))}
+      {m.serverCards?.map((c) => (
+        <ServerCardView key={c.id} card={c} />
       ))}
     </div>
   );

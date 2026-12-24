@@ -37,6 +37,8 @@ const TOOL_LABEL: Record<string, string> = {
   generate_promo_poster: "Siapkan poster",
   draft_copy_preview: "Tulis copy pratinjau",
   get_campaign_evaluation: "Evaluasi promo",
+  delegate_finance: "Teruskan ke Finance",
+  delegate_read: "Teruskan ke divisi terkait",
 };
 
 /** Business label for a trace step; unknown tools fall back to readable words. */
