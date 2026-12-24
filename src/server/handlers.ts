@@ -15,6 +15,7 @@ import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
+import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
@@ -260,6 +261,13 @@ export function createHandlers(
       const result = await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) });
       dispatchLater(db, actor);
       return ok(result, rid, { status: 201 });
+    }),
+
+    inboxList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listInbox(db, actor)), rid)),
+
+    inboxSeen: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { seenAt } = await readJson(request);
+      return ok(await markInboxSeen(db, actor, { seenAt }), rid);
     }),
 
     tasksList: authed({ write: false }, async ({ request, db, rid, actor }) =>

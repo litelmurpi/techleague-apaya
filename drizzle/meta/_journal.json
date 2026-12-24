@@ -64,6 +64,13 @@
       "when": 1798114354453,
       "tag": "0008_staff_tasks",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798118023846,
+      "tag": "0009_inbox_seen",
+      "breakpoints": true
     }
   ]
 }

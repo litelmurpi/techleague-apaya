@@ -62,6 +62,7 @@ export const memberships = pgTable(
       .notNull()
       .references(() => outlets.id, { onDelete: "cascade" }),
     role: text("role").notNull().default("OWNER"), // OWNER | STAFF
+    inboxSeenAt: timestamp("inbox_seen_at", { withTimezone: true }), // inbox entries up to here are read
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("memberships_user_outlet_unique").on(table.userId, table.outletId)]

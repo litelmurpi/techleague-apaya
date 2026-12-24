@@ -191,8 +191,13 @@ const toAutomation = (row: AutomationRow, timezone: string): Automation => ({
   lastResult: row.lastResult as Automation["lastResult"],
 });
 
-const toReport = (row: ReportRow, content: unknown = null): Report => {
+/** The summary in what a job wrote, or null when no model wrote one. */
+export function summaryOf(content: unknown): string | null {
   const summary = (content as { aiSummary?: unknown } | null)?.aiSummary;
+  return typeof summary === "string" ? summary : null;
+}
+
+const toReport = (row: ReportRow, content: unknown = null): Report => {
   return {
     id: row.id,
     jobType: row.jobType as ReportType,
@@ -200,7 +205,7 @@ const toReport = (row: ReportRow, content: unknown = null): Report => {
     revision: row.revision,
     trigger: row.trigger as Report["trigger"],
     metrics: row.metricsJson as ReportMetrics,
-    aiSummary: typeof summary === "string" ? summary : null,
+    aiSummary: summaryOf(content),
     createdAt: row.createdAt.toISOString(),
   };
 };
