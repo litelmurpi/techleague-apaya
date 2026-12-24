@@ -47,6 +47,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
+import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
 import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
@@ -136,8 +137,6 @@ export function ChatWorkspace() {
   const active = useRef(0);
   const unsaved = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
-  /** Ids of messages without a final answer, by content: sending the same one again returns the first reply instead of a second plan. */
-  const unanswered = useRef(new Map<string, string>());
 
   const thread = THREADS.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
@@ -189,11 +188,13 @@ export function ChatWorkspace() {
     try {
       const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
-      const content = JSON.stringify(turn.body);
-      const clientMessageId = unanswered.current.get(content) ?? crypto.randomUUID();
-      unanswered.current.set(content, clientMessageId);
-      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } });
-      unanswered.current.delete(content);
+      // The same message sent again after a lost answer, also after a reload, returns the first reply instead of a second plan.
+      const clientMessageId = await openWrite("/api/plans/chat", turn.body);
+      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } }).catch((e: unknown) => {
+        if (isRefusal(e)) closeWrite(clientMessageId);
+        throw e;
+      });
+      closeWrite(clientMessageId);
       // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
       if (reply.plan) await loadServerDrafts(session).catch(() => undefined);
       const commit = () => {
