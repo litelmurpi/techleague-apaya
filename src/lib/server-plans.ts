@@ -1,4 +1,4 @@
-import { evaluateMargin, type DraftStatus } from "./umkm-engine";
+import { evaluateMargin, type CampaignEvaluation, type DraftStatus, type RecordedSales } from "./umkm-engine";
 import { makePoster, type ChatMessage, type PlanStatus, type PromoPlan, type Workspace } from "./workspace-model";
 
 // Brings plans stored on the server into the browser workspace, where Promo, Evaluasi and Ringkasan read them.
@@ -15,6 +15,9 @@ export type ServerPlan = {
   status: string;
   supersedesPlanId: string | null;
   draftIds: string[];
+  posSales: RecordedSales & { transactions: number };
+  /** Newest first. */
+  evaluations: (CampaignEvaluation & { id: string; planId: string; planVersion: number; source: "POS" | "MANUAL"; posUnits: number; isSynthetic: boolean; createdAt: string })[];
   createdAt: string;
 };
 
@@ -69,11 +72,17 @@ export function mergeServerPlans(input: Workspace, plans: ServerPlan[], drafts: 
     }
     plan.status = status;
     plan.draftIds = s.draftIds;
+    plan.posSales = s.posSales;
     // One valid poster per menu: the newest plan's, as long as that plan still stands.
     const newest = plans.find((p) => p.offerName === s.offerName)!.id === s.id;
     const poster = ws.posters.find((p) => p.id === posterIdOf(s.id));
     if (poster) poster.status = newest && !["STALE", "REJECTED", "SUPERSEDED"].includes(status) ? "CURRENT" : "OUTDATED";
   }
+  const stored = plans.flatMap((s) => s.evaluations.map((e) => ({ ...e, offerName: s.offerName, recommendations: [], createdAt: Date.parse(e.createdAt) })));
+  ws.evaluations = [
+    ...ws.evaluations.filter((e) => !gone.has(e.planId) && !plans.some((s) => s.id === e.planId)),
+    ...stored.sort((a, b) => a.createdAt - b.createdAt),
+  ];
   return ws;
 }
 

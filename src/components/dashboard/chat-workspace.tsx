@@ -544,7 +544,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana, poster dan evaluasi di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO dan audit log di server juga diganti outlet contoh baru.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi dan audit log di server juga diganti outlet contoh baru.</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -910,7 +910,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
     case "evaluation": {
       const e = card.evaluation;
       return (
-        <CardShell icon={TrendingUp} title={`Pratinjau evaluasi · ${card.offerName}${card.assumesEightyPercent ? " (simulasi / asumsi 80%)" : ""}`}>
+        <CardShell icon={TrendingUp} title={`Pratinjau evaluasi · ${card.offerName}${card.assumesEightyPercent ? " (simulasi / asumsi 80%)" : card.fromPos ? " (dari kasir)" : ""}`}>
           <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)] sm:grid-cols-4">
             <Stat k="Terjual" v={`${e.actualUnitsSold}/${e.targetQty}`} />
             <Stat k="Omzet riil" v={formatRupiah(e.actualRevenueIdr)} />

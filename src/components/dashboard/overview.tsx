@@ -37,7 +37,7 @@ export function Overview() {
       <SalesAnalyticsSection />
 
       <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.01em]">
-        Promo dan tim agen <span className="text-[13px] font-normal text-[var(--d-mute)]">· rencana dan draf dari server, sisanya masih simulasi</span>
+        Promo dan tim agen <span className="text-[13px] font-normal text-[var(--d-mute)]">· rencana, draf dan evaluasi dari server, sisanya masih simulasi</span>
       </h2>
       <Panel className="grid grid-cols-2 divide-[var(--d-line)] max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r lg:grid-cols-4 lg:divide-x">
         <Kpi icon={ShieldCheck} label="Margin guardrail" value={formatPct(ws.policy.marginThresholdPct, Number.isInteger(ws.policy.marginThresholdPct) ? 0 : 2)} sub={plan ? `Rencana terakhir ${formatPct(plan.margin.marginPct)}` : "Belum ada rencana"} tone={plan && !plan.margin.passes ? "danger" : undefined} />
