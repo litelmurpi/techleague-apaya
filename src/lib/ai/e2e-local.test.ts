@@ -167,7 +167,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     const lateReplay = prepareProcurementDraft(artifactStore, fixture, ownerScope("OPS"), { sourceRef: aiDraft.sourceRef as never,
       offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, idempotencyKey: aiDraft.idempotencyKey }, { now: () => new Date(at + 25 * 3_600_000) });
     expect(lateReplay).toMatchObject({ status: "stale", issues: [{ code: "DRAFT_EXPIRED" }] });
-    expect(artifactStore.state.poDrafts[0]).toMatchObject({ poApproved: false, status: "PENDING_OWNER_APPROVAL" });
+    expect(artifactStore.state.poDrafts[0]).toMatchObject({ poApproved: false, status: "STALE" });
 
     // AT-16: Finance evaluates 40 realized units and records PROMO_OUTCOME through the trusted run scope.
     plan = { FINANCE: ["get_campaign_evaluation", { planId: pending.planId, planVersion: 2, offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, actualUnits: 40, sourceKind: "POS" }] };

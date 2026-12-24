@@ -54,11 +54,12 @@ const offerHpp = (fx: ScopedFixture, offerId: string) => {
 
 export type PoDraftItem = {
   itemId: string; itemName: string; baseUnit: BaseUnit; shortage: number; supplierId: string; supplierName: string;
+  excess: number; isPerishable: boolean; perishableWarning: boolean; costVariancePerUnitIdr: number;
   quoteId: string; packLabel: string; packs: number; buyQty: number; pricePerPackIdr: number; totalIdr: number;
 };
 export type PoDraftRecord = {
   id: string; workspaceId: string; outletId: string; version: number; sourceRef: z.infer<typeof sourceRefSchema>;
-  status: "PENDING_OWNER_APPROVAL" | "SUPERSEDED"; poApproved: false; items: PoDraftItem[]; totalIdr: number;
+  status: "PENDING_OWNER_APPROVAL" | "SUPERSEDED" | "STALE"; poApproved: false; items: PoDraftItem[]; totalIdr: number;
   sourceHash: string; createdBy: string; createdAt: string; expiresAt: string; idempotencyKey: string; payloadHash: string;
 };
 export type PosterRecord = {
@@ -115,9 +116,18 @@ export type ProcurementInput = z.input<typeof procurementInputSchema>;
 const sourceKey = (ref: z.infer<typeof sourceRefSchema>) =>
   ref.kind === "PROMO_PLAN" ? `plan:${ref.planId}` : ref.kind === "STOCK_EPISODE" ? `episode:${ref.episodeId}` : `forecast:${ref.forecastId}`;
 
+export type ProcurementTradeOffs = {
+  spendingLimitIdr: number | null;
+  requestedTotalIdr: number;
+  maxAffordableTargetQty: number | null;
+  alternativeQuotesAvailable: boolean;
+  unsourcedItemIds: string[];
+  ownerPolicyRequiredForLimitChange: true;
+};
+
 export function prepareProcurementDraft(
   store: PromoArtifactStore, fixture: unknown, scope: ToolScope, input: ProcurementInput, opts: Opts = {},
-): ServiceEnvelope<{ draft: PoDraftRecord | null; idempotentReplay: boolean; marginPct?: number }> {
+): ServiceEnvelope<{ draft: PoDraftRecord | null; idempotentReplay: boolean; marginPct?: number; tradeOffs?: ProcurementTradeOffs }> {
   const auth = authorize(scope, fixture, { owner: ["OPS", "HQ"] });
   if (!("fx" in auth)) return auth;
   const parsed = procurementInputSchema.safeParse(input);
@@ -129,10 +139,21 @@ export function prepareProcurementDraft(
   const replay = store.state.poDrafts.find(d => store.inScope(scope)(d) && d.idempotencyKey === p.idempotencyKey);
   if (replay) {
     if (replay.payloadHash !== payloadHash) return fail("conflict", "IDEMPOTENCY_CONFLICT", "Same idempotencyKey with a different payload.");
-    const expired = Date.parse(replay.expiresAt) <= (opts.now ?? (() => new Date()))().getTime();
-    return expired
-      ? { status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues: [{ code: "DRAFT_EXPIRED" }] }
-      : { status: "ok", data: { draft: clone(replay), idempotentReplay: true } };
+    if (replay.status === "SUPERSEDED") return {
+      status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues: [{ code: "DRAFT_SUPERSEDED" }],
+    };
+    const nowMs = (opts.now ?? (() => new Date()))().getTime();
+    const expired = nowMs >= Date.parse(replay.expiresAt);
+    const sourceChanged = replay.sourceHash !== sourceHash;
+    if (replay.status === "STALE" || expired || sourceChanged) {
+      replay.status = "STALE";
+      const issues: ServiceIssue[] = [];
+      if (expired) issues.push({ code: "DRAFT_EXPIRED" });
+      if (sourceChanged) issues.push({ code: "SOURCE_DATA_CHANGED" });
+      if (!expired && !sourceChanged) issues.push({ code: "DRAFT_STALE" });
+      return { status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues };
+    }
+    return { status: "ok", data: { draft: clone(replay), idempotentReplay: true } };
   }
 
   let offer: CatalogOffer;
@@ -155,7 +176,34 @@ export function prepareProcurementDraft(
   const plan = calculateStockAndPoDrafts({ offer, items: workspace.items, quotes: workspace.quotes, targetQty, policy: workspace.policy });
   if (plan.missingStock.length) return { status: "missing_data", issues: plan.missingStock.map(m => ({ code: "MISSING_STOCK", field: m.itemId })) };
   const blocked = plan.drafts.filter(d => d.status === "BLOCKED");
-  if (blocked.length) return { status: "blocked", issues: blocked.flatMap(d => d.blockReasons).map(message => ({ code: plan.overLimit ? "SPENDING_LIMIT_EXCEEDED" : "UNSOURCED_ITEM", message })) };
+  if (blocked.length) {
+    const unsourcedItemIds = blocked.flatMap(d => d.unsourced.map(u => u.itemId));
+    let maxAffordableTargetQty: number | null = null;
+    if (p.sourceRef.kind === "PROMO_PLAN" && workspace.policy.spendingLimitIdr !== null && !unsourcedItemIds.length) {
+      maxAffordableTargetQty = 0;
+      let low = 1;
+      let high = targetQty - 1;
+      while (low <= high) {
+        const candidate = low + Math.floor((high - low) / 2);
+        const subPlan = calculateStockAndPoDrafts({ offer, items: workspace.items, quotes: workspace.quotes, targetQty: candidate, policy: workspace.policy });
+        if (subPlan.totalIdr <= workspace.policy.spendingLimitIdr && !subPlan.drafts.some(d => d.status === "BLOCKED")) {
+          maxAffordableTargetQty = candidate;
+          low = candidate + 1;
+        } else {
+          high = candidate - 1;
+        }
+      }
+    }
+    return {
+      status: "blocked",
+      issues: blocked.flatMap(d => d.blockReasons).map(message => ({ code: plan.overLimit ? "SPENDING_LIMIT_EXCEEDED" : "UNSOURCED_ITEM", message })),
+      data: { draft: null, idempotentReplay: false, marginPct, tradeOffs: {
+        spendingLimitIdr: workspace.policy.spendingLimitIdr, requestedTotalIdr: plan.totalIdr, maxAffordableTargetQty,
+        alternativeQuotesAvailable: plan.drafts.some(d => d.items.some(i => i.alternatives.length > 0)),
+        unsourcedItemIds, ownerPolicyRequiredForLimitChange: true,
+      } },
+    };
+  }
   if (plan.drafts.length === 0) return { status: "ok", data: { draft: null, idempotentReplay: false, marginPct }, issues: [{ code: "NO_SHORTAGE" }] };
 
   const now = (opts.now ?? (() => new Date()))();
@@ -167,6 +215,8 @@ export function prepareProcurementDraft(
     status: "PENDING_OWNER_APPROVAL", poApproved: false,
     items: plan.drafts.flatMap(d => d.items.map(i => ({
       itemId: i.itemId, itemName: i.itemName, baseUnit: i.baseUnit, shortage: i.shortage, supplierId: i.supplierId, supplierName: i.supplierName,
+      excess: i.excess, isPerishable: i.isPerishable, perishableWarning: i.excess > 0 && i.isPerishable,
+      costVariancePerUnitIdr: i.costVariancePerUnitIdr,
       quoteId: i.quoteId, packLabel: i.packLabel, packs: i.packs, buyQty: i.buyQty, pricePerPackIdr: i.pricePerPackIdr, totalIdr: i.totalIdr,
     }))),
     totalIdr: plan.totalIdr, sourceHash, createdBy: scope.actorId ?? scope.agentRole,
@@ -176,6 +226,31 @@ export function prepareProcurementDraft(
   for (const prior of chain) if (prior.status === "PENDING_OWNER_APPROVAL") prior.status = "SUPERSEDED";
   store.state.poDrafts.push(draft);
   return { status: "ok", data: { draft: clone(draft), idempotentReplay: false, marginPct } };
+}
+
+/** Checks an owner-visible draft against its TTL and the current committed fixture. */
+export function evaluatePoDraftFreshness(
+  store: PromoArtifactStore, fixture: unknown, scope: ToolScope, draftId: string, opts: Opts = {},
+): ServiceEnvelope<{ draft: PoDraftRecord; expired: boolean; sourceChanged: boolean }> {
+  const auth = authorize(scope, fixture, { owner: ["OPS", "HQ", "FINANCE"] });
+  if (!("fx" in auth)) return auth;
+  const draft = store.state.poDrafts.find(d => store.inScope(scope)(d) && d.id === draftId);
+  if (!draft) return fail("not_found", "DRAFT_NOT_FOUND");
+  if (draft.status === "SUPERSEDED") return {
+    status: "stale", data: { draft: clone(draft), expired: false, sourceChanged: false }, issues: [{ code: "DRAFT_SUPERSEDED" }],
+  };
+  const nowMs = (opts.now ?? (() => new Date()))().getTime();
+  const expired = nowMs >= Date.parse(draft.expiresAt);
+  const sourceChanged = auth.fx.sourceHash !== draft.sourceHash;
+  if (draft.status === "STALE" || expired || sourceChanged) {
+    draft.status = "STALE";
+    const issues: ServiceIssue[] = [];
+    if (expired) issues.push({ code: "DRAFT_EXPIRED" });
+    if (sourceChanged) issues.push({ code: "SOURCE_DATA_CHANGED" });
+    if (!expired && !sourceChanged) issues.push({ code: "DRAFT_STALE" });
+    return { status: "stale", data: { draft: clone(draft), expired, sourceChanged }, issues };
+  }
+  return { status: "ok", data: { draft: clone(draft), expired: false, sourceChanged: false } };
 }
 
 // ---------------------------------------------------------------------------

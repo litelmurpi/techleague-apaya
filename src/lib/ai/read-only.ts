@@ -1,6 +1,6 @@
 import { APICallError, generateText, isStepCount, tool, type ToolSet } from "ai";
 import { z } from "zod";
-import { marginInputSchema, parseScopedFixture, type FixtureContext } from "./context";
+import { marginInputSchema, proposePricingInputSchema, parseScopedFixture, type FixtureContext } from "./context";
 import { forecastHorizonSchema, projectForecastIngredientNeed, type ForecastArtifact, type ForecastRequest } from "./forecast";
 import type { MemoryStore, TrustedScope } from "./memory";
 import type { AgentRole, ResolvedAgentModel } from "./models";
@@ -20,6 +20,9 @@ const periodSchema = z.strictObject({ start: z.iso.date(), endExclusive: z.iso.d
 const canonical = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const planRefSchema = z.strictObject({ planId: canonical, planVersion: z.number().int().positive() });
 const forecastSchema = z.strictObject({ offerId: canonical, horizon: forecastHorizonSchema });
+const prepareStaffTaskSchema = z.strictObject({
+  taskId: canonical, assigneeId: canonical, title: z.string().trim().min(1).max(200), itemId: canonical.optional(),
+});
 const completeTaskSchema = z.strictObject({ taskId: canonical, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional() });
 const evaluationSchema = planRefSchema.extend({
   offerId: canonical, priceIdr: z.number().int().positive().safe(), targetQty: z.number().int().positive().safe(),
@@ -82,6 +85,8 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
         { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
   }
   if (store && role === "OPS") {
+    add("prepare_staff_task", "Siapkan tugas pemeriksaan operasional staf tanpa mengubah stok.", prepareStaffTaskSchema, input =>
+      createStaffOperationalTools(store, deps.fixture, scope, opts).assignStaffTask(input));
     add("prepare_po_draft", "Siapkan draft PO untuk rencana promo yang lolos margin; tidak menyetujui PO.", poDraftSchema, input =>
       prepareProcurementDraft(store, deps.fixture, scope, {
         sourceRef: { kind: "PROMO_PLAN", planId: input.planId, planVersion: input.planVersion },
@@ -138,6 +143,7 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
 
     const roleTools: Record<SpecialistRole, ToolSet> = {
       FINANCE: {
+        propose_pricing_options: register("propose_pricing_options", "Opsi harga deterministik sesuai batas margin outlet.", proposePricingInputSchema, context.proposePricingOptions),
         get_offer_cost: register("get_offer_cost", "Biaya resep canonical untuk menu.", offerSchema, input => context.getOfferCost(input.offerId)),
         evaluate_margin: register("evaluate_margin", "Margin dari harga dan jumlah eksplisit.", marginInputSchema, context.evaluateMargin),
         get_sales_summary: register("get_sales_summary", "Ringkasan riwayat sintetis periode WIB, tanggal mulai inklusif dan akhir eksklusif.", periodSchema, input => context.getSalesSummary(input.start, input.endExclusive)),

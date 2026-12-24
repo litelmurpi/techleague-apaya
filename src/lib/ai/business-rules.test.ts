@@ -1,0 +1,446 @@
+import { describe, expect, it } from "vitest";
+import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, normalizeQty, rankQuotes, type UnitConversion } from "../umkm-engine";
+import { presetTokoRitelKaryaLokal } from "../workspace-model";
+import { createFixtureContext } from "./context";
+import type { ForecastArtifact } from "./forecast";
+import { createPromoArtifactStore, createStaffOperationalTools, generatePromoPoster, prepareProcurementDraft } from "./promo-tools";
+import { createFakeJobStore } from "./jobs";
+import { demandInsightInput, recordPromoOutcome, type DailySaleRow } from "./learning";
+import { createMemoryStore, createTrustedScope, type ActorScope } from "./memory";
+import {
+  assertStaffSafePayload, createKedaiKopiPagiFixture, DEFAULT_DEMAND_THRESHOLDS, evaluateDemandInsightRule,
+  evaluateForecastEligibility, evaluatePeriodicReportTrigger, evaluatePriorOutcomeEligibility, evaluateReportEmailGate,
+  evaluateStaffCheckTaskRule, evaluateStockTrigger, reconcilePromoRealization, STAFF_TOOL_ALLOWLIST,
+} from "./business-rules";
+
+function requireOk<T extends { status: string }>(result: T): Extract<T, { status: "ok" }> {
+  if (result.status !== "ok") throw new Error(`Expected ok, got ${result.status}`);
+  return result as Extract<T, { status: "ok" }>;
+}
+
+const WS = "ws-kopi-pagi";
+const scope: ActorScope = { workspaceId: WS, outletId: WS, actorRole: "OWNER", agentRole: "FINANCE" };
+const dateAt = (i: number) => new Date(Date.parse("2026-11-01") + i * 86_400_000).toISOString().slice(0, 10);
+const rows = (): DailySaleRow[] => Array.from({ length: 28 }, (_, i) => ({ date: dateAt(i), offerId: "americano-r", qtySold: [0, 6].includes(new Date(dateAt(i)).getUTCDay()) ? 20 : 10, source: "synthetic" }));
+const demandOpts = { periodStart: "2026-11-01", closedThroughDate: "2026-11-28" };
+const stockInput = { workspaceId: WS, outletId: WS, itemId: "beans", available: 300, threshold: 500, policyVersion: "v1", existingEpisodes: [] };
+const opened = { episodeId: "ep1", status: "OPEN" as const, openedAt: "2026-12-24T00:00:00Z" };
+const report = { workspaceId: WS, outletId: WS, jobType: "DAILY_REPORT" as const, periodStart: "2026-12-23", policyVersion: "v1", nowMs: Date.parse("2026-12-23T17:00:00Z") };
+const task = { outletId: WS, itemId: "beans", itemName: "Biji Kopi", reason: "STOCK_UNKNOWN" as const, episodeKey: "ep1", assigneeId: "staff-ani", existingOpenTasks: [] };
+const realization = { planId: "wisuda", planVersion: 1, targetQty: 50, priceIdr: 22000, hppIdr: 12500, isSynthetic: true,
+  posSales: [{ saleId: "sale1", unitsSold: 30, status: "COMMITTED" as const }, { saleId: "void1", unitsSold: 5, status: "VOIDED" as const }],
+  manualEntries: [{ entryId: "entry1", unitsSold: 10, referencedSaleIds: ["offline1"] }] };
+function forecast(): ForecastArtifact {
+  return { forecastId: "fc1", workspaceId: WS, outletId: WS, entityType: "offer", entityId: "americano-r", unit: "pcs",
+    actualCutoff: "2026-12-20", horizon: 1, modelUsed: "moving_average_7d", status: "COMPLETED", sourceKind: "forecast", inputSourceKind: "synthetic",
+    coverage: { observedDays: 28, expectedDays: 28, missingDays: 0, ratio: 1 }, predictions: [{ date: "2026-12-21", point: 20 }] };
+}
+
+describe("AT-15 Pagi, custom profile and AT-15R retail", () => {
+  it("computes canonical Pagi cost, margin, procurement and independent fixture instances", () => {
+    const fx = createKedaiKopiPagiFixture();
+    const w = fx.workspace;
+    expect(calculateOfferHpp(w.offers[0], w.items)).toMatchObject({ ok: true, hppIdr: 4630 });
+    expect(evaluateMargin(18000, 4630, 35)).toMatchObject({ passes: true, marginPctDisplay: 74.28 });
+    const plan = calculateStockAndPoDrafts({ ...w, offer: w.offers[0], targetQty: 40 });
+    expect(plan.lines.find(l => l.itemId === "beans")).toMatchObject({ need: 720, stock: 300, shortage: 420 });
+    expect(plan.drafts[0].items[0]).toMatchObject({ buyQty: 1000, totalIdr: 160000, excess: 580 });
+    expect(plan.totalIdr).toBe(160000);
+    expect(fx).toMatchObject({ synthetic: true, referencePricesIdr: { "americano-r": 18000 }, workspace: { id: WS, outletId: WS } });
+    w.items[0].stock = 0;
+    expect(createKedaiKopiPagiFixture().workspace.items[0].stock).toBe(300);
+  });
+
+  it("runs a custom profile through scoped context without preset identity dependencies", () => {
+    const fx = createKedaiKopiPagiFixture();
+    fx.workspace.id = "custom";
+    fx.workspace.outletId = "custom-outlet";
+    fx.workspace.name = "Kedai Mandiri";
+    const ctx = createFixtureContext(fx, { workspaceId: "custom", outletId: "custom-outlet", actorRole: "OWNER", agent: "FINANCE" });
+    expect(ctx.evaluateMargin({ offerId: "americano-r", targetQty: 40, priceIdr: 18000 })).toMatchObject({ status: "ok", data: { hppIdr: 4630, marginPctDisplay: 74.28 } });
+  });
+
+  it("preserves retail 20-bundle shortage, pack rounding and quote variance", () => {
+    const w = presetTokoRitelKaryaLokal(0);
+    const plan = calculateStockAndPoDrafts({ ...w, offer: w.offers[0], targetQty: 20 });
+    expect(plan.drafts[0].items[0]).toMatchObject({ itemId: "kaos", shortage: 8, packs: 2, buyQty: 10, excess: 2, totalIdr: 440000, costVariancePerUnitIdr: -1000 });
+  });
+});
+
+describe("AT-19 stock trigger lifecycle", () => {
+  it("opens, deduplicates, recovers at threshold and opens ep2 with least-privilege jobs", async () => {
+    const first = requireOk(evaluateStockTrigger(stockInput));
+    expect(first).toMatchObject({ status: "ok", decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 1, shouldEnqueueJob: true,
+      job: { jobType: "STOCK_CRITICAL", dedupeKey: `STOCK_CRITICAL:${WS}:beans:ep1`, payload: { itemId: "beans", requiredQty: 500 }, allowedActions: ["persist_finding"] } });
+    const store = createFakeJobStore(() => 0);
+    expect((await store.enqueueJob(first.job!)).created).toBe(true);
+    expect((await store.enqueueJob(first.job!)).created).toBe(false);
+    expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [opened] })).toMatchObject({ decision: "DEDUPLICATED_OPEN_EPISODE", shouldEnqueueJob: false, activeEpisodeId: "ep1" });
+    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [opened] })).toMatchObject({ decision: "CLOSE_RECOVERED_EPISODE", recoveredEpisodeId: "ep1" });
+    const recovered = { ...opened, status: "CLOSED" as const, closedAt: "2026-12-24T01:00:00Z" };
+    expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [recovered] })).toMatchObject({ episodeSequence: 2, job: { dedupeKey: `STOCK_CRITICAL:${WS}:beans:ep2` } });
+    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [recovered] })).toMatchObject({ decision: "NO_TRIGGER" });
+  });
+
+  it("requests a physical check for unknown stock and handles zero stock", () => {
+    expect(evaluateStockTrigger({ ...stockInput, available: null })).toMatchObject({ decision: "MISSING_STOCK_DATA", shouldEnqueueJob: false, requiresPhysicalCheckTask: true, canCreatePoDraft: false });
+    expect(evaluateStockTrigger({ ...stockInput, available: 0 })).toMatchObject({ shouldEnqueueJob: true });
+  });
+
+  it.each([0, -1, NaN, Infinity])("rejects threshold %s", threshold => {
+    expect(evaluateStockTrigger({ ...stockInput, threshold }).status).toBe("invalid_input");
+  });
+
+  it("rejects negative stock and malformed episode dates", () => {
+    expect(evaluateStockTrigger({ ...stockInput, available: -1 }).status).toBe("invalid_input");
+    expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [{ ...opened, openedAt: "bad" }] }).status).toBe("invalid_input");
+  });
+});
+
+describe("AT-09/21 operational staff tasks", () => {
+  it.each(["STOCK_UNKNOWN", "STOCK_CRITICAL_OPENED", "PERISHABLE_EXCESS_CHECK"] as const)("creates deterministic safe physical checks for %s", reason => {
+    const result = evaluateStaffCheckTaskRule({ ...task, reason, episodeKey: "episode/very?long".repeat(20) });
+    expect(result).toMatchObject({ shouldCreateTask: true, assigneeId: "staff-ani", mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
+    expect(result.taskId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(result).toEqual(evaluateStaffCheckTaskRule({ ...task, reason, episodeKey: "episode/very?long".repeat(20) }));
+    expect(result.title).not.toMatch(/Rp|HPP|margin|supplier|\d/i);
+    expect(assertStaffSafePayload(result)).toEqual({ safe: true });
+  });
+
+  it("requires a named assignee and deduplicates matching open item or task IDs in one outlet", () => {
+    for (const assigneeId of [undefined, "", " "]) expect(evaluateStaffCheckTaskRule({ ...task, assigneeId })).toMatchObject({ decision: "MISSING_ASSIGNEE", shouldCreateTask: false });
+    const taskId = evaluateStaffCheckTaskRule(task).taskId!;
+    for (const existing of [{ id: "other", itemId: "beans" }, { id: taskId }]) {
+      expect(evaluateStaffCheckTaskRule({ ...task, existingOpenTasks: [{ ...existing, outletId: WS, status: "OPEN" }] })).toMatchObject({ decision: "DUPLICATE_OPEN_TASK", shouldCreateTask: false });
+    }
+    for (const existing of [{ id: taskId, outletId: "other", status: "OPEN" as const }, { id: taskId, outletId: WS, status: "DONE" as const }]) {
+      expect(evaluateStaffCheckTaskRule({ ...task, existingOpenTasks: [existing] }).shouldCreateTask).toBe(true);
+    }
+    expect(evaluateStaffCheckTaskRule({ ...task, episodeKey: "ep2" }).taskId).not.toBe(taskId);
+    expect(STAFF_TOOL_ALLOWLIST).toEqual(["get_staff_context", "get_menu_recipe", "get_operational_stock", "get_active_promotions", "get_my_tasks", "complete_staff_task"]);
+  });
+
+  it("deep-scans every owner financial field while allowing public sales prices", () => {
+    const keys = ["hppIdr", "unitCostIdr", "marginPct", "marginThresholdPct", "spendingLimitIdr", "pricePerPackIdr", "supplierQuotes", "actualCogsIdr", "actualGrossProfitIdr", "targetGrossProfitIdr", "costVariancePerUnitIdr", "quotes"];
+    for (const key of keys) expect(assertStaffSafePayload({ data: [{ nested: { [key]: 0 } }] })).toEqual({ safe: false, leakedPaths: [`data[0].nested.${key}`] });
+    expect(assertStaffSafePayload({ priceIdr: 18000, stock: 0, items: [null, "beans"] })).toEqual({ safe: true });
+    const shared = { hppIdr: 1 };
+    expect(assertStaffSafePayload([shared, shared])).toEqual({ safe: false, leakedPaths: ["[0].hppIdr", "[1].hppIdr"] });
+  });
+});
+
+describe("AT-20 periodic reports and email", () => {
+  it("waits until 00:00 WIB for the daily period to close and builds a deduplicated job", async () => {
+    expect(evaluatePeriodicReportTrigger({ ...report, nowMs: report.nowMs - 60000 })).toMatchObject({ decision: "PERIOD_NOT_CLOSED", shouldEnqueueJob: false });
+    const result = evaluatePeriodicReportTrigger(report);
+    expect(result).toMatchObject({ shouldEnqueueJob: true, periodEndExclusive: "2026-12-24", job: { dedupeKey: `DAILY_REPORT:${WS}:2026-12-23`, allowedActions: ["persist_report"] } });
+    const store = createFakeJobStore(() => 0);
+    expect((await store.enqueueJob(result.job!)).created).toBe(true);
+    expect((await store.enqueueJob(result.job!)).created).toBe(false);
+  });
+
+  it("handles monthly/year/leap boundaries and respects the requested timezone", () => {
+    expect(evaluatePeriodicReportTrigger({ ...report, jobType: "MONTHLY_REPORT", periodStart: "2026-12-01", nowMs: Date.parse("2026-12-31T17:00:00Z") })).toMatchObject({ shouldEnqueueJob: true, periodEndExclusive: "2027-01-01" });
+    expect(evaluatePeriodicReportTrigger({ ...report, periodStart: "2024-02-29", nowMs: Date.parse("2024-02-29T17:00:00Z") }).periodEndExclusive).toBe("2024-03-01");
+    expect(evaluatePeriodicReportTrigger({ ...report, timezone: "UTC" }).shouldEnqueueJob).toBe(false);
+    expect(evaluatePeriodicReportTrigger({ ...report, timezone: "bogus" }).status).toBe("invalid_input");
+    expect(evaluatePeriodicReportTrigger({ ...report, jobType: "MONTHLY_REPORT", periodStart: "2026-12-02" }).status).toBe("invalid_input");
+    expect(evaluatePeriodicReportTrigger({ ...report, periodStart: "2026-02-30" }).status).toBe("invalid_input");
+    expect(evaluatePeriodicReportTrigger({ ...report, nowMs: Infinity }).status).toBe("invalid_input");
+  });
+
+  it("requires all four email gates plus a valid email and reports every failure", () => {
+    const gate = { ownerApproved: true, scheduleActive: true, optIn: true, recipientVerified: true, email: "owner@example.com" };
+    expect(evaluateReportEmailGate(gate)).toEqual({ allowed: true, reasons: [] });
+    for (const [field, code] of [["ownerApproved", "OWNER_APPROVAL_REQUIRED"], ["scheduleActive", "SCHEDULE_INACTIVE"], ["optIn", "RECIPIENT_NOT_OPTED_IN"], ["recipientVerified", "RECIPIENT_NOT_VERIFIED"]] as const) {
+      expect(evaluateReportEmailGate({ ...gate, [field]: false })).toEqual({ allowed: false, reasons: [code] });
+    }
+    expect(evaluateReportEmailGate({ ...gate, email: "bad" })).toEqual({ allowed: false, reasons: ["INVALID_EMAIL"] });
+    expect(evaluateReportEmailGate({ ownerApproved: false, scheduleActive: false, optIn: false, recipientVerified: false, email: "bad" }).reasons).toHaveLength(5);
+  });
+});
+
+describe("AT-23 observed demand and correction revisions", () => {
+  it("applies 28/4/10 thresholds and computes independent weekday/weekend arithmetic", () => {
+    expect(DEFAULT_DEMAND_THRESHOLDS).toEqual({ minClosedDays: 28, minWeekendDays: 4, minWeekdayDays: 10 });
+    expect(evaluateDemandInsightRule(rows(), demandOpts)).toMatchObject({ status: "CURRENT", excludedOpenPeriodRows: 0, observedZeroSalesDays: 0, missingDays: 0,
+      data: { closedDays: 28, weekendDays: 8, weekdayDays: 20, weekendUnits: 160, weekdayUnits: 200, weekendMean: 20, weekdayMean: 10, relativeLiftPct: 100, coverage: 1, sourceKind: "synthetic" } });
+    expect(evaluateDemandInsightRule(rows().slice(1), demandOpts)).toMatchObject({ status: "INSUFFICIENT_DATA", missingDays: 1 });
+    expect(evaluateDemandInsightRule(rows(), { ...demandOpts, minWeekendDays: 9 }).status).toBe("INSUFFICIENT_DATA");
+    expect(evaluateDemandInsightRule(rows(), { ...demandOpts, minWeekdayDays: 21 }).status).toBe("INSUFFICIENT_DATA");
+  });
+
+  it("distinguishes observed zero, absent dates and excluded unclosed dates", () => {
+    const zero = rows().map(r => ({ ...r, qtySold: 0 }));
+    expect(evaluateDemandInsightRule(zero, demandOpts)).toMatchObject({ status: "CURRENT", observedZeroSalesDays: 28, missingDays: 0, data: { weekdayMean: 0, relativeLiftPct: null, coverage: 1 } });
+    expect(evaluateDemandInsightRule(zero.slice(1), demandOpts)).toMatchObject({ status: "INSUFFICIENT_DATA", observedZeroSalesDays: 27, missingDays: 1, data: { coverage: 27 / 28 } });
+    const base = evaluateDemandInsightRule(rows(), demandOpts);
+    const extra = evaluateDemandInsightRule([...rows(), { date: "2026-11-29", offerId: "americano-r", qtySold: 9999, source: "synthetic" }], demandOpts);
+    expect(extra).toMatchObject({ ...base, excludedOpenPeriodRows: 1 });
+  });
+
+  it("allows explicit thresholds and rejects forecast, mixed, duplicate and invalid observations", () => {
+    expect(evaluateDemandInsightRule(rows().slice(0, 7), { closedThroughDate: "2026-11-07", minClosedDays: 7, minWeekendDays: 2, minWeekdayDays: 5 }).status).toBe("CURRENT");
+    expect(evaluateDemandInsightRule(rows(), { ...demandOpts, minClosedDays: 1 }).status).toBe("invalid_input");
+    for (const input of [[...rows(), rows()[0]], rows().map(r => ({ ...r, source: "forecast" as const })), [{ ...rows()[0], source: "actual" as const }, ...rows().slice(1)], [{ ...rows()[0], qtySold: -1 }]]) {
+      expect(evaluateDemandInsightRule(input, demandOpts).status).toBe("invalid_input");
+    }
+  });
+
+  it("stores once, invalidates to STALE, creates one fresh revision and survives restart", () => {
+    const store = createMemoryStore();
+    const trusted = createTrustedScope({ ...scope, runId: "demand-rule-test" });
+    const ref = { entityType: "workspace" as const, id: WS, sourceKind: "synthetic" as const };
+    const calc = (input: DailySaleRow[]) => {
+      const result = evaluateDemandInsightRule(input, demandOpts);
+      if (result.status === "invalid_input") throw new Error("invalid test demand");
+      return demandInsightInput(result, { subjectRef: ref, sourceRefs: [{ ...ref, entityType: "sales_history" }], asOf: "2026-11-29T00:00:00Z" });
+    };
+    const initial = calc(rows());
+    expect(store.upsertInsight(trusted, initial)).toMatchObject({ status: "ok", data: { insight: { revision: 1, status: "CURRENT" } } });
+    expect(store.upsertInsight(trusted, initial).data?.idempotentReplay).toBe(true);
+    const correction = { correctionRef: { ...ref, entityType: "pos_correction" as const, id: "void1" }, kind: "WEEKDAY_WEEKEND_DEMAND" as const, subjectRef: ref,
+      period: { start: "2026-11-01", endExclusive: "2026-11-29" } };
+    expect(store.invalidateInsights(trusted, correction).data?.invalidated).toHaveLength(1);
+    expect(store.listRelevantInsights(scope, { includeHistorical: true }).data?.[0].status).toBe("STALE");
+    expect(store.upsertInsight(trusted, initial).status).toBe("stale");
+    const corrected = calc(rows().map((r, i) => i === 0 ? { ...r, qtySold: 0 } : r));
+    expect(store.upsertInsight(trusted, corrected)).toMatchObject({ status: "ok", data: { insight: { revision: 2, status: "CURRENT" } } });
+    expect(store.upsertInsight(trusted, corrected).data?.idempotentReplay).toBe(true);
+    expect(store.invalidateInsights(trusted, correction).data?.idempotentReplay).toBe(true);
+    expect(createMemoryStore(store.serialize()).listRelevantInsights(scope).data?.[0]).toMatchObject({ revision: 2, status: "CURRENT" });
+  });
+});
+
+describe("AT-16/18 anti-double-count realization", () => {
+  it("reconciles POS, voids and independent manual sales with exact Senja financials", () => {
+    expect(reconcilePromoRealization(realization)).toMatchObject({ status: "ok", data: { actualUnitsSold: 40, actualRevenueIdr: 880000, actualCogsIdr: 500000, actualGrossProfitIdr: 380000,
+      revenueVarianceIdr: -220000, achievementPct: 80, sourceBreakdown: { posUnits: 30, manualUnits: 10, voidedUnitsExcluded: 5 }, resolvedSourceKind: "COMBINED", isSynthetic: true } });
+  });
+
+  it("resolves POS/manual-only sources and zero observed sales", () => {
+    expect(requireOk(reconcilePromoRealization({ ...realization, manualEntries: [] })).data.resolvedSourceKind).toBe("POS");
+    expect(requireOk(reconcilePromoRealization({ ...realization, posSales: [] })).data.resolvedSourceKind).toBe("MANUAL");
+    expect(reconcilePromoRealization({ ...realization, posSales: [], manualEntries: [] })).toMatchObject({ status: "ok", data: { actualRevenueIdr: 0, achievementPct: 0, resolvedSourceKind: "MANUAL" } });
+  });
+
+  it("rejects duplicate sale/entry IDs", () => {
+    expect(reconcilePromoRealization({ ...realization, posSales: [realization.posSales[0], realization.posSales[0]] })).toMatchObject({ issues: [{ code: "DUPLICATE_POS_SALE_ID" }] });
+    expect(reconcilePromoRealization({ ...realization, manualEntries: [realization.manualEntries[0], realization.manualEntries[0]] })).toMatchObject({ issues: [{ code: "DUPLICATE_MANUAL_ENTRY_ID" }] });
+  });
+
+  it.each(["sale1", "void1", "offline1"])("rejects overlapping references to %s", saleId => {
+    const input = { ...realization, manualEntries: [...realization.manualEntries, { entryId: "entry2", unitsSold: 1, referencedSaleIds: [saleId] }] };
+    expect(reconcilePromoRealization(input)).toMatchObject({ status: "invalid_input", issues: [{ code: "DUPLICATE_SALE_COUNTED" }] });
+  });
+
+  it("rejects negative/noninteger quantities and unsafe accumulated totals", () => {
+    expect(reconcilePromoRealization({ ...realization, targetQty: 0 }).status).toBe("invalid_input");
+    expect(reconcilePromoRealization({ ...realization, manualEntries: [{ entryId: "x", unitsSold: -1 }] }).status).toBe("invalid_input");
+    expect(reconcilePromoRealization({ ...realization, priceIdr: 1.5 }).status).toBe("invalid_input");
+    expect(reconcilePromoRealization({ ...realization, manualEntries: [{ entryId: "x", unitsSold: Number.MAX_SAFE_INTEGER }] }).status).toBe("invalid_input");
+  });
+});
+
+describe("AT-24 prior outcome and forecast eligibility", () => {
+  it("filters prior outcomes by scope and offer, preserves source and requires fresh facts after cost change", () => {
+    const store = createMemoryStore();
+    const trusted = createTrustedScope({ ...scope, runId: "outcome-rule-test" });
+    recordPromoOutcome(store, trusted, { offerId: "americano-r", planId: "pagi-plan", planVersion: 1, targetQty: 40, actualUnitsSold: 30, priceIdr: 18000, hppIdr: 4630,
+      asOf: "2026-12-21T00:00:00Z", sourceKind: "synthetic", sourceRefs: [{ entityType: "plan", id: "pagi-plan", sourceKind: "synthetic" }] });
+    const outcome = store.listPromoOutcomes(scope).data![0];
+    expect(outcome).toBeDefined();
+    const input = { scope, offerId: "americano-r", currentHppIdr: 5000, currentMarginThresholdPct: 35,
+      outcomes: [outcome, { ...outcome, workspaceId: "foreign" }, { ...outcome, outletId: "foreign" }, { ...outcome, offerId: "other" }] };
+    expect(evaluatePriorOutcomeEligibility(input)).toMatchObject({ status: "ok", data: [{ sourceKind: "synthetic", costChanged: true, advisoryOnly: true, requiresFreshFactsValidation: true }] });
+    expect(requireOk(evaluatePriorOutcomeEligibility(input)).data).toHaveLength(1);
+    expect(requireOk(evaluatePriorOutcomeEligibility({ ...input, currentHppIdr: 4630 })).data?.[0].costChanged).toBe(false);
+    expect(requireOk(evaluatePriorOutcomeEligibility({ ...input, currentHppIdr: null })).data?.[0].costChanged).toBe(false);
+    for (const agentRole of ["STAFF", "CREATIVE"] as const) expect(evaluatePriorOutcomeEligibility({ ...input, scope: { ...scope, agentRole } }).status).toBe("forbidden");
+    expect(evaluatePriorOutcomeEligibility({ ...input, scope: { ...scope, actorRole: "STAFF" } }).status).toBe("forbidden");
+    for (const agentRole of ["HQ", "FINANCE", "OPS"] as const) expect(evaluatePriorOutcomeEligibility({ ...input, scope: { ...scope, agentRole } }).status).toBe("ok");
+  });
+
+  it("keeps eligible synthetic forecasts advisory and accepts exact coverage/lag boundaries", () => {
+    expect(evaluateForecastEligibility({ scope, artifact: forecast(), asOfDate: "2026-12-23" })).toEqual({ status: "ok", eligible: true, artifactSourceKind: "forecast", historyInputSourceKind: "synthetic", advisoryOnly: true, canMutateTransactions: false, requiresOwnerApprovalForPo: true, issues: [] });
+    expect(evaluateForecastEligibility({ scope, artifact: { ...forecast(), inputSourceKind: "actual", coverage: { observedDays: 16, expectedDays: 20, missingDays: 4, ratio: 0.8 } }, asOfDate: "2026-12-20" }).eligible).toBe(true);
+  });
+
+  it.each([
+    ["FORECAST_LOW_COVERAGE", { observedDays: 14, expectedDays: 20, missingDays: 6, ratio: 0.7 }],
+    ["FORECAST_LOW_OBSERVATIONS", { observedDays: 13, expectedDays: 13, missingDays: 0, ratio: 1 }],
+  ] as const)("blocks %s", (code, coverage) => {
+    expect(evaluateForecastEligibility({ scope, artifact: { ...forecast(), coverage }, asOfDate: "2026-12-20" }).issues).toContainEqual({ code });
+  });
+
+  it.each([["2026-12-24", "FORECAST_STALE_CUTOFF"], ["2026-12-19", "FORECAST_CUTOFF_IN_FUTURE"]])("blocks cutoff mismatch at %s", (asOfDate, code) => {
+    expect(evaluateForecastEligibility({ scope, artifact: forecast(), asOfDate }).issues).toContainEqual({ code });
+  });
+
+  it.each(["UNAVAILABLE", "INSUFFICIENT_DATA"] as const)("blocks %s artifacts and empty predictions", status => {
+    const result = evaluateForecastEligibility({ scope, artifact: { ...forecast(), status, predictions: [] }, asOfDate: "2026-12-20" });
+    expect(result.eligible).toBe(false);
+    expect(result.issues).toContainEqual({ code: `FORECAST_${status}` });
+    expect(result.issues).toContainEqual({ code: "FORECAST_NO_PREDICTIONS" });
+  });
+
+  it("accepts exact observation thresholds and explicit stricter forecast policy", () => {
+    const artifact = { ...forecast(), coverage: { observedDays: 14, expectedDays: 14, missingDays: 0, ratio: 1 } };
+    expect(evaluateForecastEligibility({ scope, artifact, asOfDate: "2026-12-20" }).eligible).toBe(true);
+    expect(evaluateForecastEligibility({ scope, artifact, asOfDate: "2026-12-20", minObservedDays: 15 }).issues).toContainEqual({ code: "FORECAST_LOW_OBSERVATIONS" });
+    expect(evaluateForecastEligibility({ scope, artifact, asOfDate: "2026-12-21", maxCutoffLagDays: 0 }).issues).toContainEqual({ code: "FORECAST_STALE_CUTOFF" });
+  });
+
+  it("fails closed on malformed artifacts and invalid thresholds/dates", () => {
+    expect(evaluateForecastEligibility({ scope, artifact: { ...forecast(), predictions: [] }, asOfDate: "2026-12-20" }).eligible).toBe(false);
+    expect(evaluateForecastEligibility({ scope, artifact: forecast(), asOfDate: "bad" }).issues).toContainEqual({ code: "INVALID_INPUT" });
+    expect(evaluateForecastEligibility({ scope, artifact: forecast(), asOfDate: "2026-12-20", minCoverageRatio: 2 }).eligible).toBe(false);
+  });
+});
+
+
+describe("Phase 2 tester regressions: corrupt episodes, staff keys and forecast scope", () => {
+  it.each([300, null])("rejects corrupt episode state before evaluating stock %s", available => {
+    for (const existingEpisodes of [
+      [opened, { ...opened, episodeId: "ep2" }],
+      [{ ...opened, status: "CLOSED" as const }, { ...opened, status: "CLOSED" as const }],
+      [opened, { ...opened, status: "CLOSED" as const }],
+    ]) {
+      expect(evaluateStockTrigger({ ...stockInput, available, existingEpisodes })).toEqual({ status: "invalid_input", issues: [{ code: "CORRUPT_EPISODE_STATE" }] });
+    }
+  });
+
+  it("rejects owner revenue, supplier, policy and procurement keys regardless of case", () => {
+    const keys = ["actualRevenueIdr", "targetRevenueIdr", "revenueIdr", "revenueVarianceIdr", "grossProfitIdr", "totalIdr", "planTotalIdr", "requestedTotalIdr",
+      "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason", "UNITCOSTIDR", "HPPIDR", "GrossProfitReport"];
+    for (const key of keys.flatMap(key => [key, key.toUpperCase()])) {
+      expect(assertStaffSafePayload({ data: [{ [key]: "sensitive" }] })).toEqual({ safe: false, leakedPaths: [`data[0].${key}`] });
+    }
+  });
+
+  it("accepts actual public promotions, inventory, recipe and own-task projections", () => {
+    const fx = createKedaiKopiPagiFixture();
+    const store = createPromoArtifactStore();
+    const now = () => new Date("2026-12-24T03:00:00Z");
+    const toolScope = { ...scope, agentRole: "CREATIVE" as const };
+    expect(generatePromoPoster(store, fx, toolScope, { offerId: "americano-r", planId: "pagi-public", planVersion: 1, priceIdr: 18000,
+      promoPeriod: { start: "2026-12-24", end: "2026-12-25" } }, { now }).status).toBe("ok");
+    const ops = createStaffOperationalTools(store, fx, { ...scope, agentRole: "OPS" }, { now });
+    expect(ops.assignStaffTask({ taskId: "task-public", assigneeId: "staff-ani", title: "Periksa stok biji kopi", itemId: "beans" }).status).toBe("ok");
+    const staffScope = { ...scope, actorRole: "STAFF" as const, agentRole: "STAFF" as const, actorId: "staff-ani" };
+    const staff = createStaffOperationalTools(store, fx, staffScope, { now });
+    const ctx = createFixtureContext(fx, { ...staffScope, agent: "STAFF" });
+    const promotions = staff.getActivePromotions();
+    expect(promotions.data).toMatchObject([{ priceIdr: 18000, offerId: "americano-r" }]);
+    expect(staff.getMyTasks().data).toHaveLength(1);
+    for (const payload of [promotions, staff.getMyTasks(), ctx.getInventoryStatus("beans"), ctx.getRelatedContext("americano-r"), ctx.getOutletContext()]) {
+      expect(assertStaffSafePayload(payload)).toEqual({ safe: true });
+    }
+  });
+
+  it.each([
+    { ...scope, actorRole: "STAFF" as const, agentRole: "STAFF" as const },
+    { ...scope, actorRole: "STAFF" as const },
+    { ...scope, agentRole: "CREATIVE" as const },
+    { ...scope, workspaceId: "foreign" },
+    { ...scope, outletId: "foreign" },
+    { ...scope, workspaceId: " " },
+    { ...scope, outletId: "" },
+  ])("rejects unauthorized forecast scope %j without exposing provenance", deniedScope => {
+    expect(evaluateForecastEligibility({ scope: deniedScope, artifact: forecast(), asOfDate: "invalid" })).toMatchObject({ status: "forbidden", historyInputSourceKind: null });
+    expect(evaluateForecastEligibility({ scope: deniedScope, artifact: forecast(), asOfDate: "2026-12-20" })).toEqual({
+      status: "forbidden", eligible: false, artifactSourceKind: "forecast", historyInputSourceKind: null,
+      advisoryOnly: true, canMutateTransactions: false, requiresOwnerApprovalForPo: true, issues: [{ code: "FORBIDDEN_FORECAST_SCOPE" }],
+    });
+  });
+
+  it.each(["HQ", "FINANCE", "OPS"] as const)("accepts matching owner %s forecast scope and exposes blocked status for insufficient evidence", agentRole => {
+    const allowedScope = { ...scope, agentRole };
+    expect(evaluateForecastEligibility({ scope: allowedScope, artifact: forecast(), asOfDate: "2026-12-20" })).toMatchObject({ status: "ok", eligible: true });
+    expect(evaluateForecastEligibility({ scope: allowedScope, artifact: forecast(), asOfDate: "2026-12-24" })).toMatchObject({ status: "blocked", eligible: false });
+  });
+});
+
+
+describe("Sprint 2 audit: canonical BOM unit families", () => {
+  it.each([
+    [2, "kg", "g", 2000], [0.3, "L", "ml", 300],
+    [3, "cup", "pcs", 3], [4, "pack", "pcs", 4], [5, "box", "pcs", 5],
+    [7, "g", "g", 7], [8, "ml", "ml", 8], [9, "pcs", "pcs", 9],
+  ] as const)("normalizes %s %s into %s", (qty, inputUnit, baseUnit, expected) => {
+    expect(normalizeQty(qty, inputUnit, baseUnit)).toEqual({ ok: true, qty: expected, baseUnit });
+    const fx = createKedaiKopiPagiFixture();
+    const item = { ...fx.workspace.items[0], baseUnit, unitCostIdr: 2 };
+    const offer = { ...fx.workspace.offers[0], components: [{ itemId: item.id, qty, unit: inputUnit }] };
+    expect(calculateOfferHpp(offer, [item])).toMatchObject({ ok: true, hppIdr: expected * 2, lines: [{ qty: expected, baseUnit }] });
+  });
+
+  it.each([["g", "ml"], ["ml", "pcs"], ["pcs", "g"]] as const)("rejects %s to %s in normalization and HPP without an explicit rule", (from, to) => {
+    expect(normalizeQty(2, from, to)).toEqual({ ok: false, reason: "INCOMPATIBLE_UNIT" });
+    const fx = createKedaiKopiPagiFixture();
+    const item = { ...fx.workspace.items[0], baseUnit: to };
+    const offer = { ...fx.workspace.offers[0], components: [{ itemId: item.id, qty: 2, unit: from }] };
+    expect(calculateOfferHpp(offer, [item])).toMatchObject({ ok: false, issues: [{ itemId: item.id, reason: "INCOMPATIBLE_UNIT" }], lines: [] });
+    const explicit: UnitConversion[] = [{ from, to, factor: 3 }];
+    expect(normalizeQty(2, from, to, explicit)).toEqual({ ok: true, qty: 6, baseUnit: to });
+    expect(normalizeQty(2, from, to, [{ from, to: from, factor: 3 }])).toEqual({ ok: false, reason: "INCOMPATIBLE_UNIT" });
+  });
+});
+
+describe("Sprint 2 audit: supplier validity, deterministic ranking and perishable pack excess", () => {
+  const procurement = { sourceRef: { kind: "PROMO_PLAN" as const, planId: "audit-pagi", planVersion: 1 }, offerId: "americano-r", priceIdr: 18000, targetQty: 40, idempotencyKey: "audit-pagi-po" };
+  const opsScope = { ...scope, agentRole: "OPS" as const };
+  const now = () => new Date("2026-12-24T03:00:00Z");
+
+  it.each([
+    [{ isActive: false }, "ok"], [{ pricePerPackIdr: 0 }, "ok"], [{ pricePerPackIdr: -1 }, "invalid_input"],
+    [{ packSize: 0 }, "invalid_input"], [{ packSize: -1 }, "invalid_input"], [{ itemId: "water" }, "ok"],
+  ] as const)("excludes invalid quote %j in ranking and rejects or ignores it at the fixture boundary", (override, status) => {
+    const fx = createKedaiKopiPagiFixture();
+    const valid = fx.workspace.quotes[0];
+    const bad = { ...valid, id: "invalid-quote", supplierId: "bad", pricePerPackIdr: 1, ...override };
+    fx.workspace.quotes = [bad, valid];
+    expect(rankQuotes(fx.workspace.items[0], 420, fx.workspace.quotes).map(q => q.quoteId)).toEqual(["q-beans"]);
+    const store = createPromoArtifactStore();
+    const result = prepareProcurementDraft(store, fx, opsScope, procurement, { now });
+    expect(result.status).toBe(status);
+    if (status === "ok") expect(result.data?.draft?.items).toEqual([expect.objectContaining({ quoteId: "q-beans", totalIdr: 160000 })]);
+    else expect(store.state.poDrafts).toHaveLength(0); // strict fixture schema rejects negative price / nonpositive pack size
+  });
+
+  it.each(["totalIdr", "moqPacks", "leadTimeDays"] as const)("resolves supplier ordering by %s before later tie-breakers", criterion => {
+    const fx = createKedaiKopiPagiFixture();
+    const base = fx.workspace.quotes[0];
+    const preferred = criterion === "totalIdr" ? { ...base, pricePerPackIdr: 50000, moqPacks: 3, leadTimeDays: 9 }
+      : criterion === "moqPacks" ? { ...base, moqPacks: 1, leadTimeDays: 9 } : { ...base, moqPacks: 1, leadTimeDays: 1 };
+    const other = criterion === "totalIdr" ? { ...base, pricePerPackIdr: 160000, moqPacks: 1, leadTimeDays: 1 }
+      : criterion === "moqPacks" ? { ...base, pricePerPackIdr: 80000, moqPacks: 2, leadTimeDays: 1 } : { ...base, moqPacks: 1, leadTimeDays: 3 };
+    const winner = { ...preferred, id: "winner", supplierId: "winner-supplier" };
+    const loser = { ...other, id: "loser", supplierId: "loser-supplier" };
+    for (const quotes of [[loser, winner], [winner, loser]]) {
+      fx.workspace.quotes = quotes;
+      expect(rankQuotes(fx.workspace.items[0], 420, quotes).map(q => q.quoteId)).toEqual(["winner", "loser"]);
+      expect(prepareProcurementDraft(createPromoArtifactStore(), fx, opsScope, procurement, { now }).data?.draft?.items[0].quoteId).toBe("winner");
+    }
+  });
+
+  it.each([
+    [420, 1, true, 1, 1000, 580, true],
+    [1000, 1, true, 1, 1000, 0, false],
+    [1001, 1, true, 2, 2000, 999, true],
+    [420, 2, true, 2, 2000, 1580, true],
+    [420, 1, false, 1, 1000, 580, false],
+  ] as const)("handles shortage %s / MOQ %s / perishable %s", (shortage, moqPacks, isPerishable, packs, buyQty, excess, warning) => {
+    const fx = createKedaiKopiPagiFixture();
+    fx.workspace.items[0].stock = 0;
+    fx.workspace.items[0].isPerishable = isPerishable;
+    fx.workspace.quotes[0].moqPacks = moqPacks;
+    fx.workspace.policy.spendingLimitIdr = 1000000;
+    const ranked = rankQuotes(fx.workspace.items[0], shortage, fx.workspace.quotes);
+    expect(ranked[0]).toMatchObject({ packs, buyQty, excess, totalIdr: packs * 160000 });
+    const result = prepareProcurementDraft(createPromoArtifactStore(), fx, opsScope, {
+      sourceRef: { kind: "STOCK_EPISODE", episodeId: "audit-beans" }, lines: [{ itemId: "beans", requiredQty: shortage }], idempotencyKey: "audit-rounding-po",
+    }, { now });
+    expect(result).toMatchObject({ status: "ok", data: { draft: { items: [{ itemId: "beans", packs, buyQty, excess, isPerishable, perishableWarning: warning }] } } });
+  });
+});

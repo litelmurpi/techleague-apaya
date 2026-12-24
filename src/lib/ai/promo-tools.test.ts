@@ -1,9 +1,9 @@
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { presetKedaiKopiSenja } from "../workspace-model";
+import { presetKedaiKopiSenja, presetTokoRitelKaryaLokal } from "../workspace-model";
 import { createMemoryStore, createTrustedScope } from "./memory";
 import {
-  crc32, createPromoArtifactStore, createStaffOperationalTools, evaluatePromoCampaign, generatePromoPoster, prepareProcurementDraft,
+  crc32, evaluatePoDraftFreshness, createPromoArtifactStore, createStaffOperationalTools, evaluatePromoCampaign, generatePromoPoster, prepareProcurementDraft,
   type PosterInput, type ToolScope,
 } from "./promo-tools";
 import type { AgentRole } from "./models";
@@ -278,5 +278,190 @@ describe("AT-21 staff operational tools", () => {
     expect(createStaffOperationalTools(store, fixture(), staff()).assignStaffTask({ taskId: "t-x", assigneeId: "staff-ani", title: "x" }).status).toBe("forbidden");
     expect(createStaffOperationalTools(store, fixture(), owner("FINANCE")).getMyTasks().status).toBe("forbidden");
     expect(createStaffOperationalTools(store, fixture(), { ...staff(), actorId: undefined }).getMyTasks().status).toBe("forbidden");
+  });
+});
+
+describe("AT-05 procurement metadata and budget trade-offs", () => {
+  it("carries oat perishability and excess warnings from engine rounding", () => {
+    for (const [targetQty, excess, warning] of [[50, 0, false], [49, 300, true]] as const) {
+      const result = prepareProcurementDraft(createPromoArtifactStore(), fixture(), owner("OPS"), poInput({ targetQty }), { now });
+      expect(result.data?.draft?.items).toEqual([expect.objectContaining({ itemId: "oat", excess, isPerishable: true, perishableWarning: warning, costVariancePerUnitIdr: 0 })]);
+    }
+  });
+
+  it("preserves retail quote variance of Rp44.000 versus master cost Rp45.000", () => {
+    const fx = { synthetic: true, workspace: { ...presetTokoRitelKaryaLokal(0), outletId: OUT } };
+    const result = prepareProcurementDraft(createPromoArtifactStore(), fx, { ...owner("OPS"), workspaceId: fx.workspace.id }, {
+      sourceRef: { kind: "STOCK_EPISODE", episodeId: "retail-1" }, lines: [{ itemId: "kaos", requiredQty: 13 }], idempotencyKey: "retail-draft-1",
+    }, { now });
+    expect(result).toMatchObject({ status: "ok", data: { draft: { items: [{ itemId: "kaos", excess: 9, isPerishable: false, perishableWarning: false, costVariancePerUnitIdr: -1000 }] } } });
+  });
+
+  it("returns the largest affordable promo target and leaves policy and artifacts untouched", () => {
+    const fx = fixture();
+    fx.workspace.policy.spendingLimitIdr = 200000;
+    const before = JSON.stringify(fx);
+    const store = createPromoArtifactStore();
+    const result = prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now });
+    expect(result).toMatchObject({ status: "blocked", issues: [{ code: "SPENDING_LIMIT_EXCEEDED" }], data: { draft: null, idempotentReplay: false, tradeOffs: { spendingLimitIdr: 200000, requestedTotalIdr: 240000, maxAffordableTargetQty: 43, alternativeQuotesAvailable: true, unsourcedItemIds: [], ownerPolicyRequiredForLimitChange: true } } });
+    expect(prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput({ targetQty: 43 })).status).toBe("ok");
+    expect(prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput({ targetQty: 44 })).status).toBe("blocked");
+    expect(store.state.poDrafts).toHaveLength(0);
+    expect(JSON.stringify(fx)).toBe(before);
+  });
+
+  it("returns zero when even one bundle is unaffordable", () => {
+    const fx = fixture();
+    fx.workspace.items.find(i => i.id === "oat")!.stock = 0;
+    fx.workspace.policy.spendingLimitIdr = 0;
+    const result = prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput({ targetQty: 1 }));
+    expect(result.data?.tradeOffs?.maxAffordableTargetQty).toBe(0);
+  });
+
+  it("reports unsourced items without offering an affordable target or invented quotes", () => {
+    const fx = fixture();
+    fx.workspace.quotes = [];
+    fx.workspace.policy.spendingLimitIdr = null;
+    const result = prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput());
+    expect(result).toMatchObject({ status: "blocked", issues: [{ code: "UNSOURCED_ITEM" }], data: { tradeOffs: { maxAffordableTargetQty: null, alternativeQuotesAvailable: false, unsourcedItemIds: ["oat"] } } });
+    fx.workspace.policy.spendingLimitIdr = 200000;
+    expect(prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput()).data?.tradeOffs?.maxAffordableTargetQty).toBeNull();
+  });
+
+  it("keeps stock episode and forecast targets null when blocked by budget", () => {
+    for (const sourceRef of [{ kind: "STOCK_EPISODE", episodeId: "episode-1" }, { kind: "FORECAST", forecastId: "forecast-1" }] as const) {
+      const fx = fixture();
+      fx.workspace.policy.spendingLimitIdr = 200000;
+      expect(prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), {
+        sourceRef, lines: [{ itemId: "oat", requiredQty: 15000 }], idempotencyKey: "nonpromo-budget",
+      }).data?.tradeOffs?.maxAffordableTargetQty).toBeNull();
+    }
+  });
+});
+
+describe("AT-08 PO draft freshness", () => {
+  function seeded() {
+    const store = createPromoArtifactStore();
+    const fx = fixture();
+    const draft = prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now }).data!.draft!;
+    return { store, fx, draft };
+  }
+
+  it.each(["OPS", "HQ", "FINANCE"] as const)("allows owner %s to check fresh drafts and returns a clone", role => {
+    const { store, fx, draft } = seeded();
+    const result = evaluatePoDraftFreshness(store, fx, owner(role), draft.id, { now });
+    expect(result).toMatchObject({ status: "ok", data: { draft: { status: "PENDING_OWNER_APPROVAL" }, expired: false, sourceChanged: false } });
+    result.data!.draft.items[0].excess = 999;
+    expect(store.state.poDrafts[0].items[0].excess).toBe(0);
+  });
+
+  it("expires at exactly 24 hours and persists STALE through serialization", () => {
+    const { store, fx, draft } = seeded();
+    expect(evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now: () => new Date(Date.parse(draft.expiresAt) - 1) }).status).toBe("ok");
+    const result = evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now: () => new Date(draft.expiresAt) });
+    expect(result).toMatchObject({ status: "stale", data: { draft: { status: "STALE" }, expired: true, sourceChanged: false }, issues: [{ code: "DRAFT_EXPIRED" }] });
+    expect(createPromoArtifactStore(store.serialize()).state.poDrafts[0].status).toBe("STALE");
+  });
+
+  it.each(["stock", "cost", "policy"] as const)("marks a draft STALE after %s changes", change => {
+    const { store, fx, draft } = seeded();
+    if (change === "stock") fx.workspace.items[0].stock = 123;
+    if (change === "cost") fx.workspace.items[0].unitCostIdr = 123;
+    if (change === "policy") fx.workspace.policy.spendingLimitIdr = 123;
+    expect(evaluatePoDraftFreshness(store, fx, owner("HQ"), draft.id, { now })).toMatchObject({ status: "stale", data: { draft: { status: "STALE" }, expired: false, sourceChanged: true }, issues: [{ code: "SOURCE_DATA_CHANGED" }] });
+    expect(store.state.poDrafts[0].status).toBe("STALE");
+  });
+
+  it("reports both expiry and source changes", () => {
+    const { store, fx, draft } = seeded();
+    fx.workspace.policy.marginThresholdPct = 40;
+    expect(evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now: () => new Date("2026-12-24T03:00:00Z") }).issues).toEqual([{ code: "DRAFT_EXPIRED" }, { code: "SOURCE_DATA_CHANGED" }]);
+  });
+
+  it("keeps a superseded draft stale without overwriting its status", () => {
+    const { store, fx, draft } = seeded();
+    prepareProcurementDraft(store, fx, owner("OPS"), poInput({ idempotencyKey: "revised-draft-2", targetQty: 49 }), { now });
+    expect(evaluatePoDraftFreshness(store, fx, owner("FINANCE"), draft.id, { now })).toMatchObject({ status: "stale", data: { draft: { status: "SUPERSEDED" }, expired: false, sourceChanged: false }, issues: [{ code: "DRAFT_SUPERSEDED" }] });
+  });
+
+  it("rejects staff, creative and foreign scopes and hides foreign draft IDs", () => {
+    const { store, fx, draft } = seeded();
+    for (const scope of [staff(), { ...staff(), agentRole: "OPS" as const }, owner("CREATIVE"), owner("OPS", "other")]) {
+      expect(evaluatePoDraftFreshness(store, fx, scope, draft.id, { now }).status).toBe("forbidden");
+    }
+    expect(evaluatePoDraftFreshness(store, fx, owner("OPS"), "missing", { now })).toMatchObject({ status: "not_found", issues: [{ code: "DRAFT_NOT_FOUND" }] });
+    const otherFx = { ...fx, workspace: { ...fx.workspace, outletId: "other" } };
+    expect(evaluatePoDraftFreshness(store, otherFx, owner("OPS", "other"), draft.id, { now }).status).toBe("not_found");
+    expect(store.state.poDrafts[0].status).toBe("PENDING_OWNER_APPROVAL");
+  });
+});
+
+
+describe("AT-08 replay and terminal stale regressions", () => {
+  function seeded() {
+    const store = createPromoArtifactStore();
+    const fx = fixture();
+    const draft = prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now }).data!.draft!;
+    return { store, fx, draft };
+  }
+
+  it.each(["freshness", "replay"] as const)("keeps STALE terminal after source restoration via %s", route => {
+    const { store, fx, draft } = seeded();
+    const original = structuredClone(fx);
+    fx.workspace.policy.spendingLimitIdr = 250000;
+    const check = (source: unknown) => route === "freshness"
+      ? evaluatePoDraftFreshness(store, source, owner("OPS"), draft.id, { now })
+      : prepareProcurementDraft(store, source, owner("OPS"), poInput(), { now });
+    expect(check(fx)).toMatchObject({ status: "stale", issues: [{ code: "SOURCE_DATA_CHANGED" }] });
+    const restoredStore = createPromoArtifactStore(store.serialize());
+    expect(restoredStore.state.poDrafts[0].status).toBe("STALE");
+    expect(evaluatePoDraftFreshness(restoredStore, original, owner("OPS"), draft.id, { now })).toMatchObject({
+      status: "stale", data: { expired: false, sourceChanged: false }, issues: [{ code: "DRAFT_STALE" }],
+    });
+    expect(prepareProcurementDraft(restoredStore, original, owner("OPS"), poInput(), { now })).toMatchObject({
+      status: "stale", data: { idempotentReplay: true, draft: { status: "STALE" } }, issues: [{ code: "DRAFT_STALE" }],
+    });
+    expect(restoredStore.state.poDrafts).toHaveLength(1);
+  });
+
+  it("returns stale for a superseded idempotent replay, preserving its status", () => {
+    const { store, fx, draft } = seeded();
+    prepareProcurementDraft(store, fx, owner("OPS"), poInput({ idempotencyKey: "revision-replay-2", targetQty: 49 }), { now });
+    expect(prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now })).toMatchObject({
+      status: "stale", data: { idempotentReplay: true, draft: { id: draft.id, status: "SUPERSEDED" } }, issues: [{ code: "DRAFT_SUPERSEDED" }],
+    });
+    expect(store.state.poDrafts).toHaveLength(2);
+  });
+
+  it.each(["freshness", "replay"] as const)("expires exactly at the 24-hour boundary via %s", route => {
+    const { store, fx, draft } = seeded();
+    const check = (at: number) => route === "freshness"
+      ? evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now: () => new Date(at) })
+      : prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now: () => new Date(at) });
+    const expiry = Date.parse(draft.expiresAt);
+    expect(check(expiry - 1).status).toBe("ok");
+    expect(check(expiry)).toMatchObject({ status: "stale", data: { draft: { status: "STALE" } }, issues: [{ code: "DRAFT_EXPIRED" }] });
+    expect(store.state.poDrafts[0].status).toBe("STALE");
+  });
+
+  it("reports both source change and expiry on replay while preserving payload conflicts", () => {
+    const { store, fx, draft } = seeded();
+    fx.workspace.policy.marginThresholdPct = 40;
+    const opts = { now: () => new Date(draft.expiresAt) };
+    expect(prepareProcurementDraft(store, fx, owner("OPS"), poInput(), opts)).toMatchObject({
+      status: "stale", issues: [{ code: "DRAFT_EXPIRED" }, { code: "SOURCE_DATA_CHANGED" }], data: { idempotentReplay: true },
+    });
+    expect(prepareProcurementDraft(store, fx, owner("OPS"), poInput({ targetQty: 49 }), opts)).toMatchObject({ status: "conflict", issues: [{ code: "IDEMPOTENCY_CONFLICT" }] });
+  });
+
+  it("finds the affordable quantity quickly even for a target of 100,000", () => {
+    const fx = fixture();
+    fx.workspace.policy.spendingLimitIdr = 200000;
+    // Keep the oat shortage as the only purchasing constraint at this scale.
+    for (const item of fx.workspace.items) if (item.id !== "oat") item.stock = 1_000_000_000;
+    const start = performance.now();
+    const result = prepareProcurementDraft(createPromoArtifactStore(), fx, owner("OPS"), poInput({ targetQty: 100_000 }), { now });
+    expect(result).toMatchObject({ status: "blocked", data: { tradeOffs: { maxAffordableTargetQty: 43 } } });
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

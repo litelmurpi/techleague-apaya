@@ -267,3 +267,71 @@ describe("local chat routing and read-only roles", () => {
     expect(staffContext.getSalesSummary("2026-12-19", "2026-12-20")).toEqual({ status: "forbidden" });
   });
 });
+
+describe("Finance pricing alignment and Ops staff task registration", () => {
+  const pricing = { offerId: "paket-wisuda", currentPriceIdr: 18000, targetQty: 50 };
+  const ctx = createFixtureContext(fixture, financeScope);
+
+  it("explains the failing margin with exact Indonesian figures and clears it when passing", () => {
+    const failed = ctx.evaluateMargin({ offerId: pricing.offerId, targetQty: 50, priceIdr: 18000 });
+    expect(failed.data?.guardrailReason).toBe("Margin kotor 30,56% di bawah batas kebijakan 35,00% (harga minimum Rp19.231).");
+    expect(failed.data).toMatchObject({ offerId: pricing.offerId, targetQty: 50, priceIdr: 18000, hppIdr: 12500, thresholdPct: 35, passes: false });
+    expect(ctx.evaluateMargin({ offerId: pricing.offerId, targetQty: 50, priceIdr: 22000 }).data?.guardrailReason).toBeNull();
+  });
+
+  it("proposes engine prices with optional current price and source references", () => {
+    const result = ctx.proposePricingOptions(pricing);
+    expect(result).toMatchObject({ status: "ok", data: { offerName: "Paket Wisuda", targetQty: 50, currentPriceIdr: 18000, currentMarginPctDisplay: 30.56, passes: false, minPriceIdr: 19231, guardrailReason: expect.stringContaining("30,56%") }, sourceRefs: [{ id: "paket-wisuda" }] });
+    expect(result.data?.options.map(o => o.priceIdr)).toEqual([19500, 20000, 22000]);
+    expect(result.data?.options.every(o => o.marginPctDisplay === Math.round(o.marginPct * 100) / 100)).toBe(true);
+    expect(ctx.proposePricingOptions({ offerId: pricing.offerId })).toMatchObject({ status: "ok", data: { targetQty: null, currentPriceIdr: null, currentMarginPct: null, currentMarginPctDisplay: null, passes: null, guardrailReason: null } });
+    expect(ctx.proposePricingOptions({ ...pricing, currentPriceIdr: 22000 }).data).toMatchObject({ passes: true, guardrailReason: null });
+    const withReference = createFixtureContext({ ...fixture, referencePricesIdr: { "paket-wisuda": 22000 } }, financeScope);
+    expect(withReference.proposePricingOptions({ offerId: pricing.offerId }).data?.options).toEqual(ctx.proposePricingOptions({ ...pricing, currentPriceIdr: 22000 }).data?.options);
+  });
+
+  it("rejects bad pricing input, missing offers/cost and unauthorized contexts", () => {
+    expect(ctx.proposePricingOptions({ offerId: "matcha-latte" })).toMatchObject({ status: "missing_data", issues: expect.any(Array), sourceRefs: expect.any(Array) });
+    expect(ctx.proposePricingOptions({ offerId: "unknown" }).status).toBe("not_found");
+    for (const input of [{ ...pricing, targetQty: 0 }, { ...pricing, currentPriceIdr: 1.5 }, { ...pricing, currentPriceIdr: Number.MAX_SAFE_INTEGER + 1 }, { ...pricing, extra: true }]) {
+      expect(ctx.proposePricingOptions(input).status).toBe("invalid_input");
+    }
+    for (const agent of ["HQ", "OPS", "CREATIVE", "STAFF"] as const) {
+      const context = createFixtureContext(fixture, { ...financeScope, actorRole: agent === "STAFF" ? "STAFF" : "OWNER", agent });
+      expect(context.proposePricingOptions(pricing)).toEqual({ status: "forbidden" });
+    }
+  });
+
+  it("registers propose_pricing_options for Finance including missing cost", async () => {
+    for (const offerId of ["paket-wisuda", "matcha-latte"]) {
+      const input = { ...pricing, offerId };
+      const reply = await runReadOnlyAgent("FINANCE", ctx, role => mockToolModel(role, "propose_pricing_options", 0, input), "Opsi harga?");
+      expect(reply.results).toMatchObject([{ tool: "propose_pricing_options", result: { status: offerId === "paket-wisuda" ? "ok" : "missing_data" } }]);
+    }
+  });
+
+  it.each(["OPS", "STAFF"] as const)("does not expose pricing tools to %s", async role => {
+    const context = createFixtureContext(fixture, { ...financeScope, actorRole: role === "STAFF" ? "STAFF" : "OWNER", agent: role });
+    const reply = await runReadOnlyAgent(role, context, r => mockToolModel(r, "propose_pricing_options", 0, pricing), "Opsi harga?");
+    expect(reply.results).toEqual([]);
+    expect(JSON.stringify(reply)).not.toContain("12500");
+  });
+
+  it("registers prepare_staff_task only for Ops and validates item/schema without mutating stock", async () => {
+    const { createPromoArtifactStore } = await import("./promo-tools");
+    const store = createPromoArtifactStore();
+    const before = JSON.stringify(fixture);
+    const task = { taskId: "task-oat", assigneeId: "staff-ani", title: "Cek susu oat", itemId: "oat" };
+    const deps = { fixture, workspaceId: fixture.workspace.id, artifactStore: store };
+    const run = (role: "OPS" | "FINANCE" | "STAFF", input: unknown) => runReadOnlyAgent(role,
+      createFixtureContext(fixture, { ...financeScope, actorRole: role === "STAFF" ? "STAFF" : "OWNER", agent: role }),
+      r => mockToolModel(r, "prepare_staff_task", 0, input), "Siapkan tugas", undefined, [], deps);
+    expect((await run("OPS", task)).results).toMatchObject([{ result: { status: "ok", data: { task: { id: "task-oat", status: "OPEN" } } } }]);
+    expect((await run("OPS", task)).results).toMatchObject([{ result: { data: { idempotentReplay: true } } }]);
+    expect((await run("OPS", { ...task, taskId: "unknown-task", itemId: "unknown" })).results).toMatchObject([{ result: { status: "not_found" } }]);
+    for (const role of ["STAFF", "FINANCE"] as const) expect((await run(role, task)).results).toEqual([]);
+    for (const invalid of [{ ...task, extra: true }, { ...task, title: " " }, { ...task, taskId: "bad id" }]) expect((await run("OPS", invalid)).results).toEqual([]);
+    expect(store.state.tasks).toHaveLength(1);
+    expect(JSON.stringify(fixture)).toBe(before);
+  });
+});
