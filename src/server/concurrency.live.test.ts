@@ -1,13 +1,16 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { catalogOffers, promoPlans, purchaseOrders, users, workspaces } from "@/db/schema";
+import { businessEvents, catalogOffers, jobs, promoPlans, purchaseOrders, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
 import { createDemoSession } from "./demo";
+import { dispatchEvents } from "./dispatcher";
 import { runHqChat } from "./hq-chat";
+import { createJobStore, enqueueJob } from "./job-store";
 import { createPlan } from "./plans";
+import { createSale } from "./pos";
 import type { ActorScope } from "./session";
 
 // PGlite has one connection and runs transactions in turn, so row locks only count against a real server.
@@ -80,5 +83,30 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const drafts = await listDrafts(db, actor);
     const results = await Promise.all(drafts.map((d) => approveDraft(db, actor, d.id, { idempotencyKey: d.id, version: 1 })));
     expect(new Set(results.map((r) => r.po.poNumber)).size).toBe(4);
+  });
+
+  it("AT-19: sales and dispatchers at the same time give one job per low item and lose no event", async () => {
+    const { actor, offerId } = await demo();
+    const sell = (i: number) => createSale(db, actor, { cart: [{ offerId, qty: 1 }], idempotencyKey: `sale-${i}` });
+    await sell(0);
+    await Promise.all([1, 2, 3, 4].flatMap((i) => [sell(i), dispatchEvents(db, { outletId: actor.outletId })]));
+    await dispatchEvents(db, { outletId: actor.outletId });
+
+    const events = await db.select().from(businessEvents).where(eq(businessEvents.outletId, actor.outletId));
+    expect([events.length, events.filter((e) => e.dispatchedAt === null).length]).toEqual([5, 0]);
+    // Caramel syrup is out in the demo; nothing else runs low after five packages.
+    expect(await db.select().from(stockEpisodes).where(eq(stockEpisodes.outletId, actor.outletId))).toHaveLength(1);
+    expect(await db.select().from(jobs).where(eq(jobs.outletId, actor.outletId))).toHaveLength(1);
+  });
+
+  it("eight workers claiming at once share five jobs without taking one twice", async () => {
+    const { actor } = await demo();
+    // Due long ago, so these come before any other job in the test database.
+    for (let i = 0; i < 5; i++) {
+      await enqueueJob(db, { jobType: "STOCK_CRITICAL", workspaceId: actor.workspaceId, outletId: actor.outletId, dedupeKey: `job-${i}`, policyVersion: "policy-v1", payload: {}, allowedActions: ["persist_finding"], dueAt: 0 }, new Date());
+    }
+    const claims = await Promise.all(Array.from({ length: 8 }, () => createJobStore(db).claimJob()));
+    const mine = claims.filter((c) => c?.outletId === actor.outletId).map((c) => c!.jobId);
+    expect([mine.length, new Set(mine).size]).toEqual([5, 5]);
   });
 });
