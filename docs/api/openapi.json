@@ -2934,11 +2934,10 @@
         "tags": [
           "Operations"
         ],
-        "description": "Owner findings vs staff assigned tasks only; role projection enforced by server.",
+        "description": "OWNER only. What the automatic work found or finished, newest first. Staff read /api/tasks.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER",
-          "STAFF"
+          "OWNER"
         ],
         "x-priority": "P0",
         "responses": {
@@ -2955,14 +2954,7 @@
                         "items": {
                           "type": "array",
                           "items": {
-                            "oneOf": [
-                              {
-                                "$ref": "#/components/schemas/OwnerFinding"
-                              },
-                              {
-                                "$ref": "#/components/schemas/StaffTask"
-                              }
-                            ]
+                            "$ref": "#/components/schemas/OwnerFinding"
                           }
                         },
                         "nextCursor": {
@@ -3011,25 +3003,87 @@
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        },
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+        }
+      }
+    },
+    "/api/inbox/seen": {
+      "post": {
+        "operationId": "mark_inbox_seen",
+        "summary": "Mark inbox as read",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. Entries up to seenAt count as read. Never moves back and never past now, so it is safe to repeat.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "seenAt": {
+                          "$ref": "#/components/schemas/Timestamp"
+                        }
+                      },
+                      "required": [
+                        "seenAt"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
             }
           },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "seenAt": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                },
+                "required": [
+                  "seenAt"
+                ]
+              }
             }
           }
-        ]
+        }
       }
     },
     "/api/tasks": {
@@ -6461,13 +6515,24 @@
             "$ref": "#/components/schemas/Id"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "STOCK",
+              "PO_DRAFT",
+              "REPORT",
+              "TASK"
+            ]
           },
           "title": {
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "INFO"
+            ],
+            "description": "OPEN = waits for the owner."
           },
           "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
@@ -6484,14 +6549,36 @@
               "$ref": "#/components/schemas/SourceRef"
             },
             "description": "Owner-authorized insights or episodes related to the finding."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "isNew": {
+            "type": "boolean",
+            "description": "Arrived after the owner last opened the inbox."
+          },
+          "aiSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Written by the AI job runner; null until then."
           }
         },
         "required": [
           "id",
           "kind",
           "title",
+          "detail",
           "status",
-          "createdAt"
+          "createdAt",
+          "isNew",
+          "aiSummary",
+          "resultRefs"
         ]
       },
       "ActualMetrics": {

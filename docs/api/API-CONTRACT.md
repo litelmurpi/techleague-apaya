@@ -84,7 +84,7 @@ Common conventions:
 | POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
 | GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
 | GET /api/dashboard/analytics | from, to | actual revenue/COGS/grossProfit/units, previous period, series, products, coverage, stock outlook (§2.6); job state later | Sandy; owner only |
-| GET /api/inbox | cursor/status | role-scoped findings, report/draft refs | Sandy; not built |
+| GET /api/inbox; POST /api/inbox/seen | none; seenAt (§2.13) | shortages, open drafts, reports, finished tasks; read marker | Sandy; owner only |
 | GET /api/tasks; POST /api/tasks | status; title, optional itemId, idempotency (§2.12) | tasks of the outlet; the new task | Sandy; both roles read, owner creates |
 | POST /api/tasks/[id]/complete | note, optional observedQty + unit, version, idempotency (§2.12) | task status/actor/time, no implicit stock change | Sandy; staff of the outlet or owner |
 | GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
@@ -227,7 +227,7 @@ Proposed, needs agreement:
 - **Ilyas:** nothing runs the jobs yet. `createJobRunner` works on this store in `dispatcher.test.ts`, but its `loadScope` is synchronous and outlet data comes from the database, so it has to accept a promise. `policyVersion` is `policyVersionRef(outlet.policyVersion)`.
 - **Deployment:** a scheduler has to call the route; §2.11 adds one for Vercel.
 
-**Not built:** Inbox. Report schedules and the Otomasi page are in §2.11, staff tasks in §2.12.
+Report schedules and the Otomasi page are in §2.11, staff tasks in §2.12, the Inbox in §2.13.
 
 ### 2.10. Implemented by Sandy (24 Des 2026): Evaluasi on the server
 
@@ -266,7 +266,7 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
-**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery and Inbox. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
+**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
 
 ### 2.12. Implemented by Sandy (24 Des 2026): staff tasks and the staff workspace
 
@@ -291,6 +291,25 @@ Proposed, needs agreement:
 - **Ilyas:** `get_my_tasks` can read `listTasks(db, actor, { status: "OPEN" })`. The dispatcher sends no `assigneeId` in the job payload, so the job runner adds no second task.
 
 **Not built:** assigning a task to one person, editing or cancelling a task, the staff assistant (Ilyas).
+
+### 2.13. Implemented by Sandy (24 Des 2026): owner Inbox
+
+Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks`). Code: `src/server/inbox.ts`, `src/components/dashboard/inbox.tsx`, migration `0009_inbox_seen` (`memberships.inbox_seen_at`).
+
+- **Nothing is copied into an inbox.** Every entry is read from where it is stored, so it cannot disagree with the page it links to.
+- **`OPEN` (waits for the owner):** open shortages (§2.9) and PO drafts that are `PENDING`, `BLOCKED` or `STALE`. Approving, rejecting or revising happens in Persetujuan, never here.
+- **`INFO`:** reports (§2.11), finished staff tasks (§2.12) and shortages that are over; the latest 20 of each.
+- **`aiSummary`** on a shortage or report comes from the artifact of its job, and is null until the runner writes one.
+- **Unread:** one time per owner and outlet. It never moves back and never past now. The page marks what it shows as read; the sidebar counts the rest and refreshes every 30 seconds.
+
+| Route | Body and result |
+| --- | --- |
+| `GET /api/inbox` | OWNER. `items`: `{id, kind, title, detail, status, createdAt, isNew, aiSummary, resultRefs}`, newest first. `kind` is `STOCK`, `PO_DRAFT`, `REPORT` or `TASK` |
+| `POST /api/inbox/seen` | OWNER. `{seenAt}`: `createdAt` of the newest entry shown. Safe to repeat, so no idempotency key |
+
+Differs from the first proposal: owner only, because it holds revenue and purchase totals; staff read `GET /api/tasks`. No `cursor` or `status`, the list is short.
+
+For Ilyas: an `ops_finding` of a `STOCK_CRITICAL` job shows up here by itself once it has an `aiSummary`. Findings of other job types (`FORECAST_RISK`, `PROMO_PLAN`) have no entry yet.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
