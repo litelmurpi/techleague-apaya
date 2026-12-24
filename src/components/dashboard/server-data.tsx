@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleAlert, Lock, Store } from "lucide-react";
-import { ApiFailure, api } from "@/lib/api";
+import { ApiFailure } from "@/lib/api";
 import { onDemoReset } from "@/lib/demo-reset";
+import { createWriter } from "@/lib/pending-writes";
 import { currentSession, startDemoSession, type Session } from "@/lib/session-role";
 import { Btn, Empty, Panel, useWorkspace } from "./ui";
 
@@ -12,27 +13,8 @@ type Load<T> = { state: "loading" } | { state: "signed-out" } | { state: "error"
 
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Terjadi kesalahan.");
 
-/**
- * One key per intended write. It survives timeouts, so a retry cannot be recorded twice, and is replaced only
- * once the server has given a final answer for it.
- */
-export function useIdempotentWrite() {
-  const key = useRef<string | null>(null);
-  return useCallback(async <T,>(path: string, body: unknown): Promise<T> => {
-    key.current ??= crypto.randomUUID();
-    try {
-      const data = await api<T>(path, { body, idempotencyKey: key.current });
-      key.current = null;
-      return data;
-    } catch (e) {
-      if (e instanceof ApiFailure && e.code === "IDEMPOTENCY_CONFLICT") {
-        key.current = null;
-        throw new ApiFailure(e.status, e.code, "Percobaan sebelumnya ternyata sudah tercatat. Periksa riwayat sebelum mengulang.");
-      }
-      throw e;
-    }
-  }, []);
-}
+/** Writes of one form. A retry cannot be recorded twice, not even after a reload (see `pending-writes.ts`). */
+export const useIdempotentWrite = () => useState(createWriter)[0];
 
 /** Loads a page's data from the server for the current session. `fetcher` must be a stable function. */
 export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
