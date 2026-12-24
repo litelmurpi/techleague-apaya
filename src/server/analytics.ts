@@ -120,8 +120,8 @@ async function firstSaleDate(ex: Executor, outletId: string, timezone: string): 
   return first.at ? localDate(first.at, timezone) : null;
 }
 
-/** The stock outlook of an outlet as it is now, from the average use of the last closed days. */
-export async function loadStockOutlook(ex: Executor, outletId: string, timezone: string, now: Date): Promise<StockOutlook[]> {
+/** What the stock rule reads: items, quotes and the average use of the last closed days. */
+export async function loadStockInputs(ex: Executor, outletId: string, timezone: string, now: Date) {
   const today = localDate(now, timezone);
   const recordedFrom = await firstSaleDate(ex, outletId, timezone);
   const usageFrom = addDays(today, -USAGE_DAYS);
@@ -144,7 +144,7 @@ export async function loadStockOutlook(ex: Executor, outletId: string, timezone:
           .groupBy(stockMovements.inventoryItemId)
       : [];
   const { items, quotes } = await loadOutletData(ex, outletId);
-  return stockOutlook(items, quotes, new Map(used.map((u) => [u.itemId, u.qty / usageDays])));
+  return { items, quotes, usage: new Map(used.map((u) => [u.itemId, u.qty / usageDays])) };
 }
 
 /** OWNER only: revenue, HPP and gross profit from committed POS sales, plus how long the stock lasts. */
@@ -192,6 +192,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
         previous: previousRows && (to !== today || previousSlots[i] <= cutoffSlot) ? addUp(previousBySlot.get(previousSlots[i]) ?? []) : null,
       }));
 
+      const stock = await loadStockInputs(tx, actor.outletId, timezone, now);
       return {
         asOf: now.toISOString(),
         today,
@@ -206,7 +207,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
         granularity,
         series,
         products,
-        stock: await loadStockOutlook(tx, actor.outletId, timezone, now),
+        stock: stockOutlook(stock.items, stock.quotes, stock.usage),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" }
