@@ -19,6 +19,7 @@ import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos"
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
+import { completeTask, createTask, listTasks } from "./tasks";
 
 type Ctx = { id: string };
 type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
@@ -259,6 +260,21 @@ export function createHandlers(
       const result = await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) });
       dispatchLater(db, actor);
       return ok(result, rid, { status: 201 });
+    }),
+
+    tasksList: authed({ write: false }, async ({ request, db, rid, actor }) =>
+      ok(page(await listTasks(db, actor, { status: new URL(request.url).searchParams.get("status") ?? undefined })), rid)
+    ),
+
+    taskCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      return ok(await createTask(db, actor, { title: body.title, itemId: body.itemId, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+
+    taskComplete: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { version, note, observedQty, unit } = body;
+      return ok(await completeTask(db, actor, ctx!.id, { version, note, observedQty, unit, idempotencyKey: idempotencyKeyOf(request, body) }), rid);
     }),
 
     cronDispatch: route({ write: false }, async ({ request, db, rid }) => {

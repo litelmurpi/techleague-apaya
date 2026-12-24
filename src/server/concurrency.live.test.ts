@@ -14,6 +14,7 @@ import { createPlan } from "./plans";
 import { createSale } from "./pos";
 import { listAutomations, runSchedules, triggerAutomation } from "./reports";
 import type { ActorScope } from "./session";
+import { completeTask, createTask, listTasks } from "./tasks";
 
 // PGlite has one connection and runs transactions in turn, so row locks only count against a real server.
 // Runs when TEST_DATABASE_URL points to a disposable Postgres (a Neon branch): it applies the migrations there.
@@ -69,6 +70,17 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const results = await Promise.all(Array.from({ length: 8 }, () => createPromoPlan(db, actor, request)));
     expect(new Set(results.map((r) => r.planId)).size).toBe(1);
     expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(1);
+  });
+
+  it("eight people finishing one task at once: one result is kept", async () => {
+    const { actor } = await demo();
+    const task = await createTask(db, actor, { title: "Cek kiriman susu", idempotencyKey: "new" });
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, i) => completeTask(db, actor, task.id, { version: 1, note: `Hasil ${i % 4}`, idempotencyKey: `done-${i % 4}` }))
+    );
+    const kept = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    expect(kept.map((t) => t.replayed).sort()).toEqual([false, true]); // the first, and the copy with the same key
+    expect((await listTasks(db, actor)).map((t) => t.note)).toEqual([kept[0].note]);
   });
 
   it("eight copies of one chat message store one plan with one open draft", async () => {

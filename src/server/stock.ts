@@ -32,7 +32,7 @@ export type StockMovementResult = { operationId: string; movementIds: string[]; 
 
 /** Stock columns are numeric(12,4); rounding here keeps float noise (0.1 + 0.2) out of the ledger. */
 export const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
-const MAX_STOCK = 99_999_999;
+export const MAX_STOCK = 99_999_999;
 const MAX_ITEMS = 100;
 
 /** The outlet row is the mutex shared with PO approval: every stock write takes it before reading anything. */

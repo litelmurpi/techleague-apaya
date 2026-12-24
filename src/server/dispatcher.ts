@@ -1,5 +1,5 @@
 import { and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
-import { businessEvents, jobs, outlets, stockEpisodes, stockMovements } from "@/db/schema";
+import { businessEvents, jobs, outlets, staffTasks, stockEpisodes, stockMovements } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
 import { loadStockInputs, RESTOCK_BUFFER_DAYS, stockOutlook } from "./analytics";
@@ -36,7 +36,7 @@ async function balancesAfter(tx: Tx, events: StockEvent[]) {
 }
 
 /**
- * Opens an episode, with one job, when an item becomes low and closes it when the stock is healthy again.
+ * Opens an episode, with one job and one task for the staff to count the item, when an item becomes low and closes it when the stock is healthy again.
  * While it is open, further sales of that item create no new job. The events are read in the order they were
  * committed, so a recovery between two shortages counts even when one run has to catch up with all of it. A shortage
  * that began and ended before this run gets no job: there is nothing left to buy.
@@ -103,6 +103,11 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
         openedAt: start.at,
         openedByEventId: start.event.id,
       });
+      // A calculation too, so it does not wait for the job. An earlier check of this item that is still open stays the only one.
+      await tx
+        .insert(staffTasks)
+        .values({ outletId: outlet.id, title: `Periksa stok ${item.name}`, inventoryItemId: item.itemId, episodeId, createdAt: now })
+        .onConflictDoNothing();
     }
   }
   return created;
