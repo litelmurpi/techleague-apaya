@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Building2,
   CalendarClock,
@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
+import { currentSession, switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
@@ -90,6 +91,10 @@ function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
 export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   useAutomationScheduler();
+  // Every page starts from the role of the session; without one the simulated role stays.
+  useEffect(() => {
+    currentSession().catch(() => {});
+  }, []);
   useThemeScope();
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
@@ -235,7 +240,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               type="button"
               role="radio"
               aria-checked={state.role === r}
-              onClick={() => actions.setRole(r)}
+              onClick={() => void switchRole(r)}
               className={cx(
                 "flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors",
                 state.role === r ? "bg-white text-[#111211]" : "text-[var(--d-rail-mute)] hover:text-white"
