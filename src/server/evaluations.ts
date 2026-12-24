@@ -1,16 +1,21 @@
-import { and, eq } from "drizzle-orm";
-import { campaignEvaluations, outlets, promoPlans } from "@/db/schema";
-import type { Database } from "@/db/types";
+import { and, eq, sql } from "drizzle-orm";
+import { campaignEvaluations, outlets, promoPlans, saleLines, sales } from "@/db/schema";
+import type { Database, Executor } from "@/db/types";
 import { evaluateCampaign, formatRupiah, type CampaignEvaluation } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import type { ActorScope } from "./session";
 import { isUuid } from "./validate";
 
+export type EvaluationSource = "POS" | "MANUAL";
+
 export type EvaluationView = CampaignEvaluation & {
   id: string;
   planId: string;
   planVersion: number;
+  /** POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes `posUnits`. */
+  source: EvaluationSource;
+  posUnits: number;
   isSynthetic: boolean;
   notes: string | null;
   createdAt: string;
@@ -18,16 +23,54 @@ export type EvaluationView = CampaignEvaluation & {
 
 /** Plans a promo can be evaluated against: finished with a PO, or ready because stock already covered it. */
 const EVALUABLE = ["EXECUTED", "READY", "COMPLETED"];
+const MAX_REVENUE_IDR = 2_000_000_000; // integer column limit
+
+export type PromoSales = { units: number; cogsIdr: number; transactions: number };
+export const NO_SALES: PromoSales = { units: 0, cogsIdr: 0, transactions: 0 };
+
+/** What the till sold under each promo: committed sales that carry the plan, and in them only the promo's own menu. */
+export async function promoSales(ex: Executor, outletId: string): Promise<Map<string, PromoSales>> {
+  const rows = await ex
+    .select({
+      planId: promoPlans.id,
+      units: sql`sum(${saleLines.qty})`.mapWith(Number),
+      cogsIdr: sql`sum(${saleLines.unitHppIdr}::bigint * ${saleLines.qty})`.mapWith(Number),
+      transactions: sql`count(distinct ${sales.id})`.mapWith(Number),
+    })
+    .from(sales)
+    .innerJoin(promoPlans, eq(promoPlans.id, sales.promoPlanId))
+    .innerJoin(saleLines, and(eq(saleLines.saleId, sales.id), eq(saleLines.offerId, promoPlans.offerId)))
+    .where(and(eq(sales.outletId, outletId), eq(sales.status, "COMMITTED")))
+    .groupBy(promoPlans.id);
+  return new Map(rows.map(({ planId, ...sold }) => [planId, sold]));
+}
+
+/** The figures as they were stored, so a later sale or void never rewrites an evaluation. */
+export const toEvaluationView = (plan: typeof promoPlans.$inferSelect, row: typeof campaignEvaluations.$inferSelect): EvaluationView => ({
+  ...evaluateCampaign(plan.targetQty, row.actualUnitsSold, plan.proposedPriceIdr, plan.hppIdr),
+  actualCogsIdr: row.actualCogsIdr,
+  actualGrossProfitIdr: row.actualGrossProfitIdr,
+  id: row.id,
+  planId: row.promoPlanId,
+  planVersion: row.planVersion,
+  source: row.source as EvaluationSource,
+  posUnits: row.posUnits,
+  isSynthetic: row.isSynthetic,
+  notes: row.notes,
+  createdAt: row.createdAt.toISOString(),
+});
 
 /**
  * Post-promo evaluation (AT-16). Every figure is computed here by the deterministic engine from the
- * approved price and HPP stored on the plan; the model only reads the result afterwards.
+ * approved price and HPP stored on the plan and the HPP of the till sales; the model only reads the result afterwards.
+ * `actualUnitsSold` is always the total, so till sales and a manual figure are never added up. With source POS it is
+ * the number the owner saw, and it must still be what the till has recorded.
  */
 export async function recordEvaluation(
   db: Database,
   actor: ActorScope,
   planId: string,
-  input: { actualUnitsSold: unknown; idempotencyKey: unknown; notes?: unknown }
+  input: { source?: unknown; actualUnitsSold: unknown; idempotencyKey: unknown; notes?: unknown }
 ): Promise<{ replayed: boolean; evaluation: EvaluationView }> {
   if (actor.role !== "OWNER") {
     await writeAudit(db, {
@@ -41,6 +84,8 @@ export async function recordEvaluation(
 
   const fieldErrors: Record<string, string> = {};
   const units = input.actualUnitsSold;
+  const source = input.source ?? "MANUAL";
+  if (source !== "POS" && source !== "MANUAL") fieldErrors.source = "POS atau MANUAL.";
   if (typeof units !== "number" || !Number.isInteger(units) || units < 0) {
     fieldErrors.actualUnitsSold = "Unit terjual harus bilangan bulat 0 atau lebih.";
   }
@@ -52,6 +97,7 @@ export async function recordEvaluation(
   }
   if (!isUuid(planId)) throw notFound("Rencana promo");
   const actualUnitsSold = units as number;
+  const chosen = source as EvaluationSource;
 
   return db.transaction(async (tx) => {
     await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
@@ -61,26 +107,15 @@ export async function recordEvaluation(
       .where(and(eq(promoPlans.id, planId), eq(promoPlans.outletId, actor.outletId)));
     if (!plan) throw notFound("Rencana promo");
 
-    const compute = (sold: number) => evaluateCampaign(plan.targetQty, sold, plan.proposedPriceIdr, plan.hppIdr);
-    const toView = (row: typeof campaignEvaluations.$inferSelect): EvaluationView => ({
-      ...compute(row.actualUnitsSold),
-      id: row.id,
-      planId: row.promoPlanId,
-      planVersion: row.planVersion,
-      isSynthetic: row.isSynthetic,
-      notes: row.notes,
-      createdAt: row.createdAt.toISOString(),
-    });
-
     const [existing] = await tx
       .select()
       .from(campaignEvaluations)
       .where(and(eq(campaignEvaluations.promoPlanId, plan.id), eq(campaignEvaluations.idempotencyKey, key)));
     if (existing) {
-      if (existing.actualUnitsSold !== actualUnitsSold) {
-        throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci yang sama sudah dipakai dengan jumlah terjual berbeda.");
+      if (existing.actualUnitsSold !== actualUnitsSold || existing.source !== chosen) {
+        throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci yang sama sudah dipakai dengan jumlah terjual atau sumber berbeda.");
       }
-      return { replayed: true, evaluation: toView(existing) };
+      return { replayed: true, evaluation: toEvaluationView(plan, existing) };
     }
 
     if (!EVALUABLE.includes(plan.status)) {
@@ -89,13 +124,28 @@ export async function recordEvaluation(
       });
     }
 
-    const result = compute(actualUnitsSold);
+    // Sales take the same outlet lock, so this count cannot change before the evaluation is stored.
+    const recorded = (await promoSales(tx, actor.outletId)).get(plan.id) ?? NO_SALES;
+    if (chosen === "POS" && actualUnitsSold !== recorded.units) {
+      throw new ApiError(409, "SALES_CHANGED", `Catatan kasir sekarang ${recorded.units} paket. Periksa lagi sebelum menyimpan.`, { details: { posUnits: recorded.units } });
+    }
+    if (actualUnitsSold < recorded.units) {
+      throw new ApiError(422, "BELOW_POS_SALES", `Kasir sudah mencatat ${recorded.units} paket untuk promo ini, jadi totalnya tidak bisa lebih kecil. Batalkan transaksinya di POS kalau salah.`, {
+        details: { posUnits: recorded.units },
+      });
+    }
+    const result = evaluateCampaign(plan.targetQty, actualUnitsSold, plan.proposedPriceIdr, plan.hppIdr, recorded);
+    if (Math.max(result.actualRevenueIdr, result.actualCogsIdr) > MAX_REVENUE_IDR) {
+      throw new ApiError(400, "INVALID_INPUT", "Input evaluasi tidak valid.", { fieldErrors: { actualUnitsSold: "Jumlah terjual terlalu besar." } });
+    }
     const [row] = await tx
       .insert(campaignEvaluations)
       .values({
         promoPlanId: plan.id,
         planVersion: plan.version,
         idempotencyKey: key,
+        source: chosen,
+        posUnits: recorded.units,
         actualUnitsSold,
         actualRevenueIdr: result.actualRevenueIdr,
         actualCogsIdr: result.actualCogsIdr,
@@ -113,12 +163,13 @@ export async function recordEvaluation(
       entityId: plan.id,
       payload: {
         planVersion: plan.version,
+        source: chosen === "POS" ? "Dari kasir" : "Input manual",
         actualUnitsSold,
         revenue: formatRupiah(result.actualRevenueIdr),
         grossProfit: formatRupiah(result.actualGrossProfitIdr),
         synthetic: actor.isDemo,
       },
     });
-    return { replayed: false, evaluation: toView(row) };
+    return { replayed: false, evaluation: toEvaluationView(plan, row) };
   });
 }

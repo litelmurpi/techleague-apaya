@@ -267,7 +267,9 @@ export const campaignEvaluations = pgTable(
       .references(() => promoPlans.id, { onDelete: "cascade" }),
     planVersion: integer("plan_version").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
-    actualUnitsSold: integer("actual_units_sold").notNull(),
+    source: text("source").notNull().default("MANUAL"), // POS | MANUAL
+    actualUnitsSold: integer("actual_units_sold").notNull(), // the total, including pos_units
+    posUnits: integer("pos_units").notNull().default(0), // how many of them the till had recorded
     actualRevenueIdr: integer("actual_revenue_idr").notNull(),
     actualCogsIdr: integer("actual_cogs_idr").notNull(),
     actualGrossProfitIdr: integer("actual_gross_profit_idr").notNull(),

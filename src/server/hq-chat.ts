@@ -16,6 +16,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
+import { promoSales } from "./evaluations";
 import { ApiError, forbidden } from "./errors";
 import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
@@ -70,6 +71,7 @@ const PLAN_STATUS: Record<string, PlanStatus> = {
 async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, now: Date): Promise<Workspace> {
   const [outlet] = await ex.select({ businessType: outlets.businessType }).from(outlets).where(eq(outlets.id, actor.outletId));
   const rows = await ex.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId)).orderBy(asc(promoPlans.createdAt));
+  const sold = await promoSales(ex, actor.outletId);
   const plans = rows.flatMap((p): PromoPlan[] =>
     p.offerId
       ? [
@@ -89,6 +91,7 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
             draftIds: [],
             posterId: null,
             createdAt: p.createdAt.getTime(),
+            posSales: sold.get(p.id),
           },
         ]
       : []

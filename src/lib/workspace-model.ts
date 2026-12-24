@@ -14,6 +14,7 @@ import {
   hashSnapshot,
   wibDateKey,
   type CampaignEvaluation,
+  type RecordedSales,
   type CatalogOffer,
   type DraftItem,
   type DraftStatus,
@@ -61,6 +62,8 @@ export type PromoPlan = {
   createdAt: number;
   /** Stored on the server: its drafts live in Persetujuan, not in this browser workspace. */
   onServer?: true;
+  /** What the till sold under this promo; only known for a plan on the server. */
+  posSales?: RecordedSales;
 };
 
 export type PoDraft = {
@@ -119,6 +122,9 @@ export type EvaluationRecord = CampaignEvaluation & {
   planVersion: number;
   offerName: string;
   isSynthetic: boolean;
+  /** Absent on evaluations made in the browser simulation. */
+  source?: "POS" | "MANUAL";
+  posUnits?: number;
   recommendations: string[];
   createdAt: number;
 };
@@ -203,7 +209,7 @@ export type Card =
   | { type: "stock"; offerName: string; targetQty: number; stock: StockPlan }
   | { type: "poster"; posterId: string }
   | { type: "approval"; draftIds: string[] }
-  | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean };
+  | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean; fromPos?: boolean };
 
 export type ChatMessage = {
   id: string;
@@ -1375,18 +1381,20 @@ function answer(ws: Workspace, prompt: string, route: Route, actor: PlanActor): 
       }
       return { ws, status: "AWAITING_INPUT", steps: [ctx, { agent: "FINANCE", tool: "get_campaign_evaluation", status: "wait", summary: "Belum ada rencana promo yang siap jalan atau dieksekusi", ms: 0 }], cards: [], text: "Belum ada rencana promo yang bisa dievaluasi. Jalankan dan setujui rencana promo dulu." };
     }
-    const assumesEightyPercent = parsed.soldUnits === null;
-    const units = parsed.soldUnits ?? Math.round(plan.targetQty * 0.8);
+    // Without a number in the message: what the till recorded, or an assumption when it recorded nothing.
+    const fromPos = parsed.soldUnits === null && !!plan.posSales?.units;
+    const assumesEightyPercent = parsed.soldUnits === null && !fromPos;
+    const units = parsed.soldUnits ?? (fromPos ? plan.posSales!.units : Math.round(plan.targetQty * 0.8));
     if (units < 0 || !Number.isSafeInteger(units * plan.priceIdr)) {
       return { ws, status: "AWAITING_INPUT", steps: [ctx], cards: [], text: "Periksa jumlah terjual. Gunakan bilangan bulat 0 atau lebih." };
     }
-    const simulation = assumesEightyPercent ? " (simulasi / asumsi 80%)" : "";
-    const ev = evaluateCampaign(plan.targetQty, units, plan.priceIdr, plan.hppIdr);
+    const simulation = assumesEightyPercent ? " (simulasi / asumsi 80%)" : fromPos ? " (dari kasir)" : "";
+    const ev = evaluateCampaign(plan.targetQty, units, plan.priceIdr, plan.hppIdr, plan.posSales);
     return {
       ws,
       status: "COMPLETED",
       steps: [ctx, { agent: "FINANCE", tool: "get_campaign_evaluation", status: "ok", summary: `${plan.offerName} v${plan.version}${simulation}: ${units}/${plan.targetQty} terjual · omzet ${formatRupiah(ev.actualRevenueIdr)} · laba kotor ${formatRupiah(ev.actualGrossProfitIdr)}`, ms: 0 }],
-      cards: [{ type: "evaluation", evaluation: ev, offerName: plan.offerName, assumesEightyPercent, recommendations: recommendations(ev, ws.policy.marginThresholdPct, perishableNamesFor(ws, plan.offerId)) }],
+      cards: [{ type: "evaluation", evaluation: ev, offerName: plan.offerName, assumesEightyPercent, fromPos, recommendations: recommendations(ev, ws.policy.marginThresholdPct, perishableNamesFor(ws, plan.offerId)) }],
       text: `Pratinjau evaluasi ${plan.offerName}${simulation}. Pencapaian ${formatPct(ev.achievementPct, 0)}. Simpan realisasi di halaman Evaluasi.`,
     };
   }

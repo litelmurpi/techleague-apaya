@@ -1,5 +1,5 @@
 import { and, count, desc, eq, inArray, like, sql } from "drizzle-orm";
-import { auditEvents, catalogOffers, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
+import { auditEvents, campaignEvaluations, catalogOffers, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
   buildSourceSnapshot,
@@ -12,6 +12,7 @@ import {
 import { effectivePolicy } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
+import { NO_SALES, promoSales, toEvaluationView } from "./evaluations";
 import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
 import { OPEN_STATUSES, createPlan, supersedePlans, syncPlanStatus, validatePlanInput, type PlanOutcome } from "./plans";
@@ -519,7 +520,7 @@ export async function listDrafts(db: Database, actor: ActorScope, filter: { stat
   }));
 }
 
-/** Every plan version of the outlet, newest first, with the ids of its drafts. */
+/** Every plan version of the outlet, newest first, with the ids of its drafts, its till sales and its evaluations. */
 export async function listPlans(db: Database, actor: ActorScope) {
   requireOwnerForReads(actor);
   const rows = await db
@@ -529,6 +530,13 @@ export async function listPlans(db: Database, actor: ActorScope) {
     .where(eq(promoPlans.outletId, actor.outletId))
     .orderBy(desc(promoPlans.createdAt));
   const drafts = await db.select({ id: poDrafts.id, planId: poDrafts.promoPlanId }).from(poDrafts).where(eq(poDrafts.outletId, actor.outletId));
+  const sold = await promoSales(db, actor.outletId);
+  const evaluations = await db
+    .select({ evaluation: campaignEvaluations })
+    .from(campaignEvaluations)
+    .innerJoin(promoPlans, eq(promoPlans.id, campaignEvaluations.promoPlanId))
+    .where(eq(promoPlans.outletId, actor.outletId))
+    .orderBy(desc(campaignEvaluations.createdAt));
   return rows.map(({ plan, offerName }) => ({
     id: plan.id,
     version: plan.version,
@@ -540,6 +548,8 @@ export async function listPlans(db: Database, actor: ActorScope) {
     status: plan.status,
     supersedesPlanId: plan.supersedesPlanId,
     draftIds: drafts.filter((d) => d.planId === plan.id).map((d) => d.id),
+    posSales: sold.get(plan.id) ?? NO_SALES,
+    evaluations: evaluations.filter((e) => e.evaluation.promoPlanId === plan.id).map((e) => toEvaluationView(plan, e.evaluation)),
     createdAt: plan.createdAt.toISOString(),
   }));
 }

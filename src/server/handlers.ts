@@ -173,6 +173,7 @@ export function createHandlers(
     planEvaluation: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
       const { replayed, evaluation } = await recordEvaluation(db, actor, ctx!.id, {
+        source: body.source,
         actualUnitsSold: body.actualUnitsSold,
         idempotencyKey: idempotencyKeyOf(request, body),
         notes: body.notes,

@@ -75,7 +75,7 @@ export async function listCatalog(db: Executor, actor: ActorScope, opts: { inclu
 
 /**
  * Promo plans the till may charge, newest first. For both roles, so it leaves out HPP and margin.
- * A plan leaves the list when it is revised, rejected or evaluated.
+ * A plan leaves the list when it is revised or rejected.
  */
 export async function listPromos(db: Database, actor: ActorScope) {
   const plans = await db

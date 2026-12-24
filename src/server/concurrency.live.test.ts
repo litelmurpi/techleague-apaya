@@ -1,12 +1,13 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { businessEvents, catalogOffers, jobs, promoPlans, purchaseOrders, stockEpisodes, users, workspaces } from "@/db/schema";
+import { businessEvents, campaignEvaluations, catalogOffers, jobs, promoPlans, purchaseOrders, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
 import { createDemoSession } from "./demo";
 import { dispatchEvents } from "./dispatcher";
+import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { createJobStore, enqueueJob } from "./job-store";
 import { createPlan } from "./plans";
@@ -108,5 +109,27 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const claims = await Promise.all(Array.from({ length: 8 }, () => createJobStore(db).claimJob()));
     const mine = claims.filter((c) => c?.outletId === actor.outletId).map((c) => c!.jobId);
     expect([mine.length, new Set(mine).size]).toEqual([5, 5]);
+  });
+
+  it("AT-16: eight copies of one save give one evaluation, and sales at the same time never slip past the count", async () => {
+    const { actor, offerId } = await demo();
+    const plan = await createPlan(db, actor, { offerId, targetQty: 10, priceIdr: 22_000 }, new Date());
+    if (plan.status !== "CREATED") throw new Error("plan failed");
+    const { planId } = plan;
+    const sell = (i: number) => createSale(db, actor, { cart: [{ offerId, qty: 1 }], promoRef: planId, idempotencyKey: `sale-${i}` });
+    const evaluate = (units: number, idempotencyKey: string) => recordEvaluation(db, actor, planId, { source: "POS", actualUnitsSold: units, idempotencyKey });
+    const rows = () => db.select().from(campaignEvaluations).where(eq(campaignEvaluations.promoPlanId, planId));
+    await sell(0);
+    const copies = await Promise.all(Array.from({ length: 8 }, () => evaluate(1, "same")));
+    expect([copies.filter((c) => !c.replayed).length, (await rows()).length]).toEqual([1, 1]);
+
+    // Whatever the order, a figure is stored only while it equals the till, so both sides keep their count.
+    const saves = await Promise.allSettled([1, 2, 3, 4].flatMap((i) => [sell(i), evaluate(i, `race-${i}`)]));
+    const refused = saves.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(refused.every((r) => r.reason.code === "SALES_CHANGED")).toBe(true);
+    const stored = await rows();
+    expect(stored).toHaveLength(1 + 4 - refused.length);
+    expect(stored.every((e) => e.posUnits === e.actualUnitsSold && e.actualCogsIdr === e.posUnits * 12_500)).toBe(true);
+    expect((await evaluate(5, "final")).evaluation.posUnits).toBe(5);
   });
 });
