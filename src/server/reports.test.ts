@@ -1,8 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { automations, catalogOffers, inventoryItems, inventorySnapshots, jobs, reports, workspaces } from "@/db/schema";
+import { catalogOffers, inventoryItems, inventorySnapshots, jobs, reports, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { closedPeriod, createJobRunner } from "@/lib/ai/jobs";
 import { getSalesAnalytics } from "./analytics";
@@ -10,6 +10,7 @@ import { listAudit } from "./approvals";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { ApiError } from "./errors";
+import { createHandlers } from "./handlers";
 import { createJobStore } from "./job-store";
 import { loadOutletData } from "./outlet-data";
 import { createSale, voidSale } from "./pos";
@@ -21,6 +22,11 @@ beforeAll(async () => {
   db = await createPgliteDb();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
 const NOW = new Date("2026-12-24T03:00:00.000Z"); // 24 Dec 10.00 WIB
 const wib = (date: string, time = "07:00") => new Date(`${date}T${time}:00+07:00`);
 let key = 0;
@@ -29,7 +35,7 @@ async function scenario() {
   const owner = (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor;
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
   await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, owner.workspaceId)); // these tests run for days
-  const { items } = await listAutomations(db, owner, NOW);
+  const { items } = await listAutomations(db, owner);
   const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
   const run = (now: Date) => runSchedules(db, { outletId: owner.outletId, now });
   const sell = async (now: Date) => (await createSale(db, staff, { cart: [{ offerId: paket.id, qty: 1 }], idempotencyKey: `s${++key}` }, now)).receipt.saleId;
@@ -87,8 +93,8 @@ describe("report schedules (AT-20)", () => {
     });
     expect(actual.units).toBeGreaterThan(0);
     const [job] = await s.reportJobs();
-    expect(job).toMatchObject({ jobType: "DAILY_REPORT", dedupeKey: "DAILY_REPORT:2026-12-24", state: "QUEUED", allowedActions: ["persist_report"], payloadJson: { periodStart: "2026-12-24", periodEndExclusive: "2026-12-25" } });
-    const [next] = (await listAutomations(db, s.owner, at)).items;
+    expect(job).toMatchObject({ jobType: "DAILY_REPORT", dedupeKey: "DAILY_REPORT:2026-12-24", state: "QUEUED", allowedActions: ["persist_report"], payloadJson: { periodStart: "2026-12-24", periodEndExclusive: "2026-12-25", revision: 1 } });
+    const [next] = (await listAutomations(db, s.owner)).items;
     expect(next).toMatchObject({ nextDueAt: wib("2026-12-26").toISOString(), lastRunAt: at.toISOString(), lastResult: "REPORTED", version: 1 });
   });
 
@@ -167,19 +173,17 @@ describe("report schedules (AT-20)", () => {
     expect(await refusal(triggerAutomation(db, s.owner, other.daily.id, NOW))).toEqual([404, "NOT_FOUND"]);
     expect(await refusal(triggerAutomation(db, s.owner, "x", NOW))).toEqual([404, "NOT_FOUND"]);
     for (const call of [
-      listAutomations(db, s.staff, NOW), listReports(db, s.staff), triggerAutomation(db, s.staff, s.daily.id, NOW),
+      listAutomations(db, s.staff), listReports(db, s.staff), triggerAutomation(db, s.staff, s.daily.id, NOW),
       updateAutomation(db, s.staff, s.daily.id, { version: 1, enabled: false }, NOW),
     ]) expect(await refusal(call)).toEqual([403, "FORBIDDEN"]);
-    expect((await listAutomations(db, s.owner, NOW)).items).toEqual([s.daily, s.monthly]);
+    expect((await listAutomations(db, s.owner)).items).toEqual([s.daily, s.monthly]);
     expect((await listAudit(db, s.owner)).items.map((e) => e.action).sort()).toEqual(["AUTOMATION_RUN_DENIED", "AUTOMATION_UPDATE_DENIED"]);
   });
 
-  it("skips demos that have expired, and an outlet without schedules gets them switched off", async () => {
+  it("skips demos that have expired", async () => {
     const s = await scenario();
     await db.update(workspaces).set({ expiresAt: NOW }).where(eq(workspaces.id, s.owner.workspaceId));
     expect(await s.run(wib("2026-12-25", "08:00"))).toMatchObject({ reportsCreated: 0 });
-    await db.delete(automations).where(eq(automations.outletId, s.owner.outletId));
-    expect((await listAutomations(db, s.owner, NOW)).items.map((a) => [a.jobType, a.enabled])).toEqual([["DAILY_REPORT", false], ["MONTHLY_REPORT", false]]);
   });
 });
 
@@ -201,13 +205,14 @@ describe("run now", () => {
   });
 });
 
-it("shows the summary of the AI job runner beside the figures it was written for, not beside corrected ones", async () => {
+it("shows the summary of the AI job runner beside the figures it was written for, also after a correction", async () => {
   const s = await scenario();
   const saleId = await s.sell(NOW);
   const at = wib("2026-12-25", "08:00");
   await s.run(at);
   const { outletName, ...data } = await loadOutletData(db, s.owner.outletId);
   const rows = data.offers.map((o) => ({ date: "2026-12-24", offerId: o.id, qtySold: 1, revenueIdr: 1, cogsIdr: 1, source: "synthetic" as const }));
+  let summary = "Penjualan stabil.";
   const runner = createJobRunner({
     store: createJobStore(db, () => at.getTime()),
     clock: () => at.getTime(),
@@ -215,7 +220,7 @@ it("shows the summary of the AI job runner beside the figures it was written for
       role, provider: "mock", modelId: "mock", quotaDomain: "mock",
       model: new MockLanguageModelV4({
         doGenerate: async () => ({
-          content: [{ type: "text", text: "Penjualan stabil." }], finishReason: { unified: "stop", raw: "stop" }, warnings: [],
+          content: [{ type: "text", text: summary }], finishReason: { unified: "stop", raw: "stop" }, warnings: [],
           usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
         }),
       }),
@@ -225,13 +230,45 @@ it("shows the summary of the AI job runner beside the figures it was written for
         ? { policyVersion: "policy-v1", fixture: { synthetic: true, workspace: { ...data, id: workspaceId, name: outletName, outletName }, history: { workspaceId, rows } } }
         : null,
   });
-  for (let i = 0; i < 100 && (await runner.runOnce()).state !== "IDLE"; i++);
+  const work = async () => {
+    for (let i = 0; i < 100 && (await runner.runOnce()).state !== "IDLE"; i++);
+  };
+  await work();
   const [job] = await s.reportJobs();
   expect([job.state, job.errorCode]).toEqual(["COMPLETED", null]);
   expect((await listReports(db, s.owner))[0].aiSummary).toBe("Penjualan stabil.");
 
   await s.undo(saleId, at);
   expect((await listReports(db, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: null });
+  summary = "Satu transaksi dibatalkan.";
+  await work();
+  const done = await s.reportJobs();
+  expect(done.map((j) => j.state)).toEqual(["COMPLETED", "COMPLETED"]);
+  expect(new Set(done.map((j) => JSON.stringify(j.resultRefs))).size).toBe(2);
+  expect((await listReports(db, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: summary });
+});
+
+it("AT-20: the scheduler writes the report while nobody has the page open, and reading writes nothing", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const h = createHandlers(async () => db);
+  const url = "http://localhost:3000/api";
+  const demo = await h.demoCreate(new Request(`${url}/demo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }));
+  const headers = { cookie: demo.headers.get("set-cookie")!.split(";")[0] };
+  const { actor } = (await demo.json()).data;
+  const periods = async () => {
+    await h.automationsList(new Request(`${url}/automations`, { headers }));
+    const { data } = await (await h.reportsList(new Request(`${url}/reports`, { headers }))).json();
+    return data.items.map((r: { trigger: string; period: { from: string } }) => [r.trigger, r.period.from]);
+  };
+  expect(await periods()).toEqual([["SCHEDULE", "2026-12-23"]]); // the slot of this morning, written with the demo
+  await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, actor.workspaceId));
+
+  vi.setSystemTime(wib("2026-12-25", "07:20"));
+  expect(await periods()).toHaveLength(1); // due, and still only read
+  const response = await h.cronDispatch(new Request(`${url}/cron/dispatch`, { headers: { authorization: "Bearer rahasia-uji" } }));
+  expect((await response.json()).data.reportsCreated).toBeGreaterThanOrEqual(1);
+  expect(await periods()).toEqual([["SCHEDULE", "2026-12-24"], ["SCHEDULE", "2026-12-23"]]);
 });
 
 it("lists what the stock watch found, open items first", async () => {
@@ -244,7 +281,7 @@ it("lists what the stock watch found, open items first", async () => {
   };
   await count(1_500);
   await count(9_000);
-  const { stockFindings } = await listAutomations(db, s.owner, NOW);
+  const { stockFindings } = await listAutomations(db, s.owner);
   expect(stockFindings.map((f) => [f.name, f.closedAt === null])).toEqual([["Sirup Karamel", true], ["Susu Oat", false]]);
   expect(stockFindings[1]).toMatchObject({ unit: "ml", available: 1_500, requiredQty: 7_714 });
 });

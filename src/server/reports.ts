@@ -76,7 +76,7 @@ async function saveReport(tx: Tx, outlet: Outlet, jobType: ReportType, period: {
       outletId: outlet.id,
       dedupeKey: `${jobType}:${period.start}${revision > 1 ? `:r${revision}` : ""}`,
       policyVersion: policyVersionRef(outlet.policyVersion),
-      payload: { periodStart: period.start, periodEndExclusive: period.end },
+      payload: { periodStart: period.start, periodEndExclusive: period.end, revision },
       allowedActions: ["persist_report"],
     },
     now
@@ -123,6 +123,16 @@ async function runDue(tx: Tx, outlet: Outlet, now: Date): Promise<number> {
       .where(eq(automations.id, automation.id));
   }
   return created;
+}
+
+/** A demo outlet has sales from before the visitor came, so the daily report of its last slot is written at once. */
+export async function startDemoSchedules(db: Database, outletId: string, now = new Date()): Promise<void> {
+  const isDaily = and(eq(automations.outletId, outletId), eq(automations.jobType, "DAILY_REPORT"));
+  const [row] = await db.select({ runAt: automations.runAt, timezone: outlets.timezone }).from(automations).innerJoin(outlets, eq(outlets.id, automations.outletId)).where(isDaily);
+  if (!row) return;
+  const lastSlot = nextSlot("DAILY_REPORT", row.runAt, row.timezone, new Date(now.getTime() - 24 * 60 * 60 * 1000));
+  await db.update(automations).set({ nextDueAt: lastSlot }).where(isDaily);
+  await runSchedules(db, { outletId, now });
 }
 
 /** Writes the reports that are due. Safe to repeat and to run twice at once. A failing outlet does not stop the others. */
@@ -208,20 +218,14 @@ async function ownAutomation(tx: Tx, outlet: Outlet, id: string): Promise<Automa
 }
 
 /** OWNER only: the report schedules, and the items the stock watch found, open ones first. */
-export async function listAutomations(db: Database, actor: ActorScope, now = new Date()): Promise<{ items: Automation[]; stockFindings: StockFinding[] }> {
+export async function listAutomations(db: Database, actor: ActorScope): Promise<{ items: Automation[]; stockFindings: StockFinding[] }> {
   if (actor.role !== "OWNER") throw forbidden();
-  const load = () =>
-    db
-      .select({ row: automations, timezone: outlets.timezone })
-      .from(automations)
-      .innerJoin(outlets, eq(outlets.id, automations.outletId))
-      .where(eq(automations.outletId, actor.outletId))
-      .orderBy(asc(automations.jobType));
-  let rows = await load();
-  if (rows.length < TYPES.length) {
-    await ensureAutomations(db, actor.outletId, false, now); // an outlet from before schedules: the owner turns them on
-    rows = await load();
-  }
+  const rows = await db
+    .select({ row: automations, timezone: outlets.timezone })
+    .from(automations)
+    .innerJoin(outlets, eq(outlets.id, automations.outletId))
+    .where(eq(automations.outletId, actor.outletId))
+    .orderBy(asc(automations.jobType));
   const findings = await db
     .select({ episode: stockEpisodes, name: inventoryItems.name, unit: inventoryItems.baseUnit })
     .from(stockEpisodes)
@@ -277,7 +281,7 @@ export async function updateAutomation(db: Database, actor: ActorScope, id: stri
   });
 }
 
-/** OWNER only, "Jalankan sekarang": the report of the last closed period. Also works while the schedule is off. */
+/** OWNER only, "Jalankan sekarang": the report of the last closed period. PRD P1-2, so no route offers it until the team turns it on. */
 export async function triggerAutomation(db: Database, actor: ActorScope, id: string, now = new Date()): Promise<{ report: Report; created: boolean }> {
   await requireOwner(db, actor, "AUTOMATION_RUN");
   return db.transaction(async (tx) => {

@@ -11,7 +11,6 @@ import { Btn, Empty, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls, useWo
 
 type Data = { session: Session; schedules: Automation[]; findings: StockFinding[]; reports: Report[] };
 
-/** The server writes the reports that are due before it answers, so this also works without a scheduler. */
 async function fetchSchedules(session: Session): Promise<Data> {
   if (session.actor.role !== "OWNER") return { session, schedules: [], findings: [], reports: [] };
   const { items, stockFindings } = await api<{ items: Automation[]; stockFindings: StockFinding[] }>("/api/automations");
@@ -49,7 +48,7 @@ export function ReportSchedules({ simulation }: { simulation: React.ReactNode })
                   <Schedule key={`${s.id}:${s.version}`} schedule={s} poll={poll} />
                 ))}
                 <p className="border-t border-[var(--d-line)] px-4 py-3 text-[12.5px] text-[var(--d-mute)]">
-                  Angka laporan dihitung server dari transaksi POS yang sah. Jadwal yang terlewat dikejar, paling banyak 7 laporan.
+                  Angka laporan dihitung server dari transaksi POS yang sah. Server mengecek jadwal sekali sehari sekitar 07.00 WIB, jadi jam lain diproses pada pengecekan berikutnya.
                 </p>
               </Panel>
               <StockWatch findings={findings} />
@@ -63,7 +62,7 @@ export function ReportSchedules({ simulation }: { simulation: React.ReactNode })
                   ))}
                 </ul>
               ) : (
-                <Empty icon={FileText} title="Belum ada laporan. Tunggu jadwal berikutnya, atau tekan Jalankan sekarang untuk laporan kemarin." />
+                <Empty icon={FileText} title="Belum ada laporan. Laporan muncul setelah jadwalnya berjalan." />
               )}
             </Panel>
           </div>
@@ -96,12 +95,6 @@ function Schedule({ schedule: s, poll }: { schedule: Automation; poll: () => Pro
     run(async () => {
       await api(`/api/automations/${s.id}`, { method: "PATCH", body: { version: s.version, ...change } });
       return null;
-    });
-  const trigger = () =>
-    run(async () => {
-      const report = await api<Report & { created: boolean }>(`/api/automations/${s.id}/trigger`, { body: {} });
-      const name = `${label} ${reportPeriodLabel(report.jobType, report.period)}`;
-      return report.created ? `${name} sudah dibuat.` : `${name} sudah ada dan angkanya tidak berubah.`;
     });
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -142,9 +135,6 @@ function Schedule({ schedule: s, poll }: { schedule: Automation; poll: () => Pro
         </form>
         <Btn icon={s.enabled ? Pause : Play} disabled={busy} onClick={() => update({ enabled: !s.enabled })}>
           {s.enabled ? "Jeda" : "Aktifkan"}
-        </Btn>
-        <Btn variant="primary" disabled={busy} onClick={trigger}>
-          Jalankan sekarang
         </Btn>
       </div>
       {message?.ok ? <p role="status" className="text-[13px] text-[var(--d-ok)]">{message.text}</p> : message ? <ErrorText>{message.text}</ErrorText> : null}

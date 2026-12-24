@@ -29,4 +29,7 @@ ALTER TABLE "reports" ADD CONSTRAINT "reports_outlet_id_outlets_id_fk" FOREIGN K
 ALTER TABLE "reports" ADD CONSTRAINT "reports_job_id_jobs_id_fk" FOREIGN KEY ("job_id") REFERENCES "public"."jobs"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "automations_outlet_type_unique" ON "automations" USING btree ("outlet_id","job_type");--> statement-breakpoint
 CREATE INDEX "automations_due_idx" ON "automations" USING btree ("enabled","next_due_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "reports_period_revision_unique" ON "reports" USING btree ("outlet_id","job_type","period_start","revision");
+CREATE UNIQUE INDEX "reports_period_revision_unique" ON "reports" USING btree ("outlet_id","job_type","period_start","revision");--> statement-breakpoint
+-- Outlets from before this migration get both schedules switched off; the next run is planned when the owner turns one on.
+INSERT INTO "automations" ("outlet_id", "job_type", "run_at", "enabled", "next_due_at")
+SELECT "outlets"."id", "types"."job_type", '07:00', false, now() FROM "outlets" CROSS JOIN (VALUES ('DAILY_REPORT'), ('MONTHLY_REPORT')) AS "types"("job_type");
