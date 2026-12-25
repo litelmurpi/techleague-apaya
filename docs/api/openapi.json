@@ -3450,7 +3450,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A new plan for the same menu item supersedes its open plans and drafts. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A plan is superseded only when the action names it in replaces; a message whose plan would conflict with an open one stores nothing and answers with a replace card. When the open plan is no longer the one in replaces it is 409 PLAN_CHANGED. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3526,6 +3526,30 @@
                               {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "replaces": {
+                            "description": "The open plan the card showed, which this choice replaces. Null or absent when the card showed none.",
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "planId": {
+                                    "$ref": "#/components/schemas/Id"
+                                  },
+                                  "version": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  }
+                                },
+                                "required": [
+                                  "planId",
+                                  "version"
+                                ]
                               },
                               {
                                 "type": "null"

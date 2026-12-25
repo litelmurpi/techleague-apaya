@@ -18,7 +18,7 @@ export const policyVersionRef = (version: number) => `policy-v${version}`;
 
 const isCritical = (row: StockOutlook) => row.status === "LOW" || row.status === "OUT";
 const requiredQty = (row: StockOutlook) =>
-  Math.ceil((row.avgDailyUse ?? 0) * ((row.leadTimeDays ?? 0) + RESTOCK_BUFFER_DAYS + RESTOCK_COVER_DAYS));
+  row.leadTimeDays === null ? 0 : Math.ceil((row.avgDailyUse ?? 0) * (row.leadTimeDays + RESTOCK_BUFFER_DAYS + RESTOCK_COVER_DAYS));
 
 /** The balance of each item after each of these events, oldest first. */
 async function balancesAfter(tx: Tx, events: StockEvent[]) {
@@ -56,6 +56,7 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
   let created = 0;
 
   for (const item of stockOutlook(items, quotes, usage)) {
+    if (item.leadTimeDays === null) continue; // no active supplier: neither a shortage nor its end can be told
     const source = items.find((i) => i.id === item.itemId)!;
     const history = (balances.get(item.itemId) ?? []).map(({ event, balance }) => ({
       event,

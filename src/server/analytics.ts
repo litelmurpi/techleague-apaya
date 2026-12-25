@@ -13,7 +13,7 @@ const DEFAULT_DAYS = 7;
 const MAX_DAYS = 366;
 /** Closed days used to estimate how fast an ingredient is used. */
 const USAGE_DAYS = 7;
-/** Proposed, needs Azfa: warn this many days before the last moment an order from the fastest supplier arrives in time. */
+/** Agreed with Azfa (review of PR #9): warn this many days before the last moment an order from the fastest supplier arrives in time. */
 export const RESTOCK_BUFFER_DAYS = 1;
 
 /** Calendar arithmetic on YYYY-MM-DD, independent of any clock or timezone. */
@@ -90,16 +90,17 @@ const groupBy = <T,>(rows: T[], key: (row: T) => string) => {
 
 /**
  * How long each item lasts. `usage` is the average use per day, absent when there is no closed day to learn from;
- * then only "out" and "not recorded" can be told. LOW = gone before an order from the fastest supplier could arrive.
+ * then only "out" and "not recorded" can be told. LOW = gone before an order from the fastest active supplier could
+ * arrive, plus the buffer. Without one the lead time is unknown (null), and so is whether the stock is low.
  */
 export function stockOutlook(items: InventoryItem[], quotes: SupplierQuote[], usage: Map<string, number>): StockOutlook[] {
   const rank = { OUT: 0, LOW: 1, UNKNOWN: 2, OK: 3 };
   return items
     .map((item): StockOutlook => {
-      const fastest = quotes.filter((q) => q.itemId === item.id).sort((a, b) => a.leadTimeDays - b.leadTimeDays)[0];
+      const fastest = quotes.filter((q) => q.itemId === item.id && q.isActive).sort((a, b) => a.leadTimeDays - b.leadTimeDays)[0];
       const perDay = usage.get(item.id) ?? 0;
-      const daysLeft = item.stock !== null && perDay > 0 ? round1(Math.max(0, item.stock) / perDay) : null;
-      const isLow = daysLeft !== null && daysLeft <= (fastest?.leadTimeDays ?? 0) + RESTOCK_BUFFER_DAYS;
+      const daysLeft = item.stock !== null && perDay > 0 ? Math.max(0, item.stock) / perDay : null;
+      const isLow = daysLeft !== null && !!fastest && daysLeft <= fastest.leadTimeDays + RESTOCK_BUFFER_DAYS; // before rounding
       return {
         itemId: item.id,
         name: item.name,
@@ -107,7 +108,7 @@ export function stockOutlook(items: InventoryItem[], quotes: SupplierQuote[], us
         available: item.stock,
         status: item.stock === null ? "UNKNOWN" : item.stock <= 0 ? "OUT" : isLow ? "LOW" : "OK",
         avgDailyUse: perDay > 0 ? round1(perDay) : null,
-        daysLeft,
+        daysLeft: daysLeft === null ? null : round1(daysLeft),
         leadTimeDays: fastest?.leadTimeDays ?? null,
       };
     })
