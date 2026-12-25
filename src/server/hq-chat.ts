@@ -5,11 +5,13 @@ import type { Database, Executor } from "@/db/types";
 import { evaluateMargin, formatRupiah } from "@/lib/umkm-engine";
 import {
   createCustomWorkspace,
+  priceChoiceText,
   runHq,
   runPlanFromChat,
   type BusinessType,
   type Card,
   type ChatMessage,
+  type OpenPlan,
   type PlanStatus,
   type PromoPlan,
   type Route,
@@ -35,7 +37,8 @@ export type HqChatReply = {
   plan: PromoPlan | null;
 };
 
-type Turn = { route: Route; message: string } | { offerId: string; targetQty: number; priceIdr: number; budgetIdr: number | null };
+type Replaces = Pick<OpenPlan, "planId" | "version">;
+type Turn = { route: Route; message: string } | { offerId: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: Replaces | null };
 
 const invalid = (field: string, message: string) => new ApiError(400, "INVALID_INPUT", message, { fieldErrors: { [field]: message } });
 
@@ -49,7 +52,9 @@ function parseTurn(input: { route?: unknown; message?: unknown; action?: unknown
     validatePlanInput({ targetQty, priceIdr });
     const budgetIdr = (a.budgetIdr ?? null) as number | null;
     if (budgetIdr !== null && !(Number.isSafeInteger(budgetIdr) && budgetIdr > 0)) throw invalid("budgetIdr", "Batas belanja harus Rupiah bulat lebih dari Rp0.");
-    return { offerId: a.offerId, targetQty, priceIdr, budgetIdr };
+    const r = (a.replaces ?? null) as Record<string, unknown> | null;
+    if (r !== null && !(typeof r.planId === "string" && isUuid(r.planId) && Number.isSafeInteger(r.version))) throw invalid("replaces", "Rencana yang digantikan tidak valid.");
+    return { offerId: a.offerId, targetQty, priceIdr, budgetIdr, replaces: r && { planId: r.planId as string, version: r.version as number } };
   }
   const route = input.route ?? "HQ";
   if (!ROUTES.includes(route as Route)) throw invalid("route", "Rute agen tidak dikenal.");
@@ -100,11 +105,30 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
   return { ...base, outletName: data.outletName, items: data.items, offers: data.offers.filter((o) => o.isActive), quotes: data.quotes, policy: data.policy, plans, audit: [] };
 }
 
+/** The newest plan of this menu that the owner can still decide on. */
+function openPlanOf(ws: Workspace, offerId: string): OpenPlan | null {
+  const p = ws.plans.filter((x) => x.offerId === offerId && !["EXECUTED", "SUPERSEDED", "REJECTED"].includes(x.status)).at(-1);
+  return p ? { planId: p.id, version: p.version, targetQty: p.targetQty, priceIdr: p.priceIdr } : null;
+}
+
+/** A new goal never closes an open plan by itself: the figures are shown, nothing is stored, and the owner chooses. */
+function askToReplace(message: ChatMessage, proposed: PromoPlan, open: OpenPlan): ChatMessage {
+  const { offerId, offerName, targetQty, priceIdr, budgetIdr } = proposed;
+  return {
+    ...message,
+    status: "AWAITING_INPUT",
+    text: `${targetQty} ${offerName} seharga ${formatRupiah(priceIdr)} lolos margin, tetapi belum saya simpan karena rencana v${open.version} (${open.targetQty} paket, ${formatRupiah(open.priceIdr)}) masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`,
+    steps: message.steps?.filter((s) => !["prepare_po_draft", "generate_promo_poster"].includes(s.tool)),
+    cards: [...(message.cards ?? []).filter((c) => c.type !== "approval" && c.type !== "poster"), { type: "replace", offerId, offerName, targetQty, priceIdr, budgetIdr: budgetIdr ?? null, replaces: open }],
+  };
+}
+
 /**
  * One Chat HQ turn on committed data. The rules decide the reply; a plan that passes margin is stored through
  * `createPlan` in the same transaction, so the figures in the chat are the figures of the draft in Persetujuan.
  * It never approves: drafts wait for the owner. `/api/chat` (Ilyas) can store its plans the same way.
- * `clientMessageId` names the owner's message: sending it again returns the first reply and stores nothing.
+ * `clientMessageId` names the owner's message: sending it again returns the first reply and stores nothing. The
+ * conversation is private, so the id counts per person: another owner of the outlet never gets this reply.
  */
 export async function runHqChat(
   db: Database,
@@ -118,7 +142,7 @@ export async function runHqChat(
   }
   const key = requireIdempotencyKey(input.clientMessageId, "clientMessageId");
   const turn = parseTurn(input);
-  const request = { scope: "hq.chat", key, requestHash: hashRequest(turn) };
+  const request = { scope: `hq.chat:${actor.userId}`, key, requestHash: hashRequest(turn) };
 
   return db.transaction(async (tx) => {
     // Same lock as approvals and stock changes: what the reply reads cannot change before the draft is stored.
@@ -127,20 +151,33 @@ export async function runHqChat(
     if (replay) return { ...replay, replayed: true };
     const data = await loadOutletData(tx, actor.outletId);
     const before = await loadWorkspace(tx, actor, data, now);
+    if (!("message" in turn)) {
+      const open = openPlanOf(before, turn.offerId);
+      if (open?.planId !== turn.replaces?.planId || open?.version !== turn.replaces?.version) {
+        throw new ApiError(409, "PLAN_CHANGED", "Rencana paket ini sudah berubah sejak kartu ini dibuat, jadi tidak ada yang diganti. Kirim ulang tujuan promonya untuk memakai rencana terbaru.");
+      }
+    }
     const run = { role: "OWNER" as const, now: now.getTime() };
     const after =
       "message" in turn
         ? runHq(before, turn.message, turn.route, run)
-        : runPlanFromChat(before, turn, `Pakai harga ${formatRupiah(turn.priceIdr)} untuk ${turn.targetQty} ${data.offers.find((o) => o.id === turn.offerId)?.name ?? "paket"}.`, run);
+        : runPlanFromChat(before, turn, priceChoiceText(turn.priceIdr, turn.targetQty, data.offers.find((o) => o.id === turn.offerId)?.name ?? "paket", turn.replaces), run);
 
     for (const event of after.audit.filter((e) => AUDITED.includes(e.action))) {
       await writeAudit(tx, { actor, action: event.action, entityType: "outlet", entityId: actor.outletId, payload: { source: "Chat HQ", reason: `${event.target}: ${event.detail}` } });
     }
 
     const proposed = after.plans.slice(before.plans.length).find((p) => p.posterId); // a poster exists only once margin and stock data passed
-    const plan = proposed ? await storePlan(tx, actor, before, proposed, now) : null;
-    const messages = after.chat.map((m) => {
+    const conflict = proposed && "message" in turn ? openPlanOf(before, proposed.offerId) : null;
+    const plan = proposed && !conflict ? await storePlan(tx, actor, before, proposed, "message" in turn ? null : turn.replaces, now) : null;
+    if (proposed && conflict) {
+      const reason = `${proposed.offerName}: rencana v${conflict.version} masih terbuka`;
+      await writeAudit(tx, { actor, action: "PLAN_AWAITING_INPUT", entityType: "promo_plan", entityId: conflict.planId, payload: { source: "Chat HQ", reason } });
+    }
+    const messages = after.chat.map((raw) => {
+      const m = proposed && conflict && raw.role === "agent" ? askToReplace(raw, proposed, conflict) : raw;
       const cards = m.cards?.map((c): Card => {
+        if (c.type === "pricing") return { ...c, replaces: openPlanOf(before, c.offerId) };
         if (!plan) return c;
         if (c.type === "approval") return { ...c, draftIds: plan.draftIds };
         return c.type === "poster" ? { ...c, posterId: plan.posterId! } : c;
@@ -153,10 +190,10 @@ export async function runHqChat(
   });
 }
 
-/** Stores the proposed plan as the next version for its menu and closes the open versions it replaces. */
-async function storePlan(tx: Executor, actor: ActorScope, before: Workspace, proposed: PromoPlan, now: Date): Promise<PromoPlan> {
+/** Stores the proposed plan as the next version for its menu and closes the one the owner chose to replace. */
+async function storePlan(tx: Executor, actor: ActorScope, before: Workspace, proposed: PromoPlan, replaces: Replaces | null, now: Date): Promise<PromoPlan> {
   const earlier = before.plans.filter((p) => p.offerId === proposed.offerId);
-  const replaced = earlier.filter((p) => !["EXECUTED", "SUPERSEDED", "REJECTED"].includes(p.status)).map((p) => p.id);
+  const replaced = replaces ? [replaces.planId] : [];
   const latest = earlier.at(-1);
   const created = await createPlan(
     tx,
