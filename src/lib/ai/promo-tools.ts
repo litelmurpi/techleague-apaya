@@ -54,11 +54,12 @@ const offerHpp = (fx: ScopedFixture, offerId: string) => {
 
 export type PoDraftItem = {
   itemId: string; itemName: string; baseUnit: BaseUnit; shortage: number; supplierId: string; supplierName: string;
+  excess: number; isPerishable: boolean; perishableWarning: boolean; costVariancePerUnitIdr: number;
   quoteId: string; packLabel: string; packs: number; buyQty: number; pricePerPackIdr: number; totalIdr: number;
 };
 export type PoDraftRecord = {
   id: string; workspaceId: string; outletId: string; version: number; sourceRef: z.infer<typeof sourceRefSchema>;
-  status: "PENDING_OWNER_APPROVAL" | "SUPERSEDED"; poApproved: false; items: PoDraftItem[]; totalIdr: number;
+  status: "PENDING_OWNER_APPROVAL" | "SUPERSEDED" | "STALE"; poApproved: false; items: PoDraftItem[]; totalIdr: number;
   sourceHash: string; createdBy: string; createdAt: string; expiresAt: string; idempotencyKey: string; payloadHash: string;
 };
 export type PosterRecord = {
@@ -72,17 +73,19 @@ export type CampaignEvaluationRecord = CampaignEvaluation & {
   sourceKind: "POS" | "MANUAL"; recommendation: string; payloadHash: string; createdAt: string;
 };
 export type StaffTask = {
-  id: string; workspaceId: string; outletId: string; assigneeId: string; title: string; itemId?: string;
-  status: "OPEN" | "DONE"; createdAt: string; completedBy?: string; completedAt?: string; observedNote?: string;
+  id: string; workspaceId: string; outletId: string; assigneeId?: string; title: string; itemId?: string;
+  status: "OPEN" | "DONE"; version: number; createdAt: string; completedBy?: string; completedAt?: string; observedNote?: string;
   observedStockQty?: number; completionKey?: string; completionHash?: string;
 };
 
 type ArtifactState = { poDrafts: PoDraftRecord[]; posters: PosterRecord[]; evaluations: CampaignEvaluationRecord[]; tasks: StaffTask[] };
+type ArtifactSnapshot = Omit<ArtifactState, "tasks"> & { tasks: (Omit<StaffTask, "version"> & { version?: number })[] };
 
 // ponytail: in-memory JSON state, persisted via serialize(); move to Postgres rows when the DB layer lands.
-export function createPromoArtifactStore(initialSnapshot?: string | ArtifactState) {
-  const raw = typeof initialSnapshot === "string" ? JSON.parse(initialSnapshot) as ArtifactState : initialSnapshot;
-  const state: ArtifactState = raw ? clone(raw) : { poDrafts: [], posters: [], evaluations: [], tasks: [] };
+export function createPromoArtifactStore(initialSnapshot?: string | ArtifactSnapshot) {
+  const raw = typeof initialSnapshot === "string" ? JSON.parse(initialSnapshot) as ArtifactSnapshot : initialSnapshot;
+  const snapshot = raw ? clone(raw) : { poDrafts: [], posters: [], evaluations: [], tasks: [] };
+  const state: ArtifactState = { ...snapshot, tasks: snapshot.tasks.map(task => ({ ...task, version: task.version ?? 1 })) };
   const inScope = (scope: { workspaceId: string; outletId: string }) => (r: { workspaceId: string; outletId: string }) =>
     r.workspaceId === scope.workspaceId && r.outletId === scope.outletId;
   return { state, inScope, serialize: () => JSON.stringify(state) };
@@ -115,9 +118,18 @@ export type ProcurementInput = z.input<typeof procurementInputSchema>;
 const sourceKey = (ref: z.infer<typeof sourceRefSchema>) =>
   ref.kind === "PROMO_PLAN" ? `plan:${ref.planId}` : ref.kind === "STOCK_EPISODE" ? `episode:${ref.episodeId}` : `forecast:${ref.forecastId}`;
 
+export type ProcurementTradeOffs = {
+  spendingLimitIdr: number | null;
+  requestedTotalIdr: number;
+  maxAffordableTargetQty: number | null;
+  alternativeQuotesAvailable: boolean;
+  unsourcedItemIds: string[];
+  ownerPolicyRequiredForLimitChange: true;
+};
+
 export function prepareProcurementDraft(
   store: PromoArtifactStore, fixture: unknown, scope: ToolScope, input: ProcurementInput, opts: Opts = {},
-): ServiceEnvelope<{ draft: PoDraftRecord | null; idempotentReplay: boolean; marginPct?: number }> {
+): ServiceEnvelope<{ draft: PoDraftRecord | null; idempotentReplay: boolean; marginPct?: number; tradeOffs?: ProcurementTradeOffs }> {
   const auth = authorize(scope, fixture, { owner: ["OPS", "HQ"] });
   if (!("fx" in auth)) return auth;
   const parsed = procurementInputSchema.safeParse(input);
@@ -129,10 +141,21 @@ export function prepareProcurementDraft(
   const replay = store.state.poDrafts.find(d => store.inScope(scope)(d) && d.idempotencyKey === p.idempotencyKey);
   if (replay) {
     if (replay.payloadHash !== payloadHash) return fail("conflict", "IDEMPOTENCY_CONFLICT", "Same idempotencyKey with a different payload.");
-    const expired = Date.parse(replay.expiresAt) <= (opts.now ?? (() => new Date()))().getTime();
-    return expired
-      ? { status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues: [{ code: "DRAFT_EXPIRED" }] }
-      : { status: "ok", data: { draft: clone(replay), idempotentReplay: true } };
+    if (replay.status === "SUPERSEDED") return {
+      status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues: [{ code: "DRAFT_SUPERSEDED" }],
+    };
+    const nowMs = (opts.now ?? (() => new Date()))().getTime();
+    const expired = nowMs >= Date.parse(replay.expiresAt);
+    const sourceChanged = replay.sourceHash !== sourceHash;
+    if (replay.status === "STALE" || expired || sourceChanged) {
+      replay.status = "STALE";
+      const issues: ServiceIssue[] = [];
+      if (expired) issues.push({ code: "DRAFT_EXPIRED" });
+      if (sourceChanged) issues.push({ code: "SOURCE_DATA_CHANGED" });
+      if (!expired && !sourceChanged) issues.push({ code: "DRAFT_STALE" });
+      return { status: "stale", data: { draft: clone(replay), idempotentReplay: true }, issues };
+    }
+    return { status: "ok", data: { draft: clone(replay), idempotentReplay: true } };
   }
 
   let offer: CatalogOffer;
@@ -155,7 +178,34 @@ export function prepareProcurementDraft(
   const plan = calculateStockAndPoDrafts({ offer, items: workspace.items, quotes: workspace.quotes, targetQty, policy: workspace.policy });
   if (plan.missingStock.length) return { status: "missing_data", issues: plan.missingStock.map(m => ({ code: "MISSING_STOCK", field: m.itemId })) };
   const blocked = plan.drafts.filter(d => d.status === "BLOCKED");
-  if (blocked.length) return { status: "blocked", issues: blocked.flatMap(d => d.blockReasons).map(message => ({ code: plan.overLimit ? "SPENDING_LIMIT_EXCEEDED" : "UNSOURCED_ITEM", message })) };
+  if (blocked.length) {
+    const unsourcedItemIds = blocked.flatMap(d => d.unsourced.map(u => u.itemId));
+    let maxAffordableTargetQty: number | null = null;
+    if (p.sourceRef.kind === "PROMO_PLAN" && workspace.policy.spendingLimitIdr !== null && !unsourcedItemIds.length) {
+      maxAffordableTargetQty = 0;
+      let low = 1;
+      let high = targetQty - 1;
+      while (low <= high) {
+        const candidate = low + Math.floor((high - low) / 2);
+        const subPlan = calculateStockAndPoDrafts({ offer, items: workspace.items, quotes: workspace.quotes, targetQty: candidate, policy: workspace.policy });
+        if (subPlan.totalIdr <= workspace.policy.spendingLimitIdr && !subPlan.drafts.some(d => d.status === "BLOCKED")) {
+          maxAffordableTargetQty = candidate;
+          low = candidate + 1;
+        } else {
+          high = candidate - 1;
+        }
+      }
+    }
+    return {
+      status: "blocked",
+      issues: blocked.flatMap(d => d.blockReasons).map(message => ({ code: plan.overLimit ? "SPENDING_LIMIT_EXCEEDED" : "UNSOURCED_ITEM", message })),
+      data: { draft: null, idempotentReplay: false, marginPct, tradeOffs: {
+        spendingLimitIdr: workspace.policy.spendingLimitIdr, requestedTotalIdr: plan.totalIdr, maxAffordableTargetQty,
+        alternativeQuotesAvailable: plan.drafts.some(d => d.items.some(i => i.alternatives.length > 0)),
+        unsourcedItemIds, ownerPolicyRequiredForLimitChange: true,
+      } },
+    };
+  }
   if (plan.drafts.length === 0) return { status: "ok", data: { draft: null, idempotentReplay: false, marginPct }, issues: [{ code: "NO_SHORTAGE" }] };
 
   const now = (opts.now ?? (() => new Date()))();
@@ -167,6 +217,8 @@ export function prepareProcurementDraft(
     status: "PENDING_OWNER_APPROVAL", poApproved: false,
     items: plan.drafts.flatMap(d => d.items.map(i => ({
       itemId: i.itemId, itemName: i.itemName, baseUnit: i.baseUnit, shortage: i.shortage, supplierId: i.supplierId, supplierName: i.supplierName,
+      excess: i.excess, isPerishable: i.isPerishable, perishableWarning: i.excess > 0 && i.isPerishable,
+      costVariancePerUnitIdr: i.costVariancePerUnitIdr,
       quoteId: i.quoteId, packLabel: i.packLabel, packs: i.packs, buyQty: i.buyQty, pricePerPackIdr: i.pricePerPackIdr, totalIdr: i.totalIdr,
     }))),
     totalIdr: plan.totalIdr, sourceHash, createdBy: scope.actorId ?? scope.agentRole,
@@ -176,6 +228,31 @@ export function prepareProcurementDraft(
   for (const prior of chain) if (prior.status === "PENDING_OWNER_APPROVAL") prior.status = "SUPERSEDED";
   store.state.poDrafts.push(draft);
   return { status: "ok", data: { draft: clone(draft), idempotentReplay: false, marginPct } };
+}
+
+/** Checks an owner-visible draft against its TTL and the current committed fixture. */
+export function evaluatePoDraftFreshness(
+  store: PromoArtifactStore, fixture: unknown, scope: ToolScope, draftId: string, opts: Opts = {},
+): ServiceEnvelope<{ draft: PoDraftRecord; expired: boolean; sourceChanged: boolean }> {
+  const auth = authorize(scope, fixture, { owner: ["OPS", "HQ", "FINANCE"] });
+  if (!("fx" in auth)) return auth;
+  const draft = store.state.poDrafts.find(d => store.inScope(scope)(d) && d.id === draftId);
+  if (!draft) return fail("not_found", "DRAFT_NOT_FOUND");
+  if (draft.status === "SUPERSEDED") return {
+    status: "stale", data: { draft: clone(draft), expired: false, sourceChanged: false }, issues: [{ code: "DRAFT_SUPERSEDED" }],
+  };
+  const nowMs = (opts.now ?? (() => new Date()))().getTime();
+  const expired = nowMs >= Date.parse(draft.expiresAt);
+  const sourceChanged = auth.fx.sourceHash !== draft.sourceHash;
+  if (draft.status === "STALE" || expired || sourceChanged) {
+    draft.status = "STALE";
+    const issues: ServiceIssue[] = [];
+    if (expired) issues.push({ code: "DRAFT_EXPIRED" });
+    if (sourceChanged) issues.push({ code: "SOURCE_DATA_CHANGED" });
+    if (!expired && !sourceChanged) issues.push({ code: "DRAFT_STALE" });
+    return { status: "stale", data: { draft: clone(draft), expired, sourceChanged }, issues };
+  }
+  return { status: "ok", data: { draft: clone(draft), expired: false, sourceChanged: false } };
 }
 
 // ---------------------------------------------------------------------------
@@ -405,9 +482,10 @@ export function evaluatePromoCampaign(
 // AT-21: staff operational tools
 // ---------------------------------------------------------------------------
 
-const taskInputSchema = z.strictObject({ taskId: id, assigneeId: id, title: z.string().min(1).max(200), itemId: id.optional() });
+const taskInputSchema = z.strictObject({ taskId: id, assigneeId: id.optional(), title: z.string().min(1).max(200), itemId: id.optional() });
 const completeInputSchema = z.strictObject({
   taskId: id, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional(), idempotencyKey,
+  expectedVersion: z.number().int().positive().safe().optional(),
 });
 
 export type ActivePromotion = { offerId: string; offerName: string; priceIdr: number; headline: string; promoPeriod: string; posterStatus: "ACTIVE" };
@@ -427,7 +505,7 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
   const denied = "fx" in auth ? null : auth;
   const clock = opts.now ?? (() => new Date());
   const now = () => clock().toISOString();
-  const visibleTask = (t: StaffTask) => store.inScope(scope)(t) && (scope.actorRole === "OWNER" || t.assigneeId === scope.actorId);
+  const visibleTask = (t: StaffTask) => store.inScope(scope)(t) && (scope.actorRole === "OWNER" || !t.assigneeId || t.assigneeId === scope.actorId);
 
   return {
     getActivePromotions(): ServiceEnvelope<ActivePromotion[]> {
@@ -445,22 +523,26 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
       return { status: "ok", data: store.state.tasks.filter(visibleTask).map(t => clone(t)) };
     },
 
-    /** Ops (owner OPS/HQ) assigns a check task to a staff member in this outlet. */
+    /** An owner queues a check in this outlet or assigns it to a staff member. */
     assignStaffTask(input: z.input<typeof taskInputSchema>): ServiceEnvelope<{ task: StaffTask; idempotentReplay: boolean }> {
       if (denied) return denied;
       if (scope.actorRole !== "OWNER") return fail("forbidden", "FORBIDDEN_AGENT");
       const parsed = taskInputSchema.safeParse(input);
       if (!parsed.success) return { status: "invalid_input", issues: zodIssues(parsed.error) };
       const p = parsed.data;
-      if (p.itemId && !(auth as { fx: ScopedFixture }).fx.workspace.items.some(i => i.id === p.itemId)) return fail("not_found", "ITEM_NOT_FOUND");
       // Task ids are unique per (workspace, outlet); another tenant's id is invisible here.
       const existing = store.state.tasks.find(t => store.inScope(scope)(t) && t.id === p.taskId);
       if (existing) {
-        const same = existing.assigneeId === p.assigneeId && existing.title === p.title && existing.itemId === p.itemId;
+        const same = (existing.assigneeId ?? undefined) === p.assigneeId && existing.title === p.title && existing.itemId === p.itemId;
         return same ? { status: "ok", data: { task: clone(existing), idempotentReplay: true } } : fail("conflict", "TASK_ID_CONFLICT");
       }
-      const task: StaffTask = { id: p.taskId, workspaceId: scope.workspaceId, outletId: scope.outletId, assigneeId: p.assigneeId, title: p.title,
-        ...(p.itemId ? { itemId: p.itemId } : {}), status: "OPEN", createdAt: now() };
+      if (p.itemId && !(auth as { fx: ScopedFixture }).fx.workspace.items.some(i => i.id === p.itemId)) return fail("not_found", "ITEM_NOT_FOUND");
+      if (p.itemId && store.state.tasks.some(t => store.inScope(scope)(t) && t.status === "OPEN" && t.itemId === p.itemId)) {
+        return fail("conflict", "OPEN_ITEM_TASK_EXISTS");
+      }
+      const task: StaffTask = { id: p.taskId, workspaceId: scope.workspaceId, outletId: scope.outletId, title: p.title,
+        ...(p.assigneeId ? { assigneeId: p.assigneeId } : {}), ...(p.itemId ? { itemId: p.itemId } : {}),
+        status: "OPEN", version: 1, createdAt: now() };
       store.state.tasks.push(task);
       return { status: "ok", data: { task: clone(task), idempotentReplay: false } };
     },
@@ -471,18 +553,21 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
       const parsed = completeInputSchema.safeParse(input);
       if (!parsed.success) return { status: "invalid_input", issues: zodIssues(parsed.error) };
       const p = parsed.data;
+      const actorIdentifier = scope.actorId ?? scope.agentRole;
       const task = store.state.tasks.find(t => store.inScope(scope)(t) && t.id === p.taskId);
       // Other outlets' and other staff members' tasks are indistinguishable from missing ones.
       if (!task || !visibleTask(task)) return fail("not_found", "TASK_NOT_FOUND");
-      if (task.assigneeId !== scope.actorId) return fail("forbidden", "NOT_TASK_ASSIGNEE");
+      if (task.assigneeId && scope.actorRole !== "OWNER" && task.assigneeId !== scope.actorId) return fail("forbidden", "NOT_TASK_ASSIGNEE");
       const completionHash = hashJson(p);
+      const currentVersion = task.version ?? 1;
       if (task.status === "DONE") {
-        return task.completionKey === p.idempotencyKey && task.completionHash === completionHash
+        return task.completionKey === p.idempotencyKey && task.completionHash === completionHash && task.completedBy === actorIdentifier
           ? { status: "ok", data: { task: clone(task), idempotentReplay: true, stockMutated: false } }
           : fail("conflict", "TASK_ALREADY_COMPLETED");
       }
+      if (p.expectedVersion !== undefined && p.expectedVersion !== currentVersion) return fail("conflict", "VERSION_CONFLICT");
       Object.assign(task, {
-        status: "DONE", completedBy: scope.actorId, completedAt: now(), observedNote: p.observedNote,
+        status: "DONE", version: currentVersion + 1, completedBy: actorIdentifier, completedAt: now(), observedNote: p.observedNote,
         ...(p.observedStockQty !== undefined ? { observedStockQty: p.observedStockQty } : {}),
         completionKey: p.idempotencyKey, completionHash,
       });

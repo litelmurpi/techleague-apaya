@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, formatRupiah, rankQuotes } from "../umkm-engine";
+import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, formatPct, formatRupiah, minPriceIdr, rankQuotes } from "../umkm-engine";
 import type { Role } from "../workspace-model";
 import type { AgentRole } from "./models";
 
@@ -69,6 +69,13 @@ export const marginInputSchema = z.strictObject({
   targetQty: z.number().int().positive().safe(),
 });
 export type MarginInput = z.infer<typeof marginInputSchema>;
+
+export const proposePricingInputSchema = z.strictObject({
+  offerId: z.string().min(1),
+  currentPriceIdr: z.number().int().positive().safe().optional(),
+  targetQty: z.number().int().positive().safe().optional(),
+});
+export type ProposePricingInput = z.infer<typeof proposePricingInputSchema>;
 
 export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
   const { workspace, referencePricesIdr, history, sourceHash } = parseScopedFixture(fixture, scope);
@@ -180,7 +187,37 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       if (!hpp.ok) return { status: "missing_data" as const, issues: hpp.issues, sourceRefs };
 
       const margin = evaluateMargin(priceIdr, hpp.hppIdr, workspace.policy.marginThresholdPct);
-      return { status: "ok" as const, data: { offerId, targetQty, ...margin }, sourceRefs };
+      return { status: "ok" as const, data: { offerId, targetQty, ...margin,
+        guardrailReason: margin.passes ? null : `Margin kotor ${formatPct(margin.marginPct)} di bawah batas kebijakan ${formatPct(margin.thresholdPct)} (harga minimum ${formatRupiah(margin.minPriceIdr)}).`,
+      }, sourceRefs };
+    },
+    proposePricingOptions(input: ProposePricingInput) {
+      if (agent !== "FINANCE") return { status: "forbidden" as const };
+      const validated = proposePricingInputSchema.safeParse(input);
+      if (!validated.success) return { status: "invalid_input" as const };
+      const { offerId, currentPriceIdr, targetQty } = validated.data;
+      const offer = workspace.offers.find(item => item.id === offerId);
+      if (!offer) return { status: "not_found" as const };
+      const sourceRefs = [sourceRef("offer", offerId)];
+      const hpp = calculateOfferHpp(offer, workspace.items);
+      if (!hpp.ok) return { status: "missing_data" as const, issues: hpp.issues, sourceRefs };
+      const refPrice = currentPriceIdr ?? referencePricesIdr?.[offerId] ?? minPriceIdr(hpp.hppIdr, workspace.policy.marginThresholdPct);
+      const margin = evaluateMargin(refPrice, hpp.hppIdr, workspace.policy.marginThresholdPct);
+      return {
+        status: "ok" as const,
+        data: {
+          offerId, offerName: offer.name, targetQty: targetQty ?? null, currentPriceIdr: currentPriceIdr ?? null,
+          hppIdr: hpp.hppIdr, thresholdPct: workspace.policy.marginThresholdPct, minPriceIdr: margin.minPriceIdr,
+          currentMarginPct: currentPriceIdr !== undefined ? margin.marginPct : null,
+          currentMarginPctDisplay: currentPriceIdr !== undefined ? margin.marginPctDisplay : null,
+          passes: currentPriceIdr !== undefined ? margin.passes : null,
+          guardrailReason: currentPriceIdr !== undefined && !margin.passes
+            ? `Margin kotor ${formatPct(margin.marginPct)} di bawah batas kebijakan ${formatPct(workspace.policy.marginThresholdPct)} (harga minimum ${formatRupiah(margin.minPriceIdr)}).`
+            : null,
+          options: margin.options.map(o => ({ priceIdr: o.priceIdr, marginPct: o.marginPct, marginPctDisplay: Math.round(o.marginPct * 100) / 100 })),
+        },
+        sourceRefs,
+      };
     },
     checkStock(input: MarginInput) {
       if (agent !== "OPS") return { status: "forbidden" as const };
