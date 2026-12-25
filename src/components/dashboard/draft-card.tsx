@@ -4,58 +4,102 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Ban, Check, CircleAlert, FilePen, Lock, RefreshCw, TriangleAlert, Truck, Receipt, Clock } from "lucide-react";
 import { formatQty, formatRupiah, formatWib } from "@/lib/umkm-engine";
-import { approveDraft, recalculatePlan, rejectDraft, reviseDraft } from "@/lib/workspace-model";
+import { approveDraft, recalculatePlan, rejectDraft, reviseDraft, type ActionResult, type PoDraft, type RevisionInput, type Role } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";
+import { ErrorText } from "./server-data";
 import { Btn, Field, Meter, StatusBadge, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
 
+export type DraftViewData = Pick<
+  PoDraft,
+  | "id" | "planVersion" | "offerName" | "supplierName" | "items" | "unsourced" | "totalIdr" | "planTotalIdr" | "spendingLimitIdr"
+  | "status" | "blockReasons" | "staleDiff" | "expiresAt" | "decidedAt" | "rejectReason" | "poNumber"
+>;
+/** What an action did. `error` is shown on the card; the browser simulation reports through its own notice instead. */
+type Outcome = { ok: boolean; error?: string };
+export type DraftActions = {
+  approve: () => Outcome | Promise<Outcome>;
+  reject: (reason: string) => Outcome | Promise<Outcome>;
+  revise: (revision: RevisionInput) => Outcome | Promise<Outcome>;
+  recalculate: () => Outcome | Promise<Outcome>;
+};
+
+/** A draft in the browser simulation (Chat HQ, Ringkasan). Persetujuan renders DraftView with server data. */
 export function DraftCard({ draftId, compact = false }: { draftId: string; compact?: boolean }) {
   const { ws, role } = useWorkspace();
   const draft = ws.drafts.find((d) => d.id === draftId);
   const plan = draft && ws.plans.find((p) => p.id === draft.planId);
+  if (!draft || !plan) return null;
+  const done = (result: ActionResult | undefined): Outcome => ({ ok: !!result?.ok });
+  return (
+    <DraftView
+      draft={draft}
+      plan={plan}
+      role={role}
+      compact={compact}
+      on={{
+        approve: () => done(actions.apply((w, r, now) => approveDraft(w, draftId, { role: r, idempotencyKey: `approve-${draftId}`, now }))),
+        reject: (reason) => done(actions.apply((w, r, now) => rejectDraft(w, draftId, { role: r, reason, now }))),
+        revise: (revision) => done(actions.apply((w, r, now) => reviseDraft(w, draftId, { role: r, now, revision }))),
+        recalculate: () => done(actions.apply((w, r, now) => recalculatePlan(w, draftId, { role: r, now }))),
+      }}
+    />
+  );
+}
+
+export function DraftView({
+  draft,
+  plan,
+  role,
+  on,
+  compact = false,
+}: {
+  draft: DraftViewData;
+  plan: { targetQty: number; priceIdr: number };
+  role: Role;
+  on: DraftActions;
+  compact?: boolean;
+}) {
   const [mode, setMode] = useState<"idle" | "reject" | "revise">("idle");
   const [busy, setBusy] = useState(false);
-  if (!draft || !plan) return null;
+  const [error, setError] = useState<string | null>(null);
 
   const isOpen = draft.status === "PENDING" || draft.status === "BLOCKED" || draft.status === "STALE";
   const ownerOnly = role !== "OWNER";
   const limit = draft.spendingLimitIdr;
 
-  function approve() {
+  async function run(action: () => Outcome | Promise<Outcome>) {
     if (busy) return;
     setBusy(true);
-    actions.apply((w, r, now) => approveDraft(w, draftId, { role: r, idempotencyKey: `approve-${draftId}`, now }));
+    setError(null);
+    const res = await action();
     setBusy(false);
+    setError(res.error ?? null);
+    if (res.ok) setMode("idle");
   }
 
   function reject(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const reason = String(new FormData(e.currentTarget).get("reason") ?? "");
-    const res = actions.apply((w, r, now) => rejectDraft(w, draftId, { role: r, reason, now }));
-    if (res?.ok) setMode("idle");
+    void run(() => on.reject(reason));
   }
 
   function revise(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const overrides: Record<string, string> = {};
-    for (const it of draft!.items) {
+    for (const it of draft.items) {
       const v = f.get(`sup-${it.itemId}`);
       if (v && v !== it.quoteId) overrides[it.itemId] = String(v);
     }
     const price = Number(String(f.get("price") ?? "").replace(/\D/g, ""));
     const target = Number(String(f.get("target") ?? "").replace(/\D/g, ""));
-    const res = actions.apply((w, r, now) =>
-      reviseDraft(w, draftId, {
-        role: r,
-        now,
-        revision: {
-          supplierOverrides: Object.keys(overrides).length ? overrides : undefined,
-          priceIdr: price && price !== plan!.priceIdr ? price : undefined,
-          targetQty: target && target !== plan!.targetQty ? target : undefined,
-        },
+    void run(() =>
+      on.revise({
+        supplierOverrides: Object.keys(overrides).length ? overrides : undefined,
+        priceIdr: price && price !== plan.priceIdr ? price : undefined,
+        targetQty: target && target !== plan.targetQty ? target : undefined,
       })
     );
-    if (res?.ok) setMode("idle");
   }
 
   return (
@@ -70,7 +114,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
             <StatusBadge status={draft.status} />
           </p>
           <p className="font-mono text-[12px] text-[var(--d-mute)]">
-            {draft.id} · {draft.offerName} v{draft.planVersion} · {plan.targetQty} paket @ {formatRupiah(plan.priceIdr)}
+            {draft.id.length > 20 ? draft.id.slice(0, 8) : draft.id} · {draft.offerName} v{draft.planVersion} · {plan.targetQty} paket @ {formatRupiah(plan.priceIdr)}
           </p>
         </div>
         <p className="ml-auto text-right">
@@ -147,7 +191,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
               ))
           : null}
         {draft.status === "STALE" ? (
-          <div className="rounded-[10px] border border-[var(--d-line-strong)] bg-[var(--d-stale-bg)] px-3 py-2.5 text-[var(--d-stale)]">
+          <div className="d-glass px-3.5 py-3 [--tone:var(--d-stale)]">
             <p className="flex items-center gap-2 font-medium">
               <CircleAlert className="size-4" aria-hidden="true" />
               409 · Data berubah sejak draf dibuat
@@ -161,7 +205,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
         ) : null}
         {draft.status === "EXECUTED" && draft.poNumber ? (
           <Note tone="ok" icon={Check}>
-            <span className="font-mono font-medium">{draft.poNumber}</span> tercatat {draft.decidedAt ? formatWib(draft.decidedAt) : ""}. Stok belum berubah sampai barang diterima.
+            <span className="font-mono font-semibold">{draft.poNumber}</span> tercatat {draft.decidedAt ? formatWib(draft.decidedAt) : ""}. Stok bertambah saat barang datang dan dicatat di POS, tab Stok.
           </Note>
         ) : null}
         {draft.status === "REJECTED" ? <Note tone="info" icon={Ban}>Ditolak: {draft.rejectReason}</Note> : null}
@@ -195,17 +239,23 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
         ) : null}
       </div>
 
+      {error ? (
+        <div className="px-4 pb-3">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      ) : null}
+
       {isOpen ? (
         <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--d-line)] bg-[var(--d-canvas)] px-4 py-3">
           {draft.status === "STALE" ? (
-            <Btn variant="primary" icon={ownerOnly ? Lock : RefreshCw} onClick={() => actions.apply((w, role, now) => recalculatePlan(w, draftId, { role, now }))}>
+            <Btn variant="primary" icon={ownerOnly ? Lock : RefreshCw} onClick={() => run(on.recalculate)} disabled={busy}>
               Hitung ulang
             </Btn>
           ) : (
             <Btn
               variant="primary"
               icon={ownerOnly ? Lock : Check}
-              onClick={approve}
+              onClick={() => run(on.approve)}
               disabled={draft.status !== "PENDING" || busy}
               title={draft.status === "BLOCKED" ? "Draf BLOCKED tidak dapat disetujui" : undefined}
             >
@@ -213,7 +263,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
             </Btn>
           )}
           {compact ? (
-            <Link href={`/dashboard/approvals#${draftId}`} className="inline-flex h-10 items-center gap-1.5 rounded-[9px] border border-[var(--d-line-strong)] bg-[var(--d-surface)] px-3.5 text-[14px] font-medium hover:bg-[var(--d-soft)]">
+            <Link href="/dashboard/chat" className="inline-flex h-10 items-center gap-1.5 rounded-[9px] border border-[var(--d-line-strong)] bg-[var(--d-surface)] px-3.5 text-[14px] font-medium hover:bg-[var(--d-soft)]">
               <FilePen className="size-4" aria-hidden="true" />
               Revisi
             </Link>
@@ -236,7 +286,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
               <input name="reason" required minLength={3} className={inputCls} placeholder="Harga supplier naik minggu depan" autoFocus />
             </Field>
           </div>
-          <Btn type="submit" variant="danger" icon={Ban}>
+          <Btn type="submit" variant="danger" icon={Ban} disabled={busy}>
             Tolak draf
           </Btn>
         </form>
@@ -262,7 +312,7 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
             <input name="target" inputMode="numeric" defaultValue={plan.targetQty} className={inputCls} />
           </Field>
           <div className="flex items-end sm:col-span-3">
-            <Btn type="submit" variant="primary" icon={FilePen}>
+            <Btn type="submit" variant="primary" icon={FilePen} disabled={busy}>
               Simpan revisi
             </Btn>
           </div>
@@ -275,9 +325,10 @@ export function DraftCard({ draftId, compact = false }: { draftId: string; compa
 function Note({ tone, icon: Icon, children }: { tone: "info" | "warn" | "danger" | "ok"; icon: typeof Check; children: React.ReactNode }) {
   const cls = {
     info: "text-[var(--d-mute)]",
-    warn: "text-[var(--d-warn)]",
-    danger: "text-[var(--d-danger)]",
-    ok: "text-[var(--d-ok)]",
+    // Anything the owner must act on or remember gets a glass alert; plain info stays quiet so these stand out.
+    warn: "d-glass px-3.5 py-3 font-medium [--tone:var(--d-warn)]",
+    danger: "d-glass px-3.5 py-3 font-medium [--tone:var(--d-danger)]",
+    ok: "d-glass px-3.5 py-3 font-medium [--tone:var(--d-ok)]",
   }[tone];
   return (
     <p className={cx("flex items-start gap-2", cls)}>

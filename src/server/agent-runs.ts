@@ -1,0 +1,239 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
+import type { Database, Executor, Tx } from "@/db/types";
+import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
+import { takeQuota, userBucket } from "./rate-limit";
+import type { Role } from "./session";
+import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
+
+// The stored side of `/api/chat` (Ilyas): a run is reserved here before any model is called, and finished here before
+// the client hears of it. The shape is the `ChatStore` of src/lib/ai/chat-service.ts in PR #21.
+
+/** Proposed, needs Ilyas: `/api/chat` may take 60 seconds, so a run without a result after two minutes has lost its server. */
+export const RUN_LEASE_MS = 2 * 60 * 1000;
+/** shortcut: the newest messages of a thread. Add paging when a conversation outgrows it. */
+const MAX_MESSAGES = 200;
+
+type RunRow = typeof agentRuns.$inferSelect;
+export type RunScope = { workspaceId: string; outletId: string; actorId: string; actorRole: Role };
+
+/** What a price choice needs to go on after a restart. Only the server sees it; the client gets `pendingAction`. */
+export type PendingPlan = {
+  id: string;
+  version: number;
+  sourceHash: string;
+  input: { offerId: string; targetQty: number; priceIdr: number };
+  options: number[];
+  /** Agreed on PR #10: the limit the owner named, and the open plan the owner chose to replace. */
+  budgetIdr?: number | null;
+  replaces?: { planId: string; version: number } | null;
+};
+
+export type BeginRunInput = {
+  clientMessageId: string;
+  /** Null starts a new conversation. */
+  conversationId: string | null;
+  /** What the thread shows for the user's turn: the message, or the price that was picked. */
+  text: string;
+  /** The parsed request. The same id with another payload is refused. */
+  payload: unknown;
+  now: Date;
+  /** Set when the turn picks a price: it must be an option of the question that is still open. */
+  selection?: { planId: string; version: number; priceIdr: number };
+  /** From `runBuckets`. Without it only the user is counted, and "Reset demo" gives a new quota. */
+  buckets?: string[];
+};
+
+export type BeginRunResult =
+  | { isNew: boolean; run: StoredRun; resumePlan?: PendingPlan }
+  | { status: "IDEMPOTENCY_CONFLICT" }
+  | { status: "NOT_FOUND" }
+  | { status: "STALE_ACTION" }
+  | { status: "RATE_LIMITED"; retryAt: string };
+
+type Content = Pick<StoredMessage, "cards" | "resultRefs">;
+
+const pendingAction = (plan: PendingPlan | null): StoredRun["pendingAction"] =>
+  plan && { type: "SELECT_PRICE", planId: plan.id, version: plan.version, options: plan.options };
+
+async function toRun(ex: Executor, row: RunRow): Promise<StoredRun> {
+  const replies = await ex
+    .select({ content: chatMessages.contentJson })
+    .from(chatMessages)
+    .where(and(eq(chatMessages.runId, row.id), isNotNull(chatMessages.agent)))
+    .orderBy(asc(chatMessages.seq));
+  return {
+    runId: row.id,
+    conversationId: row.conversationId,
+    status: row.status as RunStatus,
+    pendingAction: pendingAction(row.pendingJson as PendingPlan | null),
+    resultRefs: row.resultRefsJson as StoredRun["resultRefs"],
+    cards: replies.flatMap((r) => (r.content as Content).cards),
+    trace: row.traceJson as StoredRun["trace"],
+    events: row.eventsJson as ChatEvent[],
+    createdAt: row.createdAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  };
+}
+
+const lockOutlet = (tx: Tx, scope: RunScope) => tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, scope.outletId)).for("update");
+
+/** Only runs and threads of this person in this role: anything else is the same as absent. */
+const ownRun = (scope: RunScope, id: string) => and(eq(agentRuns.id, id), eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.role, scope.actorRole));
+const threadOf = (scope: RunScope) => ({ outletId: scope.outletId, userId: scope.actorId, route: scope.actorRole === "STAFF" ? "STAFF" : "HQ", source: "AI" });
+
+async function hasThread(ex: Executor, scope: RunScope, id: string): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  const { outletId, userId, route, source } = threadOf(scope);
+  const [found] = await ex
+    .select({ id: chatConversations.id })
+    .from(chatConversations)
+    .where(and(eq(chatConversations.id, id), eq(chatConversations.outletId, outletId), eq(chatConversations.userId, userId), eq(chatConversations.route, route), eq(chatConversations.source, source)));
+  return !!found;
+}
+
+/** A run whose server is gone ends as FAILED, with a reply and events, so a retry or a reload gets an answer. Needs the outlet lock. */
+async function settle(tx: Tx, row: RunRow, now: Date): Promise<RunRow> {
+  if (row.status !== "RUNNING" || row.leaseUntil > now) return row;
+  const messageId = randomUUID();
+  const agent = row.role === "STAFF" ? "STAFF" : "HQ";
+  const text = "Permintaan ini terhenti sebelum selesai. Tidak ada rencana atau draf yang disimpan. Silakan kirim lagi.";
+  const stamp = { runId: row.id, createdAt: now.toISOString() };
+  const events: ChatEvent[] = [
+    { type: "run.started", conversationId: row.conversationId, status: "RUNNING", ...stamp, seq: 0 },
+    { type: "message.delta", messageId, agent, textDelta: text, ...stamp, seq: 1 },
+    { type: "run.error", code: "RUN_TIMEOUT", message: "Run stopped before completion.", ...stamp, seq: 2 },
+    { type: "run.finished", status: "FAILED", messageId, resultRefs: [], ...stamp, seq: 3 },
+  ];
+  await tx.insert(chatMessages).values({ id: messageId, conversationId: row.conversationId, runId: row.id, agent, text, status: "FAILED", contentJson: { cards: [], resultRefs: [] }, createdAt: now });
+  const [failed] = await tx.update(agentRuns).set({ status: "FAILED", finishedAt: now, eventsJson: events }).where(eq(agentRuns.id, row.id)).returning();
+  return failed;
+}
+
+/** The price question this thread still waits for: the one of its last turn. A newer turn, also a claimed choice, closes it. */
+async function openQuestion(tx: Tx, scope: RunScope, conversationId: string): Promise<PendingPlan | null> {
+  const [last] = await tx.select({ runId: chatMessages.runId }).from(chatMessages).where(eq(chatMessages.conversationId, conversationId)).orderBy(desc(chatMessages.seq)).limit(1);
+  if (!last) return null;
+  const [run] = await tx.select({ status: agentRuns.status, pending: agentRuns.pendingJson }).from(agentRuns).where(ownRun(scope, last.runId));
+  return run?.status === "AWAITING_INPUT" ? (run.pending as PendingPlan | null) : null;
+}
+
+/** The `ChatStore` of `/api/chat` on the database. */
+export function createRunStore(db: Database) {
+  return {
+    /** One thread of this person, oldest message first; null when it is not theirs. */
+    async getConversation(scope: RunScope, id: string): Promise<{ id: string; messages: StoredMessage[] } | null> {
+      if (!(await hasThread(db, scope, id))) return null;
+      const rows = await db.select().from(chatMessages).where(eq(chatMessages.conversationId, id)).orderBy(desc(chatMessages.seq)).limit(MAX_MESSAGES);
+      return {
+        id,
+        messages: rows.reverse().map((m) => ({
+          id: m.id,
+          runId: m.runId,
+          agent: m.agent as StoredMessage["agent"],
+          text: m.text,
+          status: (m.status ?? "COMPLETED") as RunStatus,
+          createdAt: m.createdAt.toISOString(),
+          ...(m.contentJson as Content),
+        })),
+      };
+    },
+
+    /** One run of this person, for a reconnect or a reload; null when it is not theirs. */
+    async getRun(scope: RunScope, runId: string, now = new Date()): Promise<StoredRun | null> {
+      if (!isUuid(runId)) return null;
+      const [row] = await db.select().from(agentRuns).where(ownRun(scope, runId));
+      if (!row || row.status !== "RUNNING" || row.leaseUntil > now) return row ? toRun(db, row) : null;
+      return db.transaction(async (tx) => {
+        await lockOutlet(tx, scope);
+        const [current] = await tx.select().from(agentRuns).where(ownRun(scope, runId));
+        return current ? toRun(tx, await settle(tx, current, now)) : null;
+      });
+    },
+
+    /**
+     * Reserves a run in one short transaction, before any model is called: the id, the user's turn and the quota are
+     * stored together, and a refusal stores none of them. Only `isNew: true` may call a model. The same id and payload
+     * gives the run that exists, at no cost to the quota: still RUNNING, or finished with the events to replay.
+     * With `selection` the run also claims the open price question, so of two choices only one goes on.
+     */
+    async beginRun(scope: RunScope, input: BeginRunInput): Promise<BeginRunResult> {
+      const { conversationId, selection, now, text } = input;
+      const clientMessageId = requireIdempotencyKey(input.clientMessageId, "clientMessageId");
+      const requestHash = hashRequest([scope.actorRole, input.payload]);
+
+      return db.transaction(async (tx): Promise<BeginRunResult> => {
+        await lockOutlet(tx, scope);
+        const [known] = await tx
+          .select()
+          .from(agentRuns)
+          .where(and(eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.clientMessageId, clientMessageId)));
+        if (known) {
+          if (known.requestHash !== requestHash) return { status: "IDEMPOTENCY_CONFLICT" };
+          return { isNew: false, run: await toRun(tx, await settle(tx, known, now)) };
+        }
+        if (conversationId !== null && !(await hasThread(tx, scope, conversationId))) return { status: "NOT_FOUND" };
+        let resumePlan: PendingPlan | undefined;
+        if (selection) {
+          const plan = conversationId === null ? null : await openQuestion(tx, scope, conversationId);
+          if (!plan || plan.id !== selection.planId || plan.version !== selection.version || !plan.options.includes(selection.priceIdr)) return { status: "STALE_ACTION" };
+          resumePlan = plan;
+        }
+        const retryAt = await takeQuota(tx, input.buckets ?? [userBucket(scope.actorId)], now);
+        if (retryAt) return { status: "RATE_LIMITED", retryAt };
+
+        const thread = conversationId ?? (await tx.insert(chatConversations).values({ ...threadOf(scope), createdAt: now }).returning({ id: chatConversations.id }))[0].id;
+        const [run] = await tx
+          .insert(agentRuns)
+          .values({
+            outletId: scope.outletId,
+            conversationId: thread,
+            userId: scope.actorId,
+            role: scope.actorRole,
+            clientMessageId,
+            requestHash,
+            prompt: text,
+            leaseUntil: new Date(now.getTime() + RUN_LEASE_MS),
+            createdAt: now,
+          })
+          .returning();
+        await tx.insert(chatMessages).values({ conversationId: thread, runId: run.id, text, status: "COMPLETED", contentJson: { cards: [], resultRefs: [] }, createdAt: now });
+        return { isNew: true, run: await toRun(tx, run), ...(resumePlan ? { resumePlan } : {}) };
+      });
+    },
+
+    /**
+     * Stores the result of a run with its reply and the price question it ends on, all or nothing. Call it before the
+     * client gets `run.finished`. A run that already ended, also one that ran out of time, is refused and keeps its result.
+     * It does not store a plan or drafts yet: that joins this transaction once the rules for `replaces` are agreed.
+     */
+    async finishRun(scope: RunScope, run: StoredRun, reply: StoredMessage | null, pendingPlan?: PendingPlan): Promise<void> {
+      if (run.status === "RUNNING" || !run.finishedAt) throw new Error("A finished run needs a status and an end time.");
+      const finishedAt = new Date(run.finishedAt);
+      await db.transaction(async (tx) => {
+        await lockOutlet(tx, scope);
+        const [current] = await tx.select().from(agentRuns).where(ownRun(scope, run.runId));
+        if (!current || current.status !== "RUNNING" || current.leaseUntil <= finishedAt) throw new Error("Run scope or state denied.");
+        if (reply) {
+          const { id, agent, text, status, cards, resultRefs } = reply;
+          await tx.insert(chatMessages).values({ id, conversationId: current.conversationId, runId: current.id, agent, text, status, contentJson: { cards, resultRefs }, createdAt: new Date(reply.createdAt) });
+        }
+        await tx
+          .update(agentRuns)
+          .set({
+            status: run.status,
+            finishedAt,
+            eventsJson: run.events,
+            traceJson: run.trace,
+            resultRefsJson: run.resultRefs,
+            pendingJson: run.status === "AWAITING_INPUT" ? (pendingPlan ?? null) : null,
+            modelId: run.trace[0]?.modelId ?? null,
+            stepCount: run.trace.length,
+            latencyMs: finishedAt.getTime() - current.createdAt.getTime(),
+          })
+          .where(eq(agentRuns.id, current.id));
+      });
+    },
+  };
+}
