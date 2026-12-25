@@ -4869,7 +4869,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "OWNER only. Switches a schedule on or off, or changes its time. A slot that has already passed still runs as it was planned. 409 VERSION_CONFLICT on an old version.",
+        "description": "OWNER only. Switches a schedule on or off. The hour is fixed at 07:00 on the clock of the outlet; a runAt is 400. A slot that has already passed still runs as it was planned. 409 VERSION_CONFLICT on an old version.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4945,11 +4945,6 @@
                   },
                   "enabled": {
                     "type": "boolean"
-                  },
-                  "runAt": {
-                    "type": "string",
-                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-                    "description": "HH:MM on the clock of the outlet."
                   }
                 },
                 "required": [
@@ -4958,7 +4953,7 @@
               },
               "example": {
                 "version": 1,
-                "runAt": "08:30"
+                "enabled": false
               }
             }
           }

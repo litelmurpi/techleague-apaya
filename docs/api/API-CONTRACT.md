@@ -249,18 +249,18 @@ Differs from the first proposal: no `version`: **one plan id is one immutable ve
 
 Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evaluation-on-server`). Code: `src/server/reports.ts`, `src/components/dashboard/report-schedules.tsx`, migration `0007_report_schedules` (`automations`, `reports`). Owner only; staff get 403.
 
-- **Schedules:** each outlet has two, `DAILY_REPORT` (yesterday) and `MONTHLY_REPORT` (last month, on the 1st), at 07:00 on the outlet's clock. They are on in a demo and off elsewhere until the owner turns them on (PRD §5).
+- **Schedules:** each outlet has two, `DAILY_REPORT` (yesterday) and `MONTHLY_REPORT` (last month, on the 1st), at 07:00 on the outlet's clock. The hour is fixed in P0 (Azfa, 25 Dec): the owner can only turn a schedule on or off. They are on in a demo and off elsewhere until the owner turns them on (PRD §5).
 - **Reports:** calculated by the server from committed POS sales, with the same query as the dashboard. A report never waits for a model.
 - **One report per period (AT-20):** the same figures give the report that already exists. If a sale of a reported period is voided, the dispatcher adds a revision; the list shows the latest one.
 - **Coverage:** `observedDays` of `days`. A period without any recorded day gives no report: `lastResult` is `NO_DATA`.
 - **Missed slots** are caught up, at most the last seven per schedule.
-- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; a slot at another time is written by the next call. It needs `CRON_SECRET` in the deployment.
+- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment.
 - **Reading writes nothing:** `GET /api/automations` and `GET /api/reports` only return what is stored. A new demo gets the daily report of its last slot when it is created, because its sales history is older than the visit.
 
 | Route | Body and result |
 | --- | --- |
 | `GET /api/automations` | `items` (schedules) and `stockFindings`, the shortages of §2.9, open ones first |
-| `PATCH /api/automations/{id}` | `{version, enabled?, runAt?}` with `runAt` as `HH:MM`; 409 `VERSION_CONFLICT` on an old version. No idempotency key: the version already stops a repeat |
+| `PATCH /api/automations/{id}` | `{version, enabled}`; a `runAt` is 400, because another hour is P1-2; 409 `VERSION_CONFLICT` on an old version. No idempotency key: the version already stops a repeat |
 | `GET /api/reports?limit=` | Latest revision per period, newest first, at most 60 |
 
 For Ilyas: every revision queues its own job with `{periodStart, periodEndExclusive, revision}` and `allowedActions: ["persist_report"]`. In `src/lib/ai/jobs.ts` the `artifactKey` of a report now ends in `:r<revision>` from revision 2 on, so a corrected report gets its own artifact and `aiSummary`, and a retry of the same revision still gives the same one. Without `revision` the key is what it was. Please review this change.
