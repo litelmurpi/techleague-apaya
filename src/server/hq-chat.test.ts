@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
-import { inventoryItems, inventorySnapshots, outlets, promoPlans } from "@/db/schema";
+import { inventoryItems, inventorySnapshots, outlets, promoPlans, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { quickPrompts, presetKedaiKopiSenja, presetTokoRitelKaryaLokal, type Card } from "@/lib/workspace-model";
 import { approveDraft, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
@@ -23,6 +23,9 @@ const turn = (actor: ActorScope, input: Parameters<typeof runHqChat>[2]) => runH
 const say = (actor: ActorScope, message: string, route = "HQ") => turn(actor, { route, message });
 const card = <T extends Card["type"]>(reply: HqChatReply, type: T) =>
   reply.messages.at(-1)!.cards?.find((c): c is Extract<Card, { type: T }> => c.type === type);
+/** Picks a price on a pricing card, or the only one of a replace card, the way the page does. */
+const pick = (actor: ActorScope, on: Extract<Card, { type: "pricing" | "replace" }>, priceIdr = on.priceIdr) =>
+  turn(actor, { action: { type: "SELECT_PRICE", offerId: on.offerId, targetQty: on.targetQty, budgetIdr: on.budgetIdr, priceIdr, replaces: on.replaces } });
 
 describe("Chat HQ on the server", () => {
   it("stores the plan as a PENDING draft that Persetujuan lists and only the owner can turn into one PO", async () => {
@@ -60,19 +63,29 @@ describe("Chat HQ on the server", () => {
     expect(refused.plan).toBeNull();
     expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(0);
 
-    const { offerId, targetQty, budgetIdr } = pricing;
-    const picked = await turn(actor, { action: { type: "SELECT_PRICE", offerId, targetQty, budgetIdr, priceIdr: 22_000 } });
+    const picked = await pick(actor, pricing, 22_000);
     expect(picked.messages[0].text).toBe("Pakai harga Rp22.000 untuk 50 Paket Wisuda.");
     expect(await listDrafts(db, actor, {}, NOW)).toHaveLength(1);
     // The figures come from the server, so a price below the floor is refused here as well.
-    const forced = await turn(actor, { action: { type: "SELECT_PRICE", offerId, targetQty, priceIdr: 13_000 } });
+    const forced = await pick(actor, { ...pricing, replaces: { ...picked.plan!, planId: picked.plan!.id } }, 13_000);
     expect(forced.plan).toBeNull();
+    expect((await listDrafts(db, actor, {}, NOW)).map((d) => d.status)).toEqual(["PENDING"]);
   });
 
-  it("a new request for the same menu replaces the open draft, so two cannot be approved for one promo", async () => {
+  it("a new goal for the same menu replaces the open draft only when the owner says so, so two cannot be approved for one promo", async () => {
     const actor = await owner();
     const first = await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.");
-    const second = await say(actor, "Siapkan 40 Paket Wisuda harga Rp22.000.");
+    const asked = await say(actor, "Siapkan 40 Paket Wisuda harga Rp22.000, anggaran Rp400.000.");
+    expect(asked.plan).toBeNull();
+    expect(asked.messages.at(-1)).toMatchObject({ status: "AWAITING_INPUT" });
+    expect([card(asked, "approval"), card(asked, "poster")]).toEqual([undefined, undefined]); // nothing was made
+    expect(asked.messages.at(-1)!.steps!.map((s) => s.tool)).not.toContain("prepare_po_draft");
+    const choice = card(asked, "replace")!;
+    expect(choice).toMatchObject({ targetQty: 40, priceIdr: 22_000, budgetIdr: 400_000, replaces: { planId: first.plan!.id, version: 1, targetQty: 50, priceIdr: 22_000 } });
+    expect((await listDrafts(db, actor, {}, NOW)).map((d) => d.status)).toEqual(["PENDING"]);
+
+    const second = await pick(actor, choice);
+    expect(second.messages[0].text).toBe("Pakai harga Rp22.000 untuk 40 Paket Wisuda, gantikan rencana v1.");
     const drafts = await listDrafts(db, actor, {}, NOW);
     expect(Object.fromEntries(drafts.map((d) => [d.id, d.status]))).toEqual({
       [card(first, "approval")!.draftIds[0]]: "SUPERSEDED",
@@ -85,6 +98,46 @@ describe("Chat HQ on the server", () => {
     await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
     await say(actor, "Siapkan 45 Paket Wisuda harga Rp22.000.");
     expect((await listPlans(db, actor)).find((p) => p.id === second.plan!.id)!.status).toBe("EXECUTED");
+  });
+
+  it("an old card never closes a newer draft: two tabs, one price card opened before the other tab made a plan", async () => {
+    const actor = await owner();
+    const old = card(await say(actor, "Siapkan 50 Paket Wisuda harga Rp18.000."), "pricing")!;
+    expect(old.replaces).toBeNull();
+    const first = await say(actor, "Siapkan 40 Paket Wisuda harga Rp22.000.");
+    const refused = { status: 409, code: "PLAN_CHANGED" };
+    await expect(pick(actor, old, 22_000)).rejects.toMatchObject(refused);
+    const open = async () => (await listDrafts(db, actor, { status: "PENDING" }, NOW)).map((d) => d.id);
+    expect(await open()).toEqual(first.plan!.draftIds);
+
+    // Both tabs now show v1. One replaces it, so the card of the other is old as well, also with the wrong version.
+    const [a, b] = [card(await say(actor, "Siapkan 50 Paket Wisuda harga Rp18.000."), "pricing")!, card(await say(actor, "Siapkan 45 Paket Wisuda harga Rp18.000."), "pricing")!];
+    expect(a.replaces).toMatchObject({ planId: first.plan!.id, version: 1, targetQty: 40 });
+    await expect(pick(actor, { ...a, replaces: { ...a.replaces!, version: 2 } }, 22_000)).rejects.toMatchObject(refused);
+    const second = await pick(actor, a, 22_000);
+    await expect(pick(actor, b, 22_000)).rejects.toMatchObject(refused);
+    expect(await open()).toEqual(second.plan!.draftIds);
+
+    // Decided since: there is nothing left to replace, and the approved plan stays.
+    const last = card(await say(actor, "Siapkan 45 Paket Wisuda harga Rp18.000."), "pricing")!;
+    await approveDraft(db, actor, second.plan!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
+    await expect(pick(actor, last, 22_000)).rejects.toMatchObject(refused);
+    expect((await listPlans(db, actor)).map((p) => p.status)).toEqual(["EXECUTED", "SUPERSEDED"]);
+    for (const replaces of ["x", { planId: "x", version: 1 }, { planId: first.plan!.id }])
+      await expect(turn(actor, { action: { type: "SELECT_PRICE", offerId: old.offerId, targetQty: 5, priceIdr: 22_000, replaces } })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("two owners of one outlet can use the same message id: neither gets the other's reply", async () => {
+    const actor = await owner();
+    const [person] = await db.insert(users).values({ email: `${crypto.randomUUID()}@example.test`, name: "Pemilik kedua", passwordHash: "-" }).returning();
+    const partner = { ...actor, userId: person.id };
+    const mine = await turn(actor, { clientMessageId: "sama", message: "Siapkan 50 Paket Wisuda harga Rp22.000." });
+    const theirs = await turn(partner, { clientMessageId: "sama", message: "Berapa margin Paket Wisuda?" }); // no conflict, no replay
+    expect([mine.replayed, theirs.replayed]).toEqual([false, false]);
+    expect(card(theirs, "margin")!.margin.priceIdr).toBe(22_000);
+    const same = await turn(partner, { clientMessageId: "sama-2", message: "Siapkan 50 Paket Wisuda harga Rp22.000." });
+    expect([same.replayed, same.plan]).toEqual([false, null]);
+    expect(await turn(actor, { clientMessageId: "sama", message: "Siapkan 50 Paket Wisuda harga Rp22.000." })).toMatchObject({ replayed: true, plan: { id: mine.plan!.id } });
   });
 
   it("the same message sent again returns the first reply: no second plan, and the draft on screen stays open", async () => {
@@ -117,14 +170,14 @@ describe("Chat HQ on the server", () => {
     expect(blocked).toMatchObject({ status: "BLOCKED", spendingLimitIdr: 200_000 });
     expect(tight.plan!.status).toBe("BLOCKED");
 
-    await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000, anggaran Rp250.000.");
+    await pick(actor, card(await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000, anggaran Rp250.000."), "replace")!);
     const [open] = await listDrafts(db, actor, { status: "PENDING" }, NOW); // the tighter cap alone is not a data change
     expect(open.spendingLimitIdr).toBe(250_000);
     const revised = await reviseDraft(db, actor, open.id, { targetQty: 55 }, NOW);
     expect((await listDrafts(db, actor, {}, NOW)).find((d) => d.id === revised.draftIds[0])).toMatchObject({ status: "BLOCKED", spendingLimitIdr: 250_000 });
     // A prompt can only tighten the policy, never raise it.
     await db.update(outlets).set({ spendingLimitIdr: 100_000 }).where(eq(outlets.id, actor.outletId));
-    await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000, anggaran Rp900.000.");
+    await pick(actor, card(await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000, anggaran Rp900.000."), "replace")!);
     expect((await listDrafts(db, actor, {}, NOW))[0].spendingLimitIdr).toBe(100_000);
   });
 

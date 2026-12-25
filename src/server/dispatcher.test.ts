@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { businessEvents, catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs, outlets, stockEpisodes, stockMovements } from "@/db/schema";
+import { businessEvents, catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs, outlets, stockEpisodes, stockMovements, supplierQuotes } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createJobRunner } from "@/lib/ai/jobs";
 import { updatePolicy } from "./business-data";
@@ -16,6 +16,7 @@ import { adjustStock, receiveStock } from "./stock";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 afterEach(() => {
@@ -59,10 +60,10 @@ describe("event dispatcher", () => {
     await s.count(s.oat, 1_500);
     await s.sell();
     expect(await s.pending()).toBe(2);
-    // The caramel syrup of the demo is out from the start, so the first check reports it as well.
-    expect(await s.dispatch()).toEqual({ events: 2, jobsCreated: 2, failedOutlets: 0 });
+    expect(await s.dispatch()).toEqual({ events: 2, jobsCreated: 1, failedOutlets: 0 });
     expect(await s.pending()).toBe(0);
-    expect(await s.jobsOf(s.idOf("Sirup Karamel"))).toHaveLength(1);
+    // The caramel syrup of the demo is out from the start, but has no supplier: no lead time, so no quantity to suggest.
+    expect(await s.jobsOf(s.idOf("Sirup Karamel"))).toHaveLength(0);
 
     const [job] = await s.jobsOf(s.oat);
     expect(job).toMatchObject({
@@ -163,6 +164,21 @@ describe("event dispatcher", () => {
     await s.count(matcha, 0, "g");
     expect((await s.dispatch()).events).toBe(1);
     expect(await s.jobsOf(matcha)).toHaveLength(0);
+  });
+
+  it("without an active supplier neither a shortage nor its end is claimed", async () => {
+    const s = await scenario();
+    const quotesActive = (isActive: boolean) => db.update(supplierQuotes).set({ isActive }).where(eq(supplierQuotes.inventoryItemId, s.oat));
+    await s.count(s.oat, 1_500);
+    await s.dispatch();
+    await quotesActive(false);
+    await s.sell(); // still short, and nobody can deliver any more: that is not a recovery
+    expect((await s.dispatch()).jobsCreated).toBe(0);
+    expect((await s.episodesOf(s.oat)).map((e) => e.status)).toEqual(["OPEN"]);
+    await quotesActive(true);
+    await s.sell();
+    expect((await s.dispatch()).jobsCreated).toBe(0); // the same shortage, so the same job
+    expect(await s.jobsOf(s.oat)).toHaveLength(1);
   });
 
   it("replaces a job that was refused because the policy changed, once", async () => {
@@ -274,8 +290,8 @@ describe("dispatch over HTTP", () => {
     const response = await h.cronDispatch(cron("Bearer rahasia-uji"));
     expect(response.status).toBe(200);
     const { data } = await response.json();
-    expect(data).toMatchObject({ events: 1, jobsCreated: 2, failedOutlets: 0 });
-    expect(data.queue.QUEUED).toBeGreaterThanOrEqual(2);
+    expect(data).toMatchObject({ events: 1, jobsCreated: 1, failedOutlets: 0 });
+    expect(data.queue.QUEUED).toBeGreaterThanOrEqual(1);
     expect(await s.pending()).toBe(0);
   });
 });

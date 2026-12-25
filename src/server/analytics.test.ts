@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { catalogOffers, saleLines, sales } from "@/db/schema";
@@ -12,6 +12,7 @@ import { sessionCookieHeader, signSession } from "./session";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
@@ -177,7 +178,7 @@ describe("sales analytics", () => {
 
 describe("stockOutlook", () => {
   const item = (id: string, stock: number | null): InventoryItem => ({ id, name: id, kind: "RAW_MATERIAL", baseUnit: "g", unitCostIdr: 1, stock, isPerishable: false });
-  const quote = (itemId: string, leadTimeDays: number) => ({ itemId, leadTimeDays }) as SupplierQuote;
+  const quote = (itemId: string, leadTimeDays: number, isActive = true) => ({ itemId, leadTimeDays, isActive }) as SupplierQuote;
 
   it("counts ingredient use on the day of the sale: a void corrects that day, whenever it is made", async () => {
     const s = await scenario();
@@ -201,15 +202,16 @@ describe("stockOutlook", () => {
     expect([await usage(), await stock()]).toEqual([base, stocked]);
   });
 
-  it("warns when stock runs out within the fastest lead time plus one day", () => {
-    const items = [item("aman", 301), item("tipis", 300), item("habis", 0), item("kosong", null), item("diam", 1)];
-    const quotes = [quote("aman", 2), quote("tipis", 5), quote("tipis", 2), quote("habis", 1)];
-    const usage = new Map([["aman", 97], ["tipis", 100], ["habis", 10]]);
+  it("warns when stock runs out within the fastest active lead time plus one day, compared before rounding", () => {
+    const items = [item("aman", 301), item("tipis", 300), item("habis", 0), item("kosong", null), item("diam", 1), item("tanpa-supplier", 5)];
+    const quotes = [quote("aman", 2), quote("tipis", 5), quote("tipis", 2), quote("tipis", 1, false), quote("habis", 1), quote("tanpa-supplier", 9, false)];
+    const usage = new Map([["aman", 100], ["tipis", 100], ["habis", 10], ["tanpa-supplier", 100]]);
     expect(stockOutlook(items, quotes, usage).map((a) => [a.itemId, a.status, a.daysLeft, a.leadTimeDays])).toEqual([
       ["habis", "OUT", 0, 1],
       ["tipis", "LOW", 3, 2],
       ["kosong", "UNKNOWN", null, null],
-      ["aman", "OK", 3.1, 2],
+      ["tanpa-supplier", "OK", 0.1, null], // the lead time is unknown, so nothing is claimed about it
+      ["aman", "OK", 3, 2],
       ["diam", "OK", null, null],
     ]);
   });
