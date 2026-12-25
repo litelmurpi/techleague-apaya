@@ -116,7 +116,7 @@ export async function approveDraft(
     const data = await loadOutletData(tx, actor.outletId);
     const offer = plan?.offerId ? data.offers.find((o) => o.id === plan.offerId) : undefined;
     const diff: string[] = [];
-    if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
+    if (now.getTime() >= draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
     if (!offer) diff.push("Paket tidak ada lagi di katalog");
     else {
       const current = buildSourceSnapshot(offer, data.items, data.quotes, data.policy);
