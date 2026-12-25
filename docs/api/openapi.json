@@ -3535,7 +3535,7 @@
                   },
                   "supplierOverrides": {
                     "type": "object",
-                    "description": "itemId -> supplier quote id chosen by the owner. Previous choices are kept for omitted items.",
+                    "description": "itemId -> supplier quote id chosen by the owner. The quote must be active, for that item and in the same outlet, otherwise 400 INVALID_INPUT and nothing changes. Previous choices are kept for omitted items.",
                     "additionalProperties": {
                       "$ref": "#/components/schemas/Id"
                     }
