@@ -8,6 +8,7 @@ import {
   hashSnapshot,
   wibDateKey,
   type SourceSnapshot,
+  isValidQuote,
 } from "@/lib/umkm-engine";
 import { effectivePolicy } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
@@ -406,7 +407,19 @@ export async function reviseDraft(
       const items = (d.itemsJson as { items?: { itemId: string; quoteId: string }[] }).items ?? [];
       for (const it of items) supplierOverrides[it.itemId] = it.quoteId;
     }
-    Object.assign(supplierOverrides, overridesInput as Record<string, string> | undefined);
+    // The engine falls back to the cheapest quote, so a choice it cannot honour is refused here instead of being swapped.
+    const chosen = Object.entries((overridesInput ?? {}) as Record<string, string>);
+    if (chosen.length > 0) {
+      const { items, quotes } = await loadOutletData(tx, actor.outletId);
+      const usable = ([itemId, quoteId]: [string, string]) =>
+        quotes.some((q) => q.id === quoteId && isValidQuote(q, items.find((i) => i.id === itemId)));
+      if (!chosen.every(usable)) {
+        throw new ApiError(400, "INVALID_INPUT", "Supplier yang dipilih tidak aktif atau tidak menjual bahan ini. Pilih supplier lain.", {
+          fieldErrors: { supplierOverrides: "Pilih supplier aktif untuk bahan ini." },
+        });
+      }
+      Object.assign(supplierOverrides, Object.fromEntries(chosen));
+    }
 
     const outcome = await createPlan(
       tx,
