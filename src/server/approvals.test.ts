@@ -420,7 +420,11 @@ describe("audit trail", () => {
     await db.transaction(async (tx) => {
       for (let i = 0; i < 3; i++) await writeAudit(tx, { actor: a.owner, action: `TOGETHER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
     });
-    for (let i = 0; i < 4; i++) await writeAudit(db, { actor: a.owner, action: `LATER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
+    const later = async (action: string) => {
+      vi.advanceTimersByTime(1); // the clock of this file stands still otherwise
+      await writeAudit(db, { actor: a.owner, action, entityType: "outlet", entityId: a.owner.outletId });
+    };
+    for (let i = 0; i < 4; i++) await later(`LATER_${i}`);
     const all = (await listAudit(db, a.owner)).items.map((e) => e.id);
     expect(all).toHaveLength(7);
 
@@ -430,7 +434,7 @@ describe("audit trail", () => {
       const page = await listAudit(db, a.owner, { limit: 2, cursor });
       paged.push(...page.items.map((e) => e.id));
       cursor = page.nextCursor ?? undefined;
-      await writeAudit(db, { actor: a.owner, action: "MEANWHILE", entityType: "outlet", entityId: a.owner.outletId }); // new events do not shift the pages
+      await later("MEANWHILE"); // new events do not shift the pages
     } while (cursor);
     expect(paged).toEqual(all);
     expect((await listAudit(db, b.owner, { cursor: all[0] })).items).toEqual([]);
