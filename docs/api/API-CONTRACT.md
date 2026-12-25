@@ -125,7 +125,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), memory/insight persistence, `GET /api/plans/[id]`.
+- **Not built yet:** rate limiting (15 runs per hour), `GET /api/plans/[id]`.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -147,7 +147,7 @@ Rules other builders rely on:
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
 - **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. The dispatcher of §2.9 reads it.
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
-- **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
+- **Demo history:** a new Senja demo starts with five synthetic weeks (one until §2.6, two until §2.15) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
 Agreed with Azfa, 25 Dec: void and adjustment are OWNER only, receipts are open to STAFF; manual discounts are refused, the promo price comes from an approved plan; low stock is derived (§2.6), no threshold is stored. A receipt with `poRef` is checked against a PO of the same outlet and capped at the ordered quantity.
 
@@ -172,7 +172,7 @@ Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `fea
 
 Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/audit-log-and-demo-reset`).
 
-- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `jobs` and `insights` follow with the dispatcher and Ilyas's insights.
+- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `insights` is described in §2.15; `jobs` is not returned yet.
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is days since the first recorded sale / days in the period, shown as "cakupan pencatatan POS"; it assumes the till is used every day from then on. Insights (AT-23) need closed days that were really observed. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
@@ -244,7 +244,7 @@ Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/ev
 - **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
 - **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
 
-Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
+Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; the outcome also reaches the agents through §2.15, and the recommendations are still computed in the browser.
 
 ### 2.11. Implemented by Sandy (24 Des 2026): report schedules and the Otomasi page
 
@@ -333,6 +333,24 @@ Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbo
 | `cards`, `resultRefs` | inside `content_json` |
 
 Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` (events, trace, pending action) and the per-hour limit have no table yet. For STAFF, `route` needs a value that Ilyas picks.
+
+### 2.15. Implemented by Sandy (25 Des 2026): stored memory and business insights
+
+Status: **In review** on branch `feat/memory-insights` (stacked on `feat/chat-history`). Code: `src/server/memory.ts`, migration `0011_business_insights`. Covers the storage side of AT-22, AT-23 and AT-24.
+
+- **What is stored where:** only calculated insights are new (`business_insights`, the fields of the insight store in §4). Promo outcomes are read from `campaign_evaluations`, shortages from `stock_episodes`, conversations from `chat_messages`. Nothing is kept twice.
+- **`WEEKDAY_WEEKEND_DEMAND`:** calculated by `computeWeekdayWeekendDemand` when the daily report schedule runs, from committed POS sales on closed local days. A day counts from the first recorded sale on, a quiet day is zero (§2.6). Fewer than 28 days give `INSUFFICIENT_DATA` with `value: null`. While the daily schedule is off, no new insight is made.
+- **One active row per subject:** a later period or other figures put a new row in its place, and the old one becomes `SUPERSEDED` with its figures unchanged. The same figures add nothing.
+- **Correction:** a void in the period is processed by the dispatcher. It calculates the insight once more in the same transaction and writes the void in `staleBy` of the old row. A reader therefore never meets a `STALE` current insight.
+- **`GET /api/dashboard/analytics`:** adds `insights`, the active row of each subject, whatever period was asked for. OWNER only, staff get 403. Ringkasan shows it as "Pola akhir pekan dan hari kerja".
+
+**For Ilyas:** `loadMemory(db, scope, thread?)` returns `{store, readFixture}`, or null when the outlet is not in that workspace. `store` is the existing `MemoryStore` filled from the database, so its role rules hold and `getContextForTask`, `getRelatedContext` and `buildClosedLoopPromoContext` work on it unchanged. `readFixture` gives the current cost, stock, quotes and policy. Load it for each run or job. What a run writes into the store is **not** saved: evaluations go through `recordEvaluation`, demand and episodes are written by the server. The runner and `/api/chat` do not call it yet; that needs an async `loadScope`.
+
+Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `posUnits` and `posCogsIdr`, because till sales keep their own HPP (§2.10), and a closed episode may carry `thresholdAtClose`, because the low-stock line moves with the recent use. All three are optional, existing input stays valid.
+
+Proposed, needs Azfa: at most the last 56 days count (`DEMAND_DAYS`), and the pattern covers the whole outlet, not each menu item.
+
+Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox. `agent_runs` is still unused.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

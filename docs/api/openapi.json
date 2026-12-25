@@ -2862,7 +2862,7 @@
                           "items": {
                             "$ref": "#/components/schemas/BusinessInsight"
                           },
-                          "description": "Owner-authorized current insights, and historical only when explicitly labeled."
+                          "description": "The active insight of each subject, whatever period was asked for: CURRENT, or INSUFFICIENT_DATA with a null value. Empty until the first closed day was calculated. Historical rows are not returned."
                         }
                       },
                       "required": [
@@ -2873,7 +2873,8 @@
                         "granularity",
                         "series",
                         "products",
-                        "stock"
+                        "stock",
+                        "insights"
                       ]
                     },
                     "requestId": {
