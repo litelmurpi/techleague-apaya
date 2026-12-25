@@ -113,12 +113,12 @@ function openPlanOf(ws: Workspace, offerId: string): OpenPlan | null {
 }
 
 /** A new goal never closes an open plan by itself: the figures are shown, nothing is stored, and the owner chooses. */
-function askToReplace(message: ChatMessage, proposed: PromoPlan, open: OpenPlan): ChatMessage {
+function askToReplace(message: ChatMessage, proposed: PromoPlan, open: OpenPlan, isReady: boolean): ChatMessage {
   const { offerId, offerName, targetQty, priceIdr, budgetIdr } = proposed;
   return {
     ...message,
     status: "AWAITING_INPUT",
-    text: `${targetQty} ${offerName} seharga ${formatRupiah(priceIdr)} lolos margin, tetapi belum saya simpan karena rencana v${open.version} (${open.targetQty} paket, ${formatRupiah(open.priceIdr)}) masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`,
+    text: `${targetQty} ${offerName} seharga ${formatRupiah(priceIdr)} lolos margin, tetapi belum saya simpan karena rencana v${open.version} (${open.targetQty} paket, ${formatRupiah(open.priceIdr)}) masih ${isReady ? "berjalan. Gantikan rencana itu kalau memang mau diubah." : "terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan."}`,
     steps: message.steps?.filter((s) => !["prepare_po_draft", "generate_promo_poster"].includes(s.tool)),
     cards: [...(message.cards ?? []).filter((c) => c.type !== "approval" && c.type !== "poster"), { type: "replace", offerId, offerName, targetQty, priceIdr, budgetIdr: budgetIdr ?? null, replaces: open }],
   };
@@ -177,7 +177,7 @@ export async function runHqChat(
       await writeAudit(tx, { actor, action: "PLAN_AWAITING_INPUT", entityType: "promo_plan", entityId: conflict.planId, payload: { source: "Chat HQ", reason } });
     }
     const messages = after.chat.map((raw) => {
-      const m = proposed && conflict && raw.role === "agent" ? askToReplace(raw, proposed, conflict) : raw;
+      const m = proposed && conflict && raw.role === "agent" ? askToReplace(raw, proposed, conflict, before.plans.find((p) => p.id === conflict.planId)?.status === "READY") : raw;
       const cards = m.cards?.map((c): Card => {
         if (c.type === "pricing") return { ...c, replaces: openPlanOf(before, c.offerId) };
         if (!plan) return c;

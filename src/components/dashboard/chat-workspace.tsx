@@ -819,7 +819,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
     case "replace": {
       const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces } = card;
       return (
-        <CardShell icon={RotateCcw} title={`Rencana ${offerName} masih terbuka`} tone="warn">
+        <CardShell icon={RotateCcw} title={`Ganti rencana ${offerName}?`} tone="warn">
           <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)]">
             <Stat k={`Sekarang, v${replaces.version}`} v={`${replaces.targetQty} × ${formatRupiah(replaces.priceIdr)}`} />
             <Stat k="Rencana baru" v={`${targetQty} × ${formatRupiah(priceIdr)}`} />
@@ -828,9 +828,12 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
             <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces })} disabled={disabled}>
               Gantikan rencana v{replaces.version}
             </Btn>
-            <Link href="/dashboard/approvals" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
-              Buka Persetujuan
-            </Link>
+            {/* A plan the stock already covers has no draft to decide on. */}
+            {drafts.some((d) => d.planId === replaces.planId) ? (
+              <Link href="/dashboard/approvals" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+                Buka Persetujuan
+              </Link>
+            ) : null}
           </div>
         </CardShell>
       );
