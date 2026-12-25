@@ -308,7 +308,7 @@ export function ChatWorkspace() {
   ].sort((a, b) => itemAt(a) - itemAt(b));
   if (runningHere) items.push({ kind: "run" });
 
-  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}`;
+  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${repeated ? 1 : 0}`;
   const lastRoute = useRef(route);
   const lastHistory = useRef(history);
   useLayoutEffect(() => {
