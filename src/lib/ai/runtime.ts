@@ -15,7 +15,7 @@ type Trace = Awaited<ReturnType<typeof runFinanceCheck>>["trace"][number] | {
   status: string;
   durationMs: number;
 };
-type PromoPlan = {
+export type PromoPlan = {
   id: string;
   version: number;
   sourceHash: string;
@@ -208,10 +208,11 @@ export function createPromoSession(
         busy = false;
       }
     },
-    async selectPrice(action: unknown) {
+    getPendingPlan: () => pending ? structuredClone(pending) : null,
+    async selectPrice(action: unknown, restoredPlan?: PromoPlan) {
       const parsed = selectPriceSchema.safeParse(action);
-      if (!parsed.success || busy || !pending) return { status: "FAILED" as const, reason: "INVALID_OR_STALE_ACTION", trace: [] };
-      const plan = pending;
+      const plan = restoredPlan ?? pending;
+      if (!parsed.success || busy || !plan) return { status: "FAILED" as const, reason: "INVALID_OR_STALE_ACTION", trace: [] };
       const selection = parsed.data;
       if (selection.planId !== plan.id || selection.version !== plan.version || !plan.options.includes(selection.priceIdr)) {
         return { status: "FAILED" as const, reason: "INVALID_OR_STALE_ACTION", trace: [] };
