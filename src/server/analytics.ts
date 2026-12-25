@@ -1,8 +1,8 @@
 import { and, eq, gte, inArray, lt, min, sql } from "drizzle-orm";
 import { z } from "zod";
-import { outlets, saleLines, sales, stockMovements } from "@/db/schema";
+import { businessInsights, outlets, saleLines, sales, stockMovements } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
-import type { ProductSales, SalesAnalytics, SalesPoint, SalesTotals, StockOutlook } from "@/lib/analytics-view";
+import type { DemandPattern, Insight, ProductSales, SalesAnalytics, SalesPoint, SalesTotals, StockOutlook } from "@/lib/analytics-view";
 import type { InventoryItem, SupplierQuote } from "@/lib/umkm-engine";
 import { ApiError, forbidden } from "./errors";
 import { addDays, daysBetween, localDate, localHour, startOf } from "./local-time";
@@ -161,6 +161,46 @@ export async function loadPeriodSales(ex: Executor, outletId: string, timezone: 
   return { rows, dates, isRecorded, actual, products };
 }
 
+/** The statuses of the one insight per subject that counts now; the others are history. */
+export const ACTIVE_INSIGHT = ["CURRENT", "INSUFFICIENT_DATA"];
+
+async function activeInsights(ex: Executor, outletId: string, timezone: string): Promise<Insight[]> {
+  const rows = await ex
+    .select()
+    .from(businessInsights)
+    .where(and(eq(businessInsights.outletId, outletId), inArray(businessInsights.status, ACTIVE_INSIGHT)));
+  return rows.map((row) => {
+    const value = row.valueJson as (Omit<DemandPattern, "kind" | "weekendMeanUnits" | "weekdayMeanUnits"> & { weekendMean: number; weekdayMean: number }) | null;
+    const sourceKind = row.sourceKind as Insight["sourceKind"];
+    return {
+      id: row.id,
+      kind: "WEEKDAY_WEEKEND_DEMAND",
+      subjectRef: { entityType: row.subjectType, id: row.subjectId, sourceKind },
+      period: { start: row.periodStart, endExclusive: row.periodEndExclusive, timezone },
+      asOf: row.asOf.toISOString(),
+      metricVersion: row.metricVersion,
+      method: row.method,
+      value: value && {
+        kind: "WEEKDAY_WEEKEND_DEMAND",
+        weekendDays: value.weekendDays,
+        weekdayDays: value.weekdayDays,
+        weekendUnits: value.weekendUnits,
+        weekdayUnits: value.weekdayUnits,
+        weekendMeanUnits: value.weekendMean,
+        weekdayMeanUnits: value.weekdayMean,
+        relativeLiftPct: value.relativeLiftPct,
+      },
+      sampleCount: row.sampleCount,
+      coverage: row.coverage,
+      sourceKind,
+      sourceRefs: row.sourceRefs as Insight["sourceRefs"],
+      status: row.status as Insight["status"],
+      revision: row.revision,
+      supersedesId: row.supersedesId,
+    };
+  });
+}
+
 /** OWNER only: revenue, HPP and gross profit from committed POS sales, plus how long the stock lasts. */
 export async function getSalesAnalytics(db: Database, actor: ActorScope, input: { from?: string; to?: string } = {}, now = new Date()): Promise<SalesAnalytics> {
   if (actor.role !== "OWNER") throw forbidden();
@@ -207,6 +247,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
         series,
         products,
         stock: stockOutlook(stock.items, stock.quotes, stock.usage),
+        insights: await activeInsights(tx, actor.outletId, timezone),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" }

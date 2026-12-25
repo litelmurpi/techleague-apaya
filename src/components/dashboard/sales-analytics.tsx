@@ -5,6 +5,7 @@ import { useCallback, useRef, useState, type FormEvent, type KeyboardEvent, type
 import { ChevronDown } from "lucide-react";
 import { api } from "@/lib/api";
 import {
+  MIN_PATTERN_DAYS,
   RANGES,
   activeHours,
   axisTicks,
@@ -16,6 +17,7 @@ import {
   revenueShares,
   shortDate,
   type Change,
+  type Insight,
   type ProductSales,
   type RangeKey,
   type SalesAmounts,
@@ -70,6 +72,7 @@ export function SalesAnalyticsSection() {
             <div className={cx("flex flex-col gap-4 transition-opacity", loaded.range !== range && "opacity-50")} aria-busy={loaded.range !== range}>
               <Report data={loaded.data} />
             </div>
+            <DemandPatternCard insight={loaded.data.insights.find((i) => i.kind === "WEEKDAY_WEEKEND_DEMAND")} />
           </div>
         ) : (
           <OwnerOnly>Hanya Pemilik yang dapat melihat omzet dan laba.</OwnerOnly>
@@ -251,6 +254,57 @@ function Card({ title, action, className, children }: { title: string; action?: 
 }
 
 const Nothing = ({ children }: { children: ReactNode }) => <p className="my-auto py-10 text-center text-[13.5px] text-[var(--d-mute)]">{children}</p>;
+
+// ---------------------------------------------------------------------------
+// What the sales taught
+// ---------------------------------------------------------------------------
+
+/** One stored result, so it stays the same whatever period the figures above cover. */
+function DemandPatternCard({ insight }: { insight: Insight | undefined }) {
+  if (!insight) return null;
+  const { value, period, sampleCount, sourceKind } = insight;
+  const lastDay = new Date(Date.parse(period.endExclusive) - 86_400_000).toISOString().slice(0, 10);
+  const days = value && [
+    { label: "Akhir pekan", mean: value.weekendMeanUnits, note: `${value.weekendDays} hari` },
+    { label: "Hari kerja", mean: value.weekdayMeanUnits, note: `${value.weekdayDays} hari` },
+  ];
+  const lift = value?.relativeLiftPct ?? null;
+  return (
+    <Card title="Pola akhir pekan dan hari kerja">
+      {days ? (
+        <div className="grid items-center gap-x-10 gap-y-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <p className="text-[18px] font-semibold leading-snug tracking-[-0.02em] text-balance">
+            {lift === null
+              ? "Belum ada penjualan di hari kerja, jadi belum bisa dibandingkan."
+              : Math.abs(lift) < 0.5
+                ? "Akhir pekan sama ramainya dengan hari kerja."
+                : `Akhir pekan ${formatPct(Math.abs(lift), 0)} lebih ${lift > 0 ? "ramai" : "sepi"} daripada hari kerja.`}
+          </p>
+          <ul className="flex flex-col gap-3">
+            {days.map((d) => (
+              <li key={d.label}>
+                <p className="flex items-baseline justify-between gap-3 text-[13.5px]">
+                  <span>
+                    {d.label} <span className="text-[12px] text-[var(--d-mute)]">{d.note}</span>
+                  </span>
+                  <span className="font-semibold tabular-nums">{d.mean.toFixed(1).replace(".", ",")} unit per hari</span>
+                </p>
+                <Bar share={d.mean / Math.max(...days.map((x) => x.mean), 1)} color="var(--d-chart-1)" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-[14px]">
+          Belum cukup data: baru {sampleCount} dari {MIN_PATTERN_DAYS} hari penjualan yang dibutuhkan untuk membandingkan.
+        </p>
+      )}
+      <p className="mt-4 text-[12px] text-[var(--d-mute)]">
+        {[`Dihitung dari ${sampleCount} hari yang sudah tutup`, periodLabel({ from: period.start, to: lastDay }), sourceKind === "synthetic" ? "data contoh" : null].filter(Boolean).join(" · ")}
+      </p>
+    </Card>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Headline figures

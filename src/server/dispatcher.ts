@@ -4,6 +4,7 @@ import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
 import { loadStockInputs, RESTOCK_BUFFER_DAYS, stockOutlook } from "./analytics";
 import { enqueueJob, policyVersionRef } from "./job-store";
+import { correctInsights } from "./memory";
 import { correctReports } from "./reports";
 
 /** Proposed, needs Azfa: the need sent to Ops lasts this many days after the order arrives. */
@@ -69,15 +70,26 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
     const history = (balances.get(item.itemId) ?? []).map(({ event, balance }) => ({
       event,
       at: event.occurredAt,
+      balance,
       isOk: stockOutlook([{ ...source, stock: balance }], quotes, usage)[0].status === "OK",
     }));
     // Once: after the count it is up to the owner to record it, and asking again after every sale would not help.
     if (item.status === "UNKNOWN" && !tasks.some((t) => t.itemId === item.itemId && !t.createdBy && !t.episodeId)) await addCheck(item, null);
     if (item.leadTimeDays === null) continue; // no active supplier: neither a shortage nor its end can be told
     let current = open.find((o) => o.episode.inventoryItemId === item.itemId);
-    const recovery = history.find((h) => h.isOk) ?? (item.status === "OK" ? latest : undefined);
+    const recovery = history.find((h) => h.isOk) ?? (item.status === "OK" ? { ...latest, balance: item.available ?? 0 } : undefined);
     if (current && recovery) {
-      await tx.update(stockEpisodes).set({ status: "CLOSED", closedAt: recovery.at, closedByEventId: recovery.event.id }).where(eq(stockEpisodes.id, current.episode.id));
+      const line = (usage.get(item.itemId) ?? 0) * (item.leadTimeDays + RESTOCK_BUFFER_DAYS);
+      await tx
+        .update(stockEpisodes)
+        .set({
+          status: "CLOSED",
+          closedAt: recovery.at,
+          closedByEventId: recovery.event.id,
+          closedAvailableBaseUnit: String(recovery.balance),
+          closedThresholdBaseUnit: String(Math.floor(line * 10_000) / 10_000), // down, so the balance never ends up under it
+        })
+        .where(eq(stockEpisodes.id, current.episode.id));
       current = undefined;
     }
     const need = requiredQty(item);
@@ -136,7 +148,10 @@ async function dispatchOutlet(db: Database, outletId: string, now: Date): Promis
       .orderBy(asc(businessEvents.seq));
     if (events.length === 0) return { events: 0, jobsCreated: 0 };
     const voided = events.filter((e) => e.type === "SALE_VOIDED").map((e) => e.entityId);
-    if (voided.length) await correctReports(tx, outlet, voided, now);
+    if (voided.length) {
+      await correctReports(tx, outlet, voided, now);
+      await correctInsights(tx, outlet, voided, now);
+    }
     const jobsCreated = await checkStock(tx, outlet, events, now); // every event type so far moves stock
     await tx
       .update(businessEvents)

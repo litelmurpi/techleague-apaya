@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   index,
   date,
+  doublePrecision,
 } from "drizzle-orm/pg-core";
 
 export const workspaces = pgTable("workspaces", {
@@ -514,6 +515,9 @@ export const stockEpisodes = pgTable(
     requiredBaseUnit: numeric("required_base_unit", { precision: 14, scale: 4 }).notNull(),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    // The balance that ended it and the line it had to pass, which moves with the recent use.
+    closedAvailableBaseUnit: numeric("closed_available_base_unit", { precision: 14, scale: 4 }),
+    closedThresholdBaseUnit: numeric("closed_threshold_base_unit", { precision: 14, scale: 4 }),
     // The last event of the check that opened or closed it.
     openedByEventId: uuid("opened_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
     closedByEventId: uuid("closed_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
@@ -599,6 +603,50 @@ export const reports = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
+);
+
+/**
+ * What the outlet's own data taught, as calculated evidence (`BusinessInsight` in src/lib/ai/memory.ts). A row is never
+ * rewritten: other figures or a later period give a new row, and only `status` and `staleBy` of the old one change.
+ * Promo outcomes and stock episodes are not copied here, campaign_evaluations and stock_episodes already hold them.
+ */
+export const businessInsights = pgTable(
+  "business_insights",
+  {
+    id: text("id").primaryKey(), // from the scope, identity and revision
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // WEEKDAY_WEEKEND_DEMAND
+    subjectType: text("subject_type").notNull(), // workspace | offer
+    subjectId: text("subject_id").notNull(),
+    periodStart: date("period_start").notNull(),
+    periodEndExclusive: date("period_end_exclusive").notNull(),
+    metricVersion: text("metric_version").notNull(),
+    revision: integer("revision").notNull(),
+    status: text("status").notNull(), // CURRENT | INSUFFICIENT_DATA | SUPERSEDED | STALE
+    method: text("method").notNull(),
+    valueJson: jsonb("value_json"), // null = too little data, never a guess
+    unit: text("unit").notNull(),
+    sampleCount: integer("sample_count").notNull(),
+    coverage: doublePrecision("coverage").notNull(),
+    sourceKind: text("source_kind").notNull(), // actual | synthetic
+    sourceRefs: jsonb("source_refs").notNull(),
+    sourceHash: text("source_hash").notNull(), // the same figures give the same hash
+    asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+    supersedesId: text("supersedes_id"),
+    staleBy: jsonb("stale_by"), // the correction that made it wrong
+    producerRunId: text("producer_run_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("business_insights_revision_unique").on(
+      table.outletId, table.kind, table.subjectType, table.subjectId, table.metricVersion, table.periodStart, table.periodEndExclusive, table.revision
+    ),
+    uniqueIndex("business_insights_current_unique")
+      .on(table.outletId, table.kind, table.subjectType, table.subjectId, table.metricVersion)
+      .where(sql`${table.status} in ('CURRENT', 'INSUFFICIENT_DATA')`),
+  ]
 );
 
 /** One thread of one user with one agent. Nobody else reads it. */
