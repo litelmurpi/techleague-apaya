@@ -8,7 +8,7 @@ import { createFakeJobStore } from "./jobs";
 import { demandInsightInput, recordPromoOutcome, type DailySaleRow } from "./learning";
 import { createMemoryStore, createTrustedScope, type ActorScope } from "./memory";
 import {
-  assertStaffSafePayload, createKedaiKopiPagiFixture, DEFAULT_DEMAND_THRESHOLDS, evaluateDemandInsightRule,
+  assertStaffSafePayload, buildReportJobDedupeKey, buildStockJobDedupeKey, createKedaiKopiPagiFixture, DEFAULT_DEMAND_THRESHOLDS, evaluateDemandInsightRule,
   evaluateForecastEligibility, evaluatePeriodicReportTrigger, evaluatePriorOutcomeEligibility, evaluateReportEmailGate,
   evaluateStaffCheckTaskRule, evaluateStockTrigger, reconcilePromoRealization, STAFF_TOOL_ALLOWLIST,
 } from "./business-rules";
@@ -23,7 +23,7 @@ const scope: ActorScope = { workspaceId: WS, outletId: WS, actorRole: "OWNER", a
 const dateAt = (i: number) => new Date(Date.parse("2026-11-01") + i * 86_400_000).toISOString().slice(0, 10);
 const rows = (): DailySaleRow[] => Array.from({ length: 28 }, (_, i) => ({ date: dateAt(i), offerId: "americano-r", qtySold: [0, 6].includes(new Date(dateAt(i)).getUTCDay()) ? 20 : 10, source: "synthetic" }));
 const demandOpts = { periodStart: "2026-11-01", closedThroughDate: "2026-11-28" };
-const stockInput = { workspaceId: WS, outletId: WS, itemId: "beans", available: 300, threshold: 500, policyVersion: "v1", existingEpisodes: [] };
+const stockInput = { workspaceId: WS, outletId: WS, itemId: "beans", available: 300, threshold: 500, policyVersion: "policy-v1", existingEpisodes: [] };
 const opened = { episodeId: "ep1", status: "OPEN" as const, openedAt: "2026-12-24T00:00:00Z" };
 const report = { workspaceId: WS, outletId: WS, jobType: "DAILY_REPORT" as const, periodStart: "2026-12-23", policyVersion: "v1", nowMs: Date.parse("2026-12-23T17:00:00Z") };
 const task = { outletId: WS, itemId: "beans", itemName: "Biji Kopi", reason: "STOCK_UNKNOWN" as const, episodeKey: "ep1", assigneeId: "staff-ani", existingOpenTasks: [] };
@@ -68,18 +68,62 @@ describe("AT-15 Pagi, custom profile and AT-15R retail", () => {
 });
 
 describe("AT-19 stock trigger lifecycle", () => {
-  it("opens, deduplicates, recovers at threshold and opens ep2 with least-privilege jobs", async () => {
+  it("deduplicates within a policy, requeues under a new policy and opens a new episode after recovery", async () => {
     const first = requireOk(evaluateStockTrigger(stockInput));
-    expect(first).toMatchObject({ status: "ok", decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 1, shouldEnqueueJob: true,
-      job: { jobType: "STOCK_CRITICAL", dedupeKey: `STOCK_CRITICAL:${WS}:beans:ep1`, payload: { itemId: "beans", requiredQty: 500 }, allowedActions: ["persist_finding"] } });
     const store = createFakeJobStore(() => 0);
-    expect((await store.enqueueJob(first.job!)).created).toBe(true);
-    expect((await store.enqueueJob(first.job!)).created).toBe(false);
-    expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [opened] })).toMatchObject({ decision: "DEDUPLICATED_OPEN_EPISODE", shouldEnqueueJob: false, activeEpisodeId: "ep1" });
-    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [opened] })).toMatchObject({ decision: "CLOSE_RECOVERED_EPISODE", recoveredEpisodeId: "ep1" });
-    const recovered = { ...opened, status: "CLOSED" as const, closedAt: "2026-12-24T01:00:00Z" };
-    expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [recovered] })).toMatchObject({ episodeSequence: 2, job: { dedupeKey: `STOCK_CRITICAL:${WS}:beans:ep2` } });
+    const enqueue = (jobContext: NonNullable<typeof first.jobContext>, episodeId: string) => {
+      const { dedupeKey } = requireOk(buildStockJobDedupeKey({ itemId: stockInput.itemId, episodeId, policyVersion: jobContext.policyVersion }));
+      return store.enqueueJob({ ...jobContext, dedupeKey });
+    };
+    expect(first).toMatchObject({ status: "ok", decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 1, shouldEnqueueJob: true,
+      jobContext: { workspaceId: WS, outletId: WS, policyVersion: "policy-v1", jobType: "STOCK_CRITICAL",
+        payload: { itemId: "beans", requiredQty: 500 }, allowedActions: ["persist_finding"] } });
+    expect(first.jobContext).not.toHaveProperty("dedupeKey");
+    const original = await enqueue(first.jobContext!, "ep1");
+    expect(original).toMatchObject({ created: true, job: { dedupeKey: "STOCK_CRITICAL:beans:ep1:policy-v1" } });
+    expect(await enqueue(first.jobContext!, "ep1")).toMatchObject({ created: false, job: { jobId: original.job.jobId } });
+
+    const active = { ...opened, policyVersion: stockInput.policyVersion };
+    for (const episode of [opened, active]) {
+      expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [episode] })).toMatchObject({
+        decision: "DEDUPLICATED_OPEN_EPISODE", shouldEnqueueJob: false, activeEpisodeId: "ep1",
+      });
+    }
+
+    const updated = { ...stockInput, policyVersion: "policy-v2" };
+    const requeued = requireOk(evaluateStockTrigger({ ...updated, existingEpisodes: [active] }));
+    expect(requeued).toMatchObject({ decision: "REENQUEUE_FOR_POLICY_CHANGE", shouldEnqueueJob: true, activeEpisodeId: "ep1",
+      jobContext: { ...first.jobContext, policyVersion: "policy-v2" } });
+    expect(requeued.jobContext).not.toHaveProperty("dedupeKey");
+    const replacement = await enqueue(requeued.jobContext!, "ep1");
+    expect(replacement).toMatchObject({ created: true, job: { dedupeKey: "STOCK_CRITICAL:beans:ep1:policy-v2" } });
+    expect(await enqueue(requeued.jobContext!, "ep1")).toMatchObject({ created: false, job: { jobId: replacement.job.jobId } });
+
+    const current = { ...active, policyVersion: updated.policyVersion };
+    expect(evaluateStockTrigger({ ...updated, available: 500, existingEpisodes: [current] })).toMatchObject({
+      decision: "CLOSE_RECOVERED_EPISODE", shouldEnqueueJob: false, recoveredEpisodeId: "ep1", keepsExistingPhysicalCheckTasksOpen: true,
+    });
+    const recovered = { ...current, status: "CLOSED" as const, closedAt: "2026-12-24T01:00:00Z" };
+    const next = requireOk(evaluateStockTrigger({ ...updated, existingEpisodes: [recovered] }));
+    expect(next).toMatchObject({ decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 2 });
+    expect(await enqueue(next.jobContext!, "ep2")).toMatchObject({ created: true, job: { dedupeKey: "STOCK_CRITICAL:beans:ep2:policy-v2" } });
     expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [recovered] })).toMatchObject({ decision: "NO_TRIGGER" });
+  });
+
+  it("validates and trims the three components of a dispatcher stock key", () => {
+    const valid = { itemId: " beans ", episodeId: " ep1 ", policyVersion: " policy-v1 " };
+    expect(buildStockJobDedupeKey(valid)).toEqual({ status: "ok", dedupeKey: "STOCK_CRITICAL:beans:ep1:policy-v1" });
+    for (const input of [{ ...valid, itemId: "" }, { ...valid, episodeId: " " }, { ...valid, policyVersion: "\t" }, { ...valid, outletId: WS }]) {
+      expect(buildStockJobDedupeKey(input)).toMatchObject({ status: "invalid_input" });
+    }
+  });
+
+  it.each([
+    ["itemId", { itemId: "a:b", episodeId: "c", policyVersion: "policy-v1" }],
+    ["episodeId", { itemId: "a", episodeId: "b:c", policyVersion: "policy-v1" }],
+    ["policyVersion", { itemId: "a", episodeId: "b", policyVersion: "c:policy-v1" }],
+  ] as const)("rejects the stock dedupe key delimiter inside %s", (_field, input) => {
+    expect(buildStockJobDedupeKey(input)).toEqual({ status: "invalid_input", issues: [{ code: "INVALID_INPUT" }] });
   });
 
   it("requests a physical check for unknown stock and handles zero stock", () => {
@@ -98,26 +142,64 @@ describe("AT-19 stock trigger lifecycle", () => {
 });
 
 describe("AT-09/21 operational staff tasks", () => {
+  function physicalCheck(input: Parameters<typeof evaluateStaffCheckTaskRule>[0]) {
+    const result = evaluateStaffCheckTaskRule(input);
+    if (result.decision !== "CREATE_PHYSICAL_CHECK_TASK") throw new Error("Expected a physical check task");
+    return result;
+  }
+
   it.each(["STOCK_UNKNOWN", "STOCK_CRITICAL_OPENED", "PERISHABLE_EXCESS_CHECK"] as const)("creates deterministic safe physical checks for %s", reason => {
-    const result = evaluateStaffCheckTaskRule({ ...task, reason, episodeKey: "episode/very?long".repeat(20) });
-    expect(result).toMatchObject({ shouldCreateTask: true, assigneeId: "staff-ani", mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
+    const input = { ...task, reason, assigneeId: " staff-ani ", episodeKey: "episode/very?long".repeat(20) };
+    const result = physicalCheck(input);
+    expect(result).toMatchObject({ shouldCreateTask: true, assignmentMode: "ASSIGNED_MEMBER", assigneeId: "staff-ani",
+      completableBy: ["ASSIGNED_STAFF", "OWNER"], staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
     expect(result.taskId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(result).toEqual(evaluateStaffCheckTaskRule({ ...task, reason, episodeKey: "episode/very?long".repeat(20) }));
     expect(result.title).not.toMatch(/Rp|HPP|margin|supplier|\d/i);
     expect(assertStaffSafePayload(result)).toEqual({ safe: true });
   });
 
-  it("requires a named assignee and deduplicates matching open item or task IDs in one outlet", () => {
-    for (const assigneeId of [undefined, "", " "]) expect(evaluateStaffCheckTaskRule({ ...task, assigneeId })).toMatchObject({ decision: "MISSING_ASSIGNEE", shouldCreateTask: false });
-    const taskId = evaluateStaffCheckTaskRule(task).taskId!;
+  it.each([undefined, null, "", " "])("queues a staff-safe outlet check when the assignee is %s", assigneeId => {
+    const result = evaluateStaffCheckTaskRule({ ...task, assigneeId });
+    expect(result).toMatchObject({ decision: "CREATE_PHYSICAL_CHECK_TASK", shouldCreateTask: true, assignmentMode: "OUTLET_QUEUE",
+      assigneeId: null, completableBy: ["OUTLET_STAFF", "OWNER"], staysOpenOnStockRecovery: true,
+      mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
+    expect(assertStaffSafePayload(result)).toEqual({ safe: true });
+  });
+
+  it("deduplicates matching open item or task IDs in one outlet", () => {
+    const { taskId } = physicalCheck(task);
     for (const existing of [{ id: "other", itemId: "beans" }, { id: taskId }]) {
       expect(evaluateStaffCheckTaskRule({ ...task, existingOpenTasks: [{ ...existing, outletId: WS, status: "OPEN" }] })).toMatchObject({ decision: "DUPLICATE_OPEN_TASK", shouldCreateTask: false });
     }
     for (const existing of [{ id: taskId, outletId: "other", status: "OPEN" as const }, { id: taskId, outletId: WS, status: "DONE" as const }]) {
       expect(evaluateStaffCheckTaskRule({ ...task, existingOpenTasks: [existing] }).shouldCreateTask).toBe(true);
     }
-    expect(evaluateStaffCheckTaskRule({ ...task, episodeKey: "ep2" }).taskId).not.toBe(taskId);
+    expect(physicalCheck({ ...task, episodeKey: "ep2" }).taskId).not.toBe(taskId);
     expect(STAFF_TOOL_ALLOWLIST).toEqual(["get_staff_context", "get_menu_recipe", "get_operational_stock", "get_active_promotions", "get_my_tasks", "complete_staff_task"]);
+  });
+
+  it.each(["manual", "automatic"] as const)("keeps one open check per item when the %s check starts first", first => {
+    const store = createPromoArtifactStore();
+    const ops = createStaffOperationalTools(store, createKedaiKopiPagiFixture(), { ...scope, agentRole: "OPS" });
+    const manual = { taskId: "owner-check", title: "Periksa stok bahan", itemId: task.itemId };
+    const evaluate = () => evaluateStaffCheckTaskRule({
+      ...task, assigneeId: undefined, existingOpenTasks: store.state.tasks.map(({ id, outletId, itemId, status }) => ({ id, outletId, itemId, status })),
+    });
+
+    if (first === "manual") {
+      expect(ops.assignStaffTask(manual).status).toBe("ok");
+      expect(evaluate()).toMatchObject({ decision: "DUPLICATE_OPEN_TASK", shouldCreateTask: false });
+    } else {
+      const automatic = requireOk(evaluate());
+      if (automatic.decision !== "CREATE_PHYSICAL_CHECK_TASK") throw new Error("Expected automatic physical check");
+      expect(ops.assignStaffTask({ taskId: automatic.taskId, title: automatic.title, itemId: automatic.itemId }).status).toBe("ok");
+      expect(ops.assignStaffTask(manual)).toMatchObject({ status: "conflict", issues: [{ code: "OPEN_ITEM_TASK_EXISTS" }] });
+    }
+    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [opened] })).toMatchObject({
+      decision: "CLOSE_RECOVERED_EPISODE", keepsExistingPhysicalCheckTasksOpen: true,
+    });
+    expect(store.state.tasks).toMatchObject([{ itemId: task.itemId, status: "OPEN" }]);
   });
 
   it("deep-scans every owner financial field while allowing public sales prices", () => {
@@ -130,13 +212,53 @@ describe("AT-09/21 operational staff tasks", () => {
 });
 
 describe("AT-20 periodic reports and email", () => {
-  it("waits until 00:00 WIB for the daily period to close and builds a deduplicated job", async () => {
+  it("waits until 00:00 WIB and returns daily job context without a dispatcher key", () => {
     expect(evaluatePeriodicReportTrigger({ ...report, nowMs: report.nowMs - 60000 })).toMatchObject({ decision: "PERIOD_NOT_CLOSED", shouldEnqueueJob: false });
     const result = evaluatePeriodicReportTrigger(report);
-    expect(result).toMatchObject({ shouldEnqueueJob: true, periodEndExclusive: "2026-12-24", job: { dedupeKey: `DAILY_REPORT:${WS}:2026-12-23`, allowedActions: ["persist_report"] } });
+    expect(result).toMatchObject({ shouldEnqueueJob: true, periodEndExclusive: "2026-12-24", revision: 1,
+      jobContext: { workspaceId: WS, outletId: WS, policyVersion: "v1", jobType: "DAILY_REPORT", allowedActions: ["persist_report"],
+        payload: { periodStart: "2026-12-23", periodEndExclusive: "2026-12-24", revision: 1 } } });
+    expect(result.jobContext).not.toHaveProperty("dedupeKey");
+  });
+
+  it.each([
+    ["DAILY_REPORT", "2026-12-23", "2026-12-24"],
+    ["MONTHLY_REPORT", "2026-12-01", "2027-01-01"],
+  ] as const)("queues exactly one new %s revision from a POS void and deduplicates replay", async (jobType, periodStart, periodEndExclusive) => {
     const store = createFakeJobStore(() => 0);
-    expect((await store.enqueueJob(result.job!)).created).toBe(true);
-    expect((await store.enqueueJob(result.job!)).created).toBe(false);
+    const enqueue = (revision?: number) => {
+      const result = requireOk(evaluatePeriodicReportTrigger({
+        ...report, jobType, periodStart, revision, nowMs: Date.parse("2027-01-01T00:00:00Z"),
+      }));
+      expect(result).toMatchObject({ shouldEnqueueJob: true, periodEndExclusive, revision: revision ?? 1,
+        jobContext: { jobType, payload: { periodStart, periodEndExclusive, revision: revision ?? 1 } } });
+      expect(result.jobContext).not.toHaveProperty("dedupeKey");
+      const key = requireOk(buildReportJobDedupeKey({ jobType, periodStart, revision: result.revision }));
+      return store.enqueueJob({ ...result.jobContext!, dedupeKey: key.dedupeKey });
+    };
+    const initial = await enqueue();
+    expect(initial).toMatchObject({ created: true, job: { dedupeKey: `${jobType}:${periodStart}` } });
+    // Simulate the backend dispatcher delivering and replaying the same POS void revision.
+    const voidRevision = 2;
+    const corrected = await enqueue(voidRevision);
+    expect(corrected).toMatchObject({ created: true, job: { dedupeKey: `${jobType}:${periodStart}:r2` } });
+    expect(corrected.job.jobId).not.toBe(initial.job.jobId);
+    expect(await enqueue(voidRevision)).toMatchObject({ created: false, job: { jobId: corrected.job.jobId } });
+    expect((await store.claimJob())?.jobId).toBe(initial.job.jobId);
+    expect((await store.claimJob())?.jobId).toBe(corrected.job.jobId);
+    expect(await store.claimJob()).toBeNull();
+  });
+
+  it("validates report key inputs and defaults the revision to one", () => {
+    const valid = { jobType: "MONTHLY_REPORT", periodStart: "2024-02-01" } as const;
+    expect(buildReportJobDedupeKey(valid)).toEqual({ status: "ok", dedupeKey: "MONTHLY_REPORT:2024-02-01" });
+    for (const input of [{ ...valid, periodStart: "2024-02-29" }, { ...valid, periodStart: "2024-02-30" }, { ...valid, extra: true },
+      ...[0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1].map(revision => ({ ...valid, revision }))]) {
+      expect(buildReportJobDedupeKey(input)).toMatchObject({ status: "invalid_input" });
+    }
+    const unknownType = JSON.parse('{"jobType":"FORECAST_RISK","periodStart":"2024-02-01"}');
+    expect(buildReportJobDedupeKey(unknownType)).toMatchObject({ status: "invalid_input" });
+    expect(evaluatePeriodicReportTrigger({ ...report, revision: 0 })).toMatchObject({ status: "invalid_input", shouldEnqueueJob: false });
   });
 
   it("handles monthly/year/leap boundaries and respects the requested timezone", () => {

@@ -39,8 +39,21 @@ export function createKedaiKopiPagiFixture() {
 
 const stockTriggerSchema = z.strictObject({
   workspaceId: id, outletId: id, itemId: id, available: quantity.nullable(), threshold: z.number().finite().positive(), policyVersion: id,
-  existingEpisodes: z.array(z.strictObject({ episodeId: id, status: z.enum(["OPEN", "CLOSED"]), openedAt: z.iso.datetime({ offset: true }), closedAt: z.iso.datetime({ offset: true }).optional() })),
+  existingEpisodes: z.array(z.strictObject({
+    episodeId: id, status: z.enum(["OPEN", "CLOSED"]), policyVersion: id.optional(),
+    openedAt: z.iso.datetime({ offset: true }), closedAt: z.iso.datetime({ offset: true }).optional(),
+  })),
 });
+
+const keySegment = id.refine(value => !value.includes(":"));
+const stockJobKeySchema = z.strictObject({ itemId: keySegment, episodeId: keySegment, policyVersion: keySegment });
+export function buildStockJobDedupeKey(input: z.input<typeof stockJobKeySchema>) {
+  const parsed = stockJobKeySchema.safeParse(input);
+  if (!parsed.success) return invalid();
+  const { itemId, episodeId, policyVersion } = parsed.data;
+  return { status: "ok" as const, dedupeKey: `STOCK_CRITICAL:${itemId}:${episodeId}:${policyVersion}` };
+}
+
 export function evaluateStockTrigger(input: z.input<typeof stockTriggerSchema>) {
   const parsed = stockTriggerSchema.safeParse(input);
   if (!parsed.success) return invalid();
@@ -53,36 +66,46 @@ export function evaluateStockTrigger(input: z.input<typeof stockTriggerSchema>) 
     shouldEnqueueJob: false, requiresPhysicalCheckTask: true, canCreatePoDraft: false };
   const active = p.existingEpisodes.find(e => e.status === "OPEN");
   if (p.available < p.threshold) {
-    if (active) return { status: "ok" as const, decision: "DEDUPLICATED_OPEN_EPISODE" as const, shouldEnqueueJob: false, activeEpisodeId: active.episodeId };
+    const jobContext: Omit<EnqueueInput, "dedupeKey"> = {
+      workspaceId: p.workspaceId, outletId: p.outletId, policyVersion: p.policyVersion, jobType: "STOCK_CRITICAL",
+      allowedActions: ["persist_finding"], payload: { itemId: p.itemId, requiredQty: p.threshold },
+    };
+    if (active) {
+      if (active.policyVersion !== undefined && active.policyVersion !== p.policyVersion) {
+        return { status: "ok" as const, decision: "REENQUEUE_FOR_POLICY_CHANGE" as const, shouldEnqueueJob: true, activeEpisodeId: active.episodeId, jobContext };
+      }
+      return { status: "ok" as const, decision: "DEDUPLICATED_OPEN_EPISODE" as const, shouldEnqueueJob: false, activeEpisodeId: active.episodeId };
+    }
     const episodeSequence = p.existingEpisodes.filter(e => e.status === "CLOSED").length + 1;
-    const job: EnqueueInput = { workspaceId: p.workspaceId, outletId: p.outletId, policyVersion: p.policyVersion,
-      jobType: "STOCK_CRITICAL", dedupeKey: `STOCK_CRITICAL:${p.outletId}:${p.itemId}:ep${episodeSequence}`,
-      allowedActions: ["persist_finding"], payload: { itemId: p.itemId, requiredQty: p.threshold } };
-    return { status: "ok" as const, decision: "OPEN_EPISODE_AND_ENQUEUE" as const, shouldEnqueueJob: true, episodeSequence, job };
+    return { status: "ok" as const, decision: "OPEN_EPISODE_AND_ENQUEUE" as const, shouldEnqueueJob: true, episodeSequence, jobContext };
   }
   return active
-    ? { status: "ok" as const, decision: "CLOSE_RECOVERED_EPISODE" as const, shouldEnqueueJob: false, recoveredEpisodeId: active.episodeId }
+    ? { status: "ok" as const, decision: "CLOSE_RECOVERED_EPISODE" as const, shouldEnqueueJob: false, recoveredEpisodeId: active.episodeId,
+      keepsExistingPhysicalCheckTasksOpen: true }
     : { status: "ok" as const, decision: "NO_TRIGGER" as const, shouldEnqueueJob: false };
 }
 
 export const STAFF_TOOL_ALLOWLIST = ["get_staff_context", "get_menu_recipe", "get_operational_stock", "get_active_promotions", "get_my_tasks", "complete_staff_task"] as const;
 const staffCheckSchema = z.strictObject({
   outletId: id, itemId: id, itemName: id, reason: z.enum(["STOCK_CRITICAL_OPENED", "STOCK_UNKNOWN", "PERISHABLE_EXCESS_CHECK"]),
-  episodeKey: id, assigneeId: z.string().optional(),
+  episodeKey: id, assigneeId: z.string().nullable().optional(),
   existingOpenTasks: z.array(z.strictObject({ id, outletId: id, itemId: id.optional(), status: z.enum(["OPEN", "DONE"]) })),
 });
 export function evaluateStaffCheckTaskRule(input: z.input<typeof staffCheckSchema>) {
   const parsed = staffCheckSchema.safeParse(input);
   if (!parsed.success) return { ...invalid(), shouldCreateTask: false };
   const p = parsed.data;
-  if (!p.assigneeId?.trim()) return { status: "blocked" as const, decision: "MISSING_ASSIGNEE" as const, shouldCreateTask: false };
   const taskId = `task_${createHash("sha256").update(JSON.stringify([p.outletId, p.itemId, p.episodeKey])).digest("hex").slice(0, 48)}`;
   if (p.existingOpenTasks.some(t => t.outletId === p.outletId && t.status === "OPEN" && (t.itemId === p.itemId || t.id === taskId))) {
     return { status: "ok" as const, decision: "DUPLICATE_OPEN_TASK" as const, shouldCreateTask: false };
   }
   const title = p.reason === "PERISHABLE_EXCESS_CHECK" ? "Periksa kondisi dan penyimpanan bahan berlebih" : "Periksa dan catat stok bahan secara fisik";
+  const assigneeId = p.assigneeId?.trim() || null;
+  const assignment = assigneeId
+    ? { assignmentMode: "ASSIGNED_MEMBER" as const, assigneeId, completableBy: ["ASSIGNED_STAFF", "OWNER"] }
+    : { assignmentMode: "OUTLET_QUEUE" as const, assigneeId, completableBy: ["OUTLET_STAFF", "OWNER"] };
   return { status: "ok" as const, decision: "CREATE_PHYSICAL_CHECK_TASK" as const, shouldCreateTask: true,
-    taskId, assigneeId: p.assigneeId.trim(), itemId: p.itemId, title, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true };
+    taskId, ...assignment, itemId: p.itemId, title, staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true };
 }
 
 const financialKeys = new Set(["hppIdr", "unitCostIdr", "marginPct", "marginThresholdPct", "spendingLimitIdr", "pricePerPackIdr", "supplierQuotes", "actualCogsIdr", "actualGrossProfitIdr", "targetGrossProfitIdr", "costVariancePerUnitIdr", "quotes", "actualRevenueIdr", "targetRevenueIdr", "revenueIdr", "revenueVarianceIdr", "grossProfitIdr", "totalIdr", "planTotalIdr", "requestedTotalIdr", "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason"].map(key => key.toLowerCase()));
@@ -105,8 +128,20 @@ export function assertStaffSafePayload(value: unknown): { safe: true } | { safe:
   return leakedPaths.length ? { safe: false, leakedPaths } : { safe: true };
 }
 
-const reportTriggerSchema = z.strictObject({
-  workspaceId: id, outletId: id, jobType: z.enum(["DAILY_REPORT", "MONTHLY_REPORT"]), periodStart: date, policyVersion: id,
+const reportJobKeySchema = z.strictObject({
+  jobType: z.enum(["DAILY_REPORT", "MONTHLY_REPORT"]), periodStart: date, revision: positiveInt.default(1),
+});
+const isReportPeriodStart = (p: z.infer<typeof reportJobKeySchema>) => p.jobType === "DAILY_REPORT" || p.periodStart.endsWith("-01");
+
+export function buildReportJobDedupeKey(input: z.input<typeof reportJobKeySchema>) {
+  const parsed = reportJobKeySchema.safeParse(input);
+  if (!parsed.success || !isReportPeriodStart(parsed.data)) return invalid();
+  const { jobType, periodStart, revision } = parsed.data;
+  return { status: "ok" as const, dedupeKey: `${jobType}:${periodStart}${revision > 1 ? `:r${revision}` : ""}` };
+}
+
+const reportTriggerSchema = reportJobKeySchema.extend({
+  workspaceId: id, outletId: id, policyVersion: id,
   nowMs: z.number().int().safe().refine(n => Number.isFinite(new Date(n).getTime())), timezone: id.default("Asia/Jakarta"),
 });
 export function evaluatePeriodicReportTrigger(input: z.input<typeof reportTriggerSchema>) {
@@ -119,16 +154,18 @@ export function evaluatePeriodicReportTrigger(input: z.input<typeof reportTrigge
     const part = (type: string) => parts.find(p => p.type === type)!.value;
     localToday = `${part("year")}-${part("month")}-${part("day")}`;
   } catch { return { ...invalid(), shouldEnqueueJob: false }; }
-  if (p.jobType === "MONTHLY_REPORT" && !p.periodStart.endsWith("-01")) return { ...invalid(), shouldEnqueueJob: false };
+  if (!isReportPeriodStart(p)) return { ...invalid(), shouldEnqueueJob: false };
   const end = new Date(`${p.periodStart}T00:00:00Z`);
   if (p.jobType === "DAILY_REPORT") end.setUTCDate(end.getUTCDate() + 1);
   else end.setUTCMonth(end.getUTCMonth() + 1);
   const periodEndExclusive = end.toISOString().slice(0, 10);
   if (!date.safeParse(periodEndExclusive).success) return { ...invalid(), shouldEnqueueJob: false };
   if (periodEndExclusive > localToday) return { status: "blocked" as const, decision: "PERIOD_NOT_CLOSED" as const, shouldEnqueueJob: false, periodEndExclusive };
-  const job: EnqueueInput = { workspaceId: p.workspaceId, outletId: p.outletId, policyVersion: p.policyVersion, jobType: p.jobType,
-    dedupeKey: `${p.jobType}:${p.outletId}:${p.periodStart}`, allowedActions: ["persist_report"], payload: { periodStart: p.periodStart, periodEndExclusive } };
-  return { status: "ok" as const, shouldEnqueueJob: true, periodEndExclusive, job };
+  const jobContext: Omit<EnqueueInput, "dedupeKey"> = {
+    workspaceId: p.workspaceId, outletId: p.outletId, policyVersion: p.policyVersion, jobType: p.jobType,
+    allowedActions: ["persist_report"], payload: { periodStart: p.periodStart, periodEndExclusive, revision: p.revision },
+  };
+  return { status: "ok" as const, shouldEnqueueJob: true, periodEndExclusive, revision: p.revision, jobContext };
 }
 
 const emailGateSchema = z.strictObject({ ownerApproved: z.boolean(), scheduleActive: z.boolean(), optIn: z.boolean(), recipientVerified: z.boolean(), email: z.string() });

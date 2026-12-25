@@ -73,17 +73,19 @@ export type CampaignEvaluationRecord = CampaignEvaluation & {
   sourceKind: "POS" | "MANUAL"; recommendation: string; payloadHash: string; createdAt: string;
 };
 export type StaffTask = {
-  id: string; workspaceId: string; outletId: string; assigneeId: string; title: string; itemId?: string;
-  status: "OPEN" | "DONE"; createdAt: string; completedBy?: string; completedAt?: string; observedNote?: string;
+  id: string; workspaceId: string; outletId: string; assigneeId?: string; title: string; itemId?: string;
+  status: "OPEN" | "DONE"; version: number; createdAt: string; completedBy?: string; completedAt?: string; observedNote?: string;
   observedStockQty?: number; completionKey?: string; completionHash?: string;
 };
 
 type ArtifactState = { poDrafts: PoDraftRecord[]; posters: PosterRecord[]; evaluations: CampaignEvaluationRecord[]; tasks: StaffTask[] };
+type ArtifactSnapshot = Omit<ArtifactState, "tasks"> & { tasks: (Omit<StaffTask, "version"> & { version?: number })[] };
 
 // ponytail: in-memory JSON state, persisted via serialize(); move to Postgres rows when the DB layer lands.
-export function createPromoArtifactStore(initialSnapshot?: string | ArtifactState) {
-  const raw = typeof initialSnapshot === "string" ? JSON.parse(initialSnapshot) as ArtifactState : initialSnapshot;
-  const state: ArtifactState = raw ? clone(raw) : { poDrafts: [], posters: [], evaluations: [], tasks: [] };
+export function createPromoArtifactStore(initialSnapshot?: string | ArtifactSnapshot) {
+  const raw = typeof initialSnapshot === "string" ? JSON.parse(initialSnapshot) as ArtifactSnapshot : initialSnapshot;
+  const snapshot = raw ? clone(raw) : { poDrafts: [], posters: [], evaluations: [], tasks: [] };
+  const state: ArtifactState = { ...snapshot, tasks: snapshot.tasks.map(task => ({ ...task, version: task.version ?? 1 })) };
   const inScope = (scope: { workspaceId: string; outletId: string }) => (r: { workspaceId: string; outletId: string }) =>
     r.workspaceId === scope.workspaceId && r.outletId === scope.outletId;
   return { state, inScope, serialize: () => JSON.stringify(state) };
@@ -480,9 +482,10 @@ export function evaluatePromoCampaign(
 // AT-21: staff operational tools
 // ---------------------------------------------------------------------------
 
-const taskInputSchema = z.strictObject({ taskId: id, assigneeId: id, title: z.string().min(1).max(200), itemId: id.optional() });
+const taskInputSchema = z.strictObject({ taskId: id, assigneeId: id.optional(), title: z.string().min(1).max(200), itemId: id.optional() });
 const completeInputSchema = z.strictObject({
   taskId: id, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional(), idempotencyKey,
+  expectedVersion: z.number().int().positive().safe().optional(),
 });
 
 export type ActivePromotion = { offerId: string; offerName: string; priceIdr: number; headline: string; promoPeriod: string; posterStatus: "ACTIVE" };
@@ -502,7 +505,7 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
   const denied = "fx" in auth ? null : auth;
   const clock = opts.now ?? (() => new Date());
   const now = () => clock().toISOString();
-  const visibleTask = (t: StaffTask) => store.inScope(scope)(t) && (scope.actorRole === "OWNER" || t.assigneeId === scope.actorId);
+  const visibleTask = (t: StaffTask) => store.inScope(scope)(t) && (scope.actorRole === "OWNER" || !t.assigneeId || t.assigneeId === scope.actorId);
 
   return {
     getActivePromotions(): ServiceEnvelope<ActivePromotion[]> {
@@ -520,22 +523,26 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
       return { status: "ok", data: store.state.tasks.filter(visibleTask).map(t => clone(t)) };
     },
 
-    /** Ops (owner OPS/HQ) assigns a check task to a staff member in this outlet. */
+    /** An owner queues a check in this outlet or assigns it to a staff member. */
     assignStaffTask(input: z.input<typeof taskInputSchema>): ServiceEnvelope<{ task: StaffTask; idempotentReplay: boolean }> {
       if (denied) return denied;
       if (scope.actorRole !== "OWNER") return fail("forbidden", "FORBIDDEN_AGENT");
       const parsed = taskInputSchema.safeParse(input);
       if (!parsed.success) return { status: "invalid_input", issues: zodIssues(parsed.error) };
       const p = parsed.data;
-      if (p.itemId && !(auth as { fx: ScopedFixture }).fx.workspace.items.some(i => i.id === p.itemId)) return fail("not_found", "ITEM_NOT_FOUND");
       // Task ids are unique per (workspace, outlet); another tenant's id is invisible here.
       const existing = store.state.tasks.find(t => store.inScope(scope)(t) && t.id === p.taskId);
       if (existing) {
-        const same = existing.assigneeId === p.assigneeId && existing.title === p.title && existing.itemId === p.itemId;
+        const same = (existing.assigneeId ?? undefined) === p.assigneeId && existing.title === p.title && existing.itemId === p.itemId;
         return same ? { status: "ok", data: { task: clone(existing), idempotentReplay: true } } : fail("conflict", "TASK_ID_CONFLICT");
       }
-      const task: StaffTask = { id: p.taskId, workspaceId: scope.workspaceId, outletId: scope.outletId, assigneeId: p.assigneeId, title: p.title,
-        ...(p.itemId ? { itemId: p.itemId } : {}), status: "OPEN", createdAt: now() };
+      if (p.itemId && !(auth as { fx: ScopedFixture }).fx.workspace.items.some(i => i.id === p.itemId)) return fail("not_found", "ITEM_NOT_FOUND");
+      if (p.itemId && store.state.tasks.some(t => store.inScope(scope)(t) && t.status === "OPEN" && t.itemId === p.itemId)) {
+        return fail("conflict", "OPEN_ITEM_TASK_EXISTS");
+      }
+      const task: StaffTask = { id: p.taskId, workspaceId: scope.workspaceId, outletId: scope.outletId, title: p.title,
+        ...(p.assigneeId ? { assigneeId: p.assigneeId } : {}), ...(p.itemId ? { itemId: p.itemId } : {}),
+        status: "OPEN", version: 1, createdAt: now() };
       store.state.tasks.push(task);
       return { status: "ok", data: { task: clone(task), idempotentReplay: false } };
     },
@@ -546,18 +553,21 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
       const parsed = completeInputSchema.safeParse(input);
       if (!parsed.success) return { status: "invalid_input", issues: zodIssues(parsed.error) };
       const p = parsed.data;
+      const actorIdentifier = scope.actorId ?? scope.agentRole;
       const task = store.state.tasks.find(t => store.inScope(scope)(t) && t.id === p.taskId);
       // Other outlets' and other staff members' tasks are indistinguishable from missing ones.
       if (!task || !visibleTask(task)) return fail("not_found", "TASK_NOT_FOUND");
-      if (task.assigneeId !== scope.actorId) return fail("forbidden", "NOT_TASK_ASSIGNEE");
+      if (task.assigneeId && scope.actorRole !== "OWNER" && task.assigneeId !== scope.actorId) return fail("forbidden", "NOT_TASK_ASSIGNEE");
       const completionHash = hashJson(p);
+      const currentVersion = task.version ?? 1;
       if (task.status === "DONE") {
-        return task.completionKey === p.idempotencyKey && task.completionHash === completionHash
+        return task.completionKey === p.idempotencyKey && task.completionHash === completionHash && task.completedBy === actorIdentifier
           ? { status: "ok", data: { task: clone(task), idempotentReplay: true, stockMutated: false } }
           : fail("conflict", "TASK_ALREADY_COMPLETED");
       }
+      if (p.expectedVersion !== undefined && p.expectedVersion !== currentVersion) return fail("conflict", "VERSION_CONFLICT");
       Object.assign(task, {
-        status: "DONE", completedBy: scope.actorId, completedAt: now(), observedNote: p.observedNote,
+        status: "DONE", version: currentVersion + 1, completedBy: actorIdentifier, completedAt: now(), observedNote: p.observedNote,
         ...(p.observedStockQty !== undefined ? { observedStockQty: p.observedStockQty } : {}),
         completionKey: p.idempotencyKey, completionHash,
       });

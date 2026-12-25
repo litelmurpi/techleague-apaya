@@ -279,6 +279,77 @@ describe("AT-21 staff operational tools", () => {
     expect(createStaffOperationalTools(store, fixture(), owner("FINANCE")).getMyTasks().status).toBe("forbidden");
     expect(createStaffOperationalTools(store, fixture(), { ...staff(), actorId: undefined }).getMyTasks().status).toBe("forbidden");
   });
+
+  it("shows an unassigned check to staff in the same outlet and records exactly one completion", async () => {
+    const store = createPromoArtifactStore();
+    const fx = fixture();
+    const before = structuredClone(fx);
+    const ops = createStaffOperationalTools(store, fx, owner("OPS"), { now });
+    const ani = createStaffOperationalTools(store, fx, staff(), { now });
+    const budi = createStaffOperationalTools(store, fx, staff("staff-budi"), { now });
+    const otherFx = { ...fx, workspace: { ...fx.workspace, outletId: "outlet-lain" } };
+    const other = createStaffOperationalTools(store, otherFx, staff("staff-ani", "outlet-lain"), { now });
+    const task = { taskId: "outlet-check", title: "Cek stok susu oat", itemId: "oat" };
+    const input = { taskId: task.taskId, idempotencyKey: "complete-outlet-check", expectedVersion: 1, observedNote: "Ada 4 botol", observedStockQty: 4000 };
+
+    const assigned = ops.assignStaffTask(task);
+    expect(assigned).toMatchObject({ status: "ok", data: { task: { id: task.taskId, status: "OPEN", version: 1 }, idempotentReplay: false } });
+    expect(assigned.data?.task).not.toHaveProperty("assigneeId");
+    for (const tools of [ani, budi, ops]) expect(tools.getMyTasks().data).toEqual([assigned.data?.task]);
+    expect(other.getMyTasks().data).toEqual([]);
+    expect(other.completeStaffTask(input)).toMatchObject({ status: "not_found", issues: [{ code: "TASK_NOT_FOUND" }] });
+
+    expect(budi.completeStaffTask({ ...input, expectedVersion: 2 })).toMatchObject({ status: "conflict", issues: [{ code: "VERSION_CONFLICT" }] });
+    expect(store.state.tasks).toMatchObject([{ status: "OPEN", version: 1 }]);
+    const [completed, competing] = await Promise.all([
+      Promise.resolve().then(() => budi.completeStaffTask(input)),
+      Promise.resolve().then(() => ani.completeStaffTask(input)),
+    ]);
+    expect(completed).toMatchObject({ status: "ok", data: { idempotentReplay: false, stockMutated: false,
+      task: { status: "DONE", version: 2, completedBy: "staff-budi", completedAt: now().toISOString(), observedNote: input.observedNote, observedStockQty: 4000 } } });
+    expect(competing).toMatchObject({ status: "conflict", issues: [{ code: "TASK_ALREADY_COMPLETED" }] });
+    expect(budi.completeStaffTask(input)).toEqual({ status: "ok", data: { ...completed.data, idempotentReplay: true } });
+    for (const changed of [{ ...input, idempotencyKey: "changed-key" }, { ...input, observedNote: "Ada 3 botol" }]) {
+      expect(budi.completeStaffTask(changed)).toMatchObject({ status: "conflict", issues: [{ code: "TASK_ALREADY_COMPLETED" }] });
+    }
+    expect(store.state.tasks).toEqual([completed.data?.task]);
+    expect(fx).toEqual(before);
+    const restored = createPromoArtifactStore(store.serialize());
+    const replay = createStaffOperationalTools(restored, fx, staff("staff-budi")).completeStaffTask(input);
+    expect(replay).toMatchObject({ status: "ok", data: { idempotentReplay: true, task: { version: 2, completedBy: "staff-budi" } } });
+  });
+
+  it.each(["OPS", "HQ"] as const)("lets owner %s complete checks and reopen the item under a new task ID", role => {
+    const store = createPromoArtifactStore();
+    const fx = fixture();
+    const ops = createStaffOperationalTools(store, fx, owner(role), { now });
+    const otherFx = { ...fx, workspace: { ...fx.workspace, outletId: "outlet-lain" } };
+    const other = createStaffOperationalTools(store, otherFx, owner(role, "outlet-lain"), { now });
+    const task = { taskId: "outlet-check", title: "Cek stok susu oat", itemId: "oat" };
+    const followup = { ...task, taskId: "followup-check", assigneeId: "staff-ani" };
+    const complete = { taskId: task.taskId, idempotencyKey: "complete-outlet-check", observedNote: "Sudah dicek", expectedVersion: 1 };
+
+    expect(ops.assignStaffTask(task).status).toBe("ok");
+    expect(ops.assignStaffTask(task)).toMatchObject({ status: "ok", data: { idempotentReplay: true } });
+    expect(ops.assignStaffTask({ ...task, assigneeId: "staff-ani" })).toMatchObject({ status: "conflict", issues: [{ code: "TASK_ID_CONFLICT" }] });
+    expect(ops.assignStaffTask({ ...task, itemId: "unknown" })).toMatchObject({ status: "conflict", issues: [{ code: "TASK_ID_CONFLICT" }] });
+    expect(other.assignStaffTask(task)).toMatchObject({ status: "ok", data: { idempotentReplay: false } });
+    expect(ops.assignStaffTask(followup)).toMatchObject({ status: "conflict", issues: [{ code: "OPEN_ITEM_TASK_EXISTS" }] });
+    expect(ops.completeStaffTask(complete)).toMatchObject({ status: "ok", data: { stockMutated: false, task: { version: 2, completedBy: "owner-1" } } });
+    expect(ops.assignStaffTask(followup)).toMatchObject({ status: "ok", data: { task: { status: "OPEN", version: 1, assigneeId: "staff-ani" } } });
+    expect(ops.completeStaffTask({ ...complete, taskId: followup.taskId })).toMatchObject({
+      status: "ok", data: { stockMutated: false, task: { version: 2, completedBy: "owner-1" } },
+    });
+  });
+
+  it("loads legacy tasks at version one and completes them at version two", () => {
+    const legacyTask = { id: "legacy-check", workspaceId: WS, outletId: OUT, title: "Cek stok", assigneeId: "staff-ani", status: "OPEN", createdAt: now().toISOString() };
+    const store = createPromoArtifactStore(JSON.stringify({ poDrafts: [], posters: [], evaluations: [], tasks: [legacyTask] }));
+    const tools = createStaffOperationalTools(store, fixture(), staff(), { now });
+    expect(tools.getMyTasks().data).toEqual([{ ...legacyTask, version: 1 }]);
+    expect(tools.completeStaffTask({ taskId: legacyTask.id, expectedVersion: 1, observedNote: "Sudah dicek", idempotencyKey: "complete-legacy" }))
+      .toMatchObject({ status: "ok", data: { task: { status: "DONE", version: 2, completedBy: "staff-ani" } } });
+  });
 });
 
 describe("AT-05 procurement metadata and budget trade-offs", () => {
@@ -433,15 +504,22 @@ describe("AT-08 replay and terminal stale regressions", () => {
     expect(store.state.poDrafts).toHaveLength(2);
   });
 
-  it.each(["freshness", "replay"] as const)("expires exactly at the 24-hour boundary via %s", route => {
-    const { store, fx, draft } = seeded();
-    const check = (at: number) => route === "freshness"
-      ? evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now: () => new Date(at) })
-      : prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now: () => new Date(at) });
-    const expiry = Date.parse(draft.expiresAt);
-    expect(check(expiry - 1).status).toBe("ok");
-    expect(check(expiry)).toMatchObject({ status: "stale", data: { draft: { status: "STALE" } }, issues: [{ code: "DRAFT_EXPIRED" }] });
-    expect(store.state.poDrafts[0].status).toBe("STALE");
+  describe.each(["freshness", "replay"] as const)("TTL via %s", route => {
+    it.each([
+      [-1, "ok", "PENDING_OWNER_APPROVAL", undefined],
+      [0, "stale", "STALE", [{ code: "DRAFT_EXPIRED" }]],
+      [1, "stale", "STALE", [{ code: "DRAFT_EXPIRED" }]],
+    ] as const)("checks a fresh draft at expiresAt %+i ms", (offset, status, draftStatus, issues) => {
+      const { store, fx, draft } = seeded();
+      const opts = { now: () => new Date(Date.parse(draft.expiresAt) + offset) };
+      const result = route === "freshness"
+        ? evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, opts)
+        : prepareProcurementDraft(store, fx, owner("OPS"), poInput(), opts);
+      expect(result).toMatchObject({ status, data: { draft: { id: draft.id, status: draftStatus, poApproved: false },
+        ...(route === "freshness" ? { expired: offset >= 0, sourceChanged: false } : { idempotentReplay: true }) } });
+      expect(result.issues).toEqual(issues);
+      expect(createPromoArtifactStore(store.serialize()).state.poDrafts).toMatchObject([{ id: draft.id, status: draftStatus, poApproved: false }]);
+    });
   });
 
   it("reports both source change and expiry on replay while preserving payload conflicts", () => {
