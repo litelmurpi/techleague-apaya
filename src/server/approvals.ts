@@ -52,7 +52,7 @@ function stalenessOf(
   now: Date
 ): string[] {
   const diff: string[] = [];
-  if (now.getTime() > draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
+  if (now.getTime() >= draft.expiresAt.getTime()) diff.push("Draf kedaluwarsa");
   const offer = plan?.offerId ? data.offers.find((o) => o.id === plan.offerId) : undefined;
   if (!plan || !offer) return [...diff, "Paket tidak ada lagi di katalog"];
   const current = buildSourceSnapshot(offer, data.items, data.quotes, effectivePolicy(data, plan.budgetIdr));
