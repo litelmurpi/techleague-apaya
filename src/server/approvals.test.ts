@@ -11,6 +11,7 @@ import {
   promoArtifacts,
   promoPlans,
   purchaseOrders,
+  supplierQuotes,
 } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, listAudit, listDrafts, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
@@ -376,6 +377,25 @@ describe("reject and revise (AT-07, AT-14)", () => {
     expect(oldPlan.status).toBe("SUPERSEDED");
     expect(await countPos(s.owner.outletId)).toBe(0);
     await expectApiError(approveDraft(db, s.owner, old.id, { idempotencyKey: "k", version: 1 }, NOW), 409, "INVALID_STATE");
+  });
+
+  it("refuses a supplier choice that is inactive, for another item or from another outlet, and keeps the draft", async () => {
+    const s = await scenario();
+    const other = await scenario();
+    const plan = await wisudaPlan(s);
+    const [draft] = await listDrafts(db, s.owner);
+    const oat = s.itemId("Susu Oat");
+    const alt = plan.stock.drafts[0].items[0].alternatives[0].quoteId;
+    const [foreign] = await db.select().from(supplierQuotes).where(eq(supplierQuotes.inventoryItemId, other.itemId("Susu Oat")));
+    const revise = (supplierOverrides: Record<string, string>) => reviseDraft(db, s.owner, draft.id, { supplierOverrides }, NOW);
+
+    await expectApiError(revise({ [s.itemId("Cup & Kemasan Paket")]: alt }), 400, "INVALID_INPUT");
+    await expectApiError(revise({ [oat]: foreign.id }), 400, "INVALID_INPUT");
+    await db.update(supplierQuotes).set({ isActive: false }).where(eq(supplierQuotes.id, alt));
+    await expectApiError(revise({ [oat]: alt }), 400, "INVALID_INPUT");
+
+    const after = await listDrafts(db, s.owner);
+    expect(after.map((d) => [d.id, d.status])).toEqual([[draft.id, "PENDING"]]);
   });
 
   it("AT-14: revising the price marks the old poster OUTDATED", async () => {
