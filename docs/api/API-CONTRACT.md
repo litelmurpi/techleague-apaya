@@ -383,7 +383,7 @@ Status: **In review** ([PR #22](https://github.com/litelmurpi/techleague-apaya/p
 
 ### 2.18. Implemented by Sandy (26 Des 2026): receiving goods of a PO
 
-Status: **Local** on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/pos`. No migration.
+Status: **In review** ([PR #23](https://github.com/litelmurpi/techleague-apaya/pull/23)) on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/pos`. No migration.
 
 - **`GET /api/inventory/receipts` (new, proposed):** the POs of the outlet that still wait for goods, oldest first: `{poRef, poNumber, orderedAt, lines: [{itemId, name, unit, ordered, received, remaining}]}`. An order leaves the list when every line is complete.
 - **Roles:** OWNER and STAFF, because both may receive goods (§2.3). No price or total for either; `supplierName` is added for OWNER only. `GET /api/purchase-orders` stays OWNER only.
