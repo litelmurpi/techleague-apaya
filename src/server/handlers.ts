@@ -1,0 +1,218 @@
+import { eq } from "drizzle-orm";
+import { isPresetKey } from "@/db/presets";
+import { getDb } from "@/db";
+import { outlets, workspaces } from "@/db/schema";
+import type { Database } from "@/db/types";
+import { getSalesAnalytics } from "./analytics";
+import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
+import { login } from "./auth";
+import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { ApiError } from "./errors";
+import { recordEvaluation } from "./evaluations";
+import { runHqChat } from "./hq-chat";
+import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
+import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
+import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
+import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
+
+type Ctx = { id: string };
+type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
+
+/** List envelope from docs/api. Lists are short enough to return whole, so there is no next page yet. */
+const page = <T,>(items: T[]) => ({ items, nextCursor: null });
+
+/** Public shape of "who am I". STAFF never receives margin or spending policy. */
+async function describeSession(db: Database, actor: ActorScope) {
+  const [row] = await db
+    .select({ outlet: outlets, workspace: workspaces })
+    .from(outlets)
+    .innerJoin(workspaces, eq(workspaces.id, outlets.workspaceId))
+    .where(eq(outlets.id, actor.outletId));
+  const isOwner = actor.role === "OWNER";
+  return {
+    actor: { userId: actor.userId, role: actor.role, workspaceId: actor.workspaceId, outletId: actor.outletId },
+    isDemo: actor.isDemo,
+    workspace: { name: row.workspace.name, presetKey: row.workspace.presetKey, expiresAt: row.workspace.expiresAt?.toISOString() ?? null },
+    outlet: {
+      id: row.outlet.id,
+      name: row.outlet.name,
+      businessType: row.outlet.businessType,
+      timezone: row.outlet.timezone,
+      ...(isOwner
+        ? { marginThresholdPct: Number(row.outlet.marginThresholdPct), spendingLimitIdr: row.outlet.spendingLimitIdr }
+        : {}),
+    },
+  };
+}
+
+/**
+ * HTTP adapters over the transactional services. All the rules (role, outlet scope, staleness, idempotency)
+ * live in the services; this layer only parses input, sets the cookie and wraps responses in the contract envelope.
+ */
+export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
+  const route =
+    (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
+    async (request, ctx) => {
+      const rid = requestId(request);
+      try {
+        if (opts.write) assertSameOrigin(request);
+        return await fn({ request, db: await getDatabase(), rid, ctx });
+      } catch (error) {
+        return fail(error, rid);
+      }
+    };
+
+  /** Runs `fn` as the authenticated caller. */
+  const authed =
+    (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; actor: ActorScope; ctx?: Ctx }) => Promise<Response>) =>
+    route(opts, async (c) => fn({ ...c, actor: await resolveActor(c.db, c.request) }));
+
+  const withSession = async (db: Database, issued: IssuedSession, rid: string) =>
+    ok(await describeSession(db, issued.actor), rid, { headers: { "set-cookie": sessionCookieHeader(issued.token) } });
+
+  return {
+    sessionGet: authed({ write: false }, async ({ db, rid, actor }) => ok(await describeSession(db, actor), rid)),
+
+    demoCreate: route({ write: true }, async ({ request, db, rid }) => {
+      const body = await readJson(request);
+      const presetKey = body.presetKey ?? "kedai-kopi-senja";
+      if (!isPresetKey(presetKey)) {
+        throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
+      }
+      return withSession(db, await createDemoSession(db, presetKey), rid);
+    }),
+
+    demoReset: authed({ write: true }, async ({ db, rid, actor }) => withSession(db, await resetDemo(db, actor), rid)),
+
+    demoRole: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { role } = await readJson(request);
+      if (role !== "OWNER" && role !== "STAFF") {
+        throw new ApiError(400, "INVALID_INPUT", "Peran harus OWNER atau STAFF.", { fieldErrors: { role: "OWNER atau STAFF." } });
+      }
+      return withSession(db, await switchDemoRole(db, actor, role), rid);
+    }),
+
+    authLogin: route({ write: true }, async ({ request, db, rid }) => {
+      const body = await readJson(request);
+      if (typeof body.email !== "string" || typeof body.password !== "string") {
+        throw new ApiError(400, "INVALID_INPUT", "Email dan kata sandi wajib diisi.");
+      }
+      const outletId = typeof body.outletId === "string" ? body.outletId : undefined;
+      return withSession(db, await login(db, { email: body.email, password: body.password, outletId }), rid);
+    }),
+
+    authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
+
+    planCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { offerId, targetQty, priceIdr } = body;
+      return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+
+    plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
+
+    hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { clientMessageId, route, message, action } = await readJson(request);
+      return ok(await runHqChat(db, actor, { clientMessageId, route, message, action }), rid);
+    }),
+
+    draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const status = new URL(request.url).searchParams.get("status") ?? undefined;
+      return ok(page(await listDrafts(db, actor, { status })), rid);
+    }),
+
+    purchaseOrdersList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPurchaseOrders(db, actor)), rid)),
+
+    auditList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const query = new URL(request.url).searchParams;
+      const limit = Number(query.get("limit") ?? 100);
+      return ok(await listAudit(db, actor, { limit: Number.isFinite(limit) ? limit : 100, cursor: query.get("cursor") ?? undefined }), rid);
+    }),
+
+    analyticsGet: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const params = new URL(request.url).searchParams;
+      return ok(await getSalesAnalytics(db, actor, { from: params.get("from") ?? undefined, to: params.get("to") ?? undefined }), rid);
+    }),
+
+    draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { replayed, po } = await approveDraft(db, actor, ctx!.id, { idempotencyKey: idempotencyKeyOf(request, body), version: body.version });
+      return ok({ ...po, replayed }, rid);
+    }),
+
+    draftReject: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      return ok(await rejectDraft(db, actor, ctx!.id, { reason: body.reason, version: body.version }), rid);
+    }),
+
+    draftRevise: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { priceIdr, targetQty, supplierOverrides } = body;
+      return ok(await reviseDraft(db, actor, ctx!.id, { priceIdr, targetQty, supplierOverrides }), rid);
+    }),
+
+    planEvaluation: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { replayed, evaluation } = await recordEvaluation(db, actor, ctx!.id, {
+        actualUnitsSold: body.actualUnitsSold,
+        idempotencyKey: idempotencyKeyOf(request, body),
+        notes: body.notes,
+      });
+      return ok({ ...evaluation, replayed }, rid);
+    }),
+
+    catalogList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listCatalog(db, actor), rid)),
+
+    promosList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listPromos(db, actor), rid)),
+
+    salesList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const limit = Number(new URL(request.url).searchParams.get("limit") ?? 50);
+      return ok(await listSales(db, actor, Number.isFinite(limit) ? limit : 50), rid);
+    }),
+
+    saleCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { replayed, receipt } = await createSale(db, actor, {
+        cart: body.cart,
+        promoRef: body.promoRef,
+        idempotencyKey: idempotencyKeyOf(request, body),
+      });
+      return ok({ ...receipt, replayed }, rid, { status: 201 });
+    }),
+
+    saleVoid: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      const { replayed, receipt } = await voidSale(db, actor, ctx!.id, {
+        reason: body.reason,
+        version: body.version,
+        idempotencyKey: idempotencyKeyOf(request, body),
+      });
+      return ok({ ...receipt, replayed }, rid);
+    }),
+
+    inventoryList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listInventory(db, actor), rid)),
+
+    movementsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
+      const query = new URL(request.url).searchParams;
+      const limit = Number(query.get("limit") ?? 50);
+      return ok(
+        await listMovements(db, actor, { itemId: query.get("itemId") ?? undefined, limit: Number.isFinite(limit) ? limit : 50 }),
+        rid
+      );
+    }),
+
+    stockReceive: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { items, reason, poRef } = body;
+      return ok(await receiveStock(db, actor, { items, reason, poRef, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+
+    stockAdjust: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      const { items, reason } = body;
+      return ok(await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+  };
+}
+
+export const handlers = createHandlers();

@@ -1,8 +1,9 @@
 "use client";
 
-// Chat HQ: a full-screen agent workspace (rail, thread list, thread pane) over the real
-// workspace store. Threads are the routing targets; every reply comes from runHq /
-// runPlanFromChat, and draft actions reuse DraftCard (the same actions as Persetujuan).
+// Chat HQ: a full-screen agent workspace (rail, thread list, thread pane). Threads are the routing targets.
+// Replies come from the server (POST /api/plans/chat), which stores a viable plan as PO drafts, so the draft
+// cards here are the ones in Persetujuan. A usaha without a server session of its own falls back to the
+// browser simulation (runHq / runPlanFromChat).
 import Link from "next/link";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -35,22 +36,31 @@ import {
 } from "lucide-react";
 import { formatPct, formatQty, formatRupiah } from "@/lib/umkm-engine";
 import {
+  priceChoiceText,
   quickPrompts,
   runHq,
   runPlanFromChat,
   type AgentKey,
   type Card,
   type ChatMessage,
+  type OpenPlan,
+  type PromoPlan,
   type Route,
   type Workspace,
 } from "@/lib/workspace-model";
+import { ApiFailure, api } from "@/lib/api";
+import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
+import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
+import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
-import { DraftCard } from "./draft-card";
+import { resetDemoSession } from "@/lib/demo-reset";
+import { PoDraftCard } from "./po-draft-card";
 import { PosterSvg } from "./poster";
+import { messageOf } from "./server-data";
 import { NoticeBar } from "./shell";
 import { ThemeToggle } from "./theme-toggle";
 import { Btn, Meter, StatusBadge, cx, numCls, tdCls, thCls, useWorkspace } from "./ui";
-import { AGENT_NAME, STEP_STATUS, THREADS, dayStamp, draftsForCard, pendingDraftCount, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ThreadDef } from "./hq-chat-model";
+import { AGENT_NAME, STEP_STATUS, THREADS, dayStamp, draftsForCard, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ChatView, type ThreadDef } from "./hq-chat-model";
 import "./hq-chat.css";
 
 const STEP_MS = 420;
@@ -65,8 +75,11 @@ function Avatar({ agent, size = 36 }: { agent: AgentKey; size?: number }) {
   );
 }
 
-/** A reply being revealed step by step. Nothing is committed to the store until it finishes. */
-type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: () => void; restore: string | null };
+/** A reply being revealed step by step; it reaches the chat when it finishes. `commit` is null while the server
+ *  still computes it. Only a simulated run can be stopped: the server may already have stored its drafts. */
+type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: (() => void) | null; restore: string | null; onServer?: true };
+/** One turn for the server, and the same turn as a pure transition for the simulation. */
+type Turn = { route: Route; userText: string; body: Record<string, unknown>; compute: Compute; restore: string | null };
 /** A run stopped before it finished: shown locally, never written to the workspace. */
 type Stopped = { id: string; route: Route; userText: string; at: number; steps: ChatMessage["steps"]; shown: number };
 
@@ -93,6 +106,12 @@ function prepareRun(route: Route, userText: string, compute: Compute, restore: s
   return { route, userText, at: now, preview: after.chat.slice(before.chat.length), shown: 0, restore, commit: () => actions.apply((w, rl, t) => compute(w, rl, t)) };
 }
 
+/** Shows the owner's message at once, while the server computes the reply. */
+function waitForServer({ route, userText, restore }: Turn): Run {
+  const at = Date.now();
+  return { route, userText, at, preview: [{ id: `run-${at}`, role: "user", route, text: userText, at }], shown: 0, commit: null, restore, onServer: true };
+}
+
 export function ChatWorkspace() {
   const { ws, role } = useWorkspace();
   const reduced = usePrefersReducedMotion();
@@ -112,6 +131,14 @@ export function ChatWorkspace() {
   const list = useRef<HTMLDivElement>(null);
   const resetRef = useRef<HTMLDialogElement>(null);
   const [now] = useState(() => Date.now());
+  const server = useServerDrafts(ws.presetKey);
+  const view: ChatView = { chat: ws.chat, drafts: [...server.drafts, ...ws.drafts] };
+  /** A turn that waits for a demo session, because the server had none. */
+  const [waiting, setWaiting] = useState<Turn | null>(null);
+  /** The server turn in flight, and its reply once it arrived but is still being revealed. */
+  const active = useRef(0);
+  const unsaved = useRef<(() => void) | null>(null);
+  const mounted = useRef(true);
 
   const thread = THREADS.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
@@ -122,12 +149,13 @@ export function ChatWorkspace() {
 
   // Reveal the run's steps, then commit it to the store (reduced motion: at once).
   useEffect(() => {
-    if (!run) return;
+    if (!run?.commit) return;
+    const { commit } = run;
     const done = run.shown > steps.length;
     const t = window.setTimeout(
       () => {
         if (done || reduced) {
-          run.commit();
+          commit();
           setRun(null);
           setAnnounce("Balasan agen selesai.");
         } else setRun((r) => (r ? { ...r, shown: r.shown + 1 } : r));
@@ -137,27 +165,79 @@ export function ChatWorkspace() {
     return () => window.clearTimeout(t);
   }, [run, steps.length, reduced]);
 
-  // Leaving the page mid-run discards the run, like Stop and reload: nothing is saved.
+  // Leaving mid-run discards a simulated run, like Stop. A server reply may have stored drafts, so it is kept.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      unsaved.current?.();
+    };
+  }, []);
 
-  function start(r: Route, userText: string, compute: Compute, restore: string | null) {
+  async function start(turn: Turn) {
     if (running) return;
-    const next = prepareRun(r, userText, compute, restore);
-    if (!next) return;
+    const next = waitForServer(turn);
+    const { at } = next;
+    active.current = at;
+    setWaiting(null);
+    setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
+    const simulate = () => setRun(prepareRun(turn.route, turn.userText, turn.compute, turn.restore));
+    const { presetKey } = ws;
+    if (presetKey === "custom") return simulate();
+
     setRun(next);
-    setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === r)!.agent]} sedang bekerja.`);
+    try {
+      const session = await currentSession();
+      if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
+      // The same message sent again after a lost answer, also after a reload, returns the first reply instead of a second plan.
+      const clientMessageId = await openWrite("/api/plans/chat", turn.body);
+      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } }).catch((e: unknown) => {
+        if (isRefusal(e)) closeWrite(clientMessageId);
+        throw e;
+      });
+      closeWrite(clientMessageId);
+      // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
+      if (reply.plan) await loadServerDrafts(session).catch(() => undefined);
+      const commit = () => {
+        unsaved.current = null;
+        actions.addChatReply(presetKey, reply);
+      };
+      if (!mounted.current) return commit();
+      if (active.current !== at) return; // the demo was reset meanwhile
+      unsaved.current = commit;
+      setRun((r) => (r ? { ...r, preview: reply.messages, commit } : r));
+    } catch (e) {
+      if (!mounted.current || active.current !== at) return;
+      if (e instanceof ApiFailure && e.status === 403) return simulate(); // STAFF: refused and audited there, explained here
+      setRun(null);
+      if (e instanceof ApiFailure && e.status === 401) return setWaiting(turn);
+      actions.notifyError(e instanceof ApiFailure && e.status === 0 ? "Server tidak menjawab. Kirim ulang pesan yang sama; rencana yang sudah tersimpan tidak dibuat dua kali." : messageOf(e));
+      if (turn.restore) setTexts((m) => (m[turn.route] ? m : { ...m, [turn.route]: turn.restore! }));
+    }
+  }
+
+  async function startDemo(turn: Turn) {
+    try {
+      await startDemoSession({ presetKey: ws.presetKey });
+    } catch (e) {
+      return actions.notifyError(messageOf(e));
+    }
+    await start(turn);
   }
 
   function send(raw: string) {
     const p = raw.trim();
     if (!p || p.length > 500 || running) return;
-    start(route, p, (w, rl, now) => runHq(w, p, route, { role: rl, now }), raw);
+    void start({ route, userText: p, body: { route, message: p }, compute: (w, rl, now) => runHq(w, p, route, { role: rl, now }), restore: raw });
     setText("");
   }
 
-  function choosePrice(card: Extract<Card, { type: "pricing" }>, priceIdr: number) {
-    if (running || card.budgetIdr === undefined) return;
-    const userText = `Pakai harga ${formatRupiah(priceIdr)} untuk ${card.targetQty} ${card.offerName}.`;
-    start("HQ", userText, (w, rl, now) => runPlanFromChat(w, { offerId: card.offerId, targetQty: card.targetQty, priceIdr, budgetIdr: card.budgetIdr ?? null }, userText, { role: rl, now }), null);
+  function choosePrice({ offerName, replaces, ...plan }: PriceChoice) {
+    if (running) return;
+    const userText = priceChoiceText(plan.priceIdr, plan.targetQty, offerName, replaces);
+    // The server replaces only the plan this card showed, and refuses when another one is open by now.
+    const body = { action: { type: "SELECT_PRICE", ...plan, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
+    void start({ route: "HQ", userText, body, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
   }
 
   function stop(e: React.MouseEvent) {
@@ -204,9 +284,9 @@ export function ChatWorkspace() {
     el.scrollTo({ top: el.scrollHeight, behavior: jump ? "auto" : "smooth" });
   }, [lastKey, route, reduced, pane]);
 
-  const visible = searchThreads(ws, query, onlyAction);
-  const actionCount = THREADS.filter((t) => threadNeedsAction(ws, t.route)).length;
-  const pending = pendingDraftCount(ws);
+  const visible = searchThreads(view, query, onlyAction);
+  const actionCount = THREADS.filter((t) => threadNeedsAction(view, t.route)).length;
+  const pending = useOpenDrafts();
   const chips = quickPrompts(ws);
 
   function listKeys(e: KeyboardEvent) {
@@ -316,7 +396,7 @@ export function ChatWorkspace() {
               {groupOpen || query ? (
                 <ul>
                   {visible.map((t) => (
-                    <ThreadItem key={t.route} t={t} ws={ws} now={now} current={t.route === route} running={run?.route === t.route} onOpen={() => openThread(t.route)} />
+                    <ThreadItem key={t.route} t={t} view={view} now={now} current={t.route === route} running={run?.route === t.route} onOpen={() => openThread(t.route)} />
                   ))}
                 </ul>
               ) : null}
@@ -336,6 +416,11 @@ export function ChatWorkspace() {
             <span className="hqc-role">{thread.role}</span>
           </p>
           <span className="hqc-tag">Data contoh</span>
+          {server.known && !server.linked && (server.signedIn || ws.presetKey === "custom") ? (
+            <span className="hqc-tag" title="Sesi server milik usaha lain, jadi draf dari sini tidak masuk Persetujuan.">
+              Simulasi browser
+            </span>
+          ) : null}
           <span className={cx("hqc-tag", role === "OWNER" ? "is-owner" : "is-staff")}>
             {role === "OWNER" ? <ShieldCheck size={13} aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
             {role === "OWNER" ? "Pemilik" : "Staf"}
@@ -344,7 +429,7 @@ export function ChatWorkspace() {
         <NoticeBar />
 
         <div className="hqc-thread" ref={scroller}>
-          {items.length === 0 ? (
+          {items.length === 0 && waiting?.route !== route ? (
             <div className="hqc-empty">
               <Avatar agent={thread.agent} size={44} />
               <p className="hqc-empty-title">{route === "HQ" ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
@@ -403,6 +488,17 @@ export function ChatWorkspace() {
               );
             })
           )}
+          {waiting?.route === route && !running ? (
+            <>
+              <OwnerBubble text={waiting.userText} />
+              <div className="hqc-msg is-agent">
+                <p className="hqc-bubble">Rencana dan draf PO disimpan di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri, lalu pesan ini langsung dikirim.</p>
+                <Btn variant="primary" className="self-start" onClick={() => startDemo(waiting)}>
+                  Mulai sesi demo
+                </Btn>
+              </div>
+            </>
+          ) : null}
         </div>
 
         <form
@@ -426,16 +522,19 @@ export function ChatWorkspace() {
             onKeyDown={onKey}
           />
           {text.length > 400 ? <span className="hqc-counter">{text.length}/500</span> : null}
-          {runningHere ? (
+          {runningHere && !run?.onServer ? (
             <button key="stop" type="button" className="hqc-send is-stop" aria-label="Hentikan" title="Hentikan" onClick={stop}>
               <Square size={13} fill="currentColor" aria-hidden="true" />
             </button>
           ) : (
-            <button key="send" type="submit" className="hqc-send" aria-label="Kirim" title={running ? "Tunggu agen lain selesai" : "Kirim"} disabled={!text.trim() || running}>
+            <button key="send" type="submit" className="hqc-send" aria-label="Kirim" title={running ? "Tunggu agen selesai" : "Kirim"} disabled={!text.trim() || running}>
               <ArrowUp size={17} aria-hidden="true" />
             </button>
           )}
         </form>
+        <p className="hqc-foot">
+          <b>Demo berbasis aturan.</b> Balasan dihitung dari data usaha dan aturan tetap, belum memakai model AI.
+        </p>
       </section>
 
       <p className="sr-only" aria-live="polite">
@@ -448,7 +547,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Semua rencana, draf PO, PO, poster, evaluasi dan percakapan di browser ini kembali ke data awal.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana, poster dan evaluasi di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO dan audit log di server juga diganti outlet contoh baru.</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -458,10 +557,13 @@ export function ChatWorkspace() {
               variant="danger"
               icon={RotateCcw}
               onClick={() => {
+                active.current = 0;
+                unsaved.current = null;
+                setWaiting(null);
                 setRun(null);
                 setStopped([]);
                 setTexts({});
-                actions.reset();
+                void resetDemoSession();
               }}
             >
               Reset sesi
@@ -473,9 +575,9 @@ export function ChatWorkspace() {
   );
 }
 
-function ThreadItem({ t, ws, now, current, running, onOpen }: { t: ThreadDef; ws: Workspace; now: number; current: boolean; running: boolean; onOpen: () => void }) {
-  const last = threadMessages(ws, t.route).at(-1);
-  const act = threadNeedsAction(ws, t.route);
+function ThreadItem({ t, view, now, current, running, onOpen }: { t: ThreadDef; view: ChatView; now: number; current: boolean; running: boolean; onOpen: () => void }) {
+  const last = threadMessages(view, t.route).at(-1);
+  const act = threadNeedsAction(view, t.route);
   return (
     <li>
       <button type="button" data-thread="" className="hqc-item" aria-current={current ? "true" : undefined} onClick={onOpen}>
@@ -504,7 +606,9 @@ function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
   );
 }
 
-function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+type PriceChoice = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan | null };
+
+function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const steps = m.steps ?? [];
   return (
     <div className="hqc-msg is-agent">
@@ -587,8 +691,9 @@ function CardShell({ icon: Icon, title, tone = "default", children }: { icon: ty
   );
 }
 
-function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
-  const { ws } = useWorkspace();
+function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
+  const { ws, role } = useWorkspace();
+  const { drafts } = useServerDrafts(ws.presetKey);
   switch (card.type) {
     case "clarify":
       return (
@@ -616,7 +721,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
           <div className="flex flex-col gap-2 px-4 py-3 text-[14px]">
             <p>{card.reason}</p>
             <p className="font-mono text-[12.5px] text-[var(--d-mute)]">
-              Draf PO baru: 0 · PO tercatat: {ws.purchaseOrders.length} · margin min. {formatPct(ws.policy.marginThresholdPct, 0)}
+              Draf PO baru: 0 · PO tercatat: {ws.purchaseOrders.length + drafts.filter((d) => d.status === "EXECUTED").length} · margin min. {formatPct(ws.policy.marginThresholdPct, 0)}
             </p>
           </div>
         </CardShell>
@@ -639,7 +744,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
                   key={o.priceIdr}
                   type="button"
                   disabled={!card.actionable || needsNewPrompt || disabled}
-                  onClick={() => onChoose(card, o.priceIdr)}
+                  onClick={() => onChoose({ offerId: card.offerId, offerName: card.offerName, targetQty: card.targetQty, priceIdr: o.priceIdr, budgetIdr: card.budgetIdr ?? null, replaces: card.replaces ?? null })}
                   className="flex flex-col items-start rounded-[10px] border border-[var(--d-line-strong)] px-3 py-2.5 text-left transition-colors hover:border-[var(--d-ink)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[var(--d-line-strong)] disabled:hover:bg-transparent"
                 >
                   <span className="text-[17px] font-semibold tabular-nums">{formatRupiah(o.priceIdr)}</span>
@@ -648,7 +753,30 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
               ))}
             </div>
             {!card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
+            {card.replaces ? <p className="text-[12.5px] text-[var(--d-mute)]">Harga yang dipilih menggantikan rencana v{card.replaces.version} ({card.replaces.targetQty} paket, {formatRupiah(card.replaces.priceIdr)}) yang masih terbuka.</p> : null}
             {needsNewPrompt ? <p className="text-[12.5px] text-[var(--d-mute)]">Kirim ulang tujuan promo untuk memuat batas belanjanya.</p> : null}
+          </div>
+        </CardShell>
+      );
+    }
+    case "replace": {
+      const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces } = card;
+      return (
+        <CardShell icon={RotateCcw} title={`Ganti rencana ${offerName}?`} tone="warn">
+          <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)]">
+            <Stat k={`Sekarang, v${replaces.version}`} v={`${replaces.targetQty} × ${formatRupiah(replaces.priceIdr)}`} />
+            <Stat k="Rencana baru" v={`${targetQty} × ${formatRupiah(priceIdr)}`} />
+          </dl>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces })} disabled={disabled}>
+              Gantikan rencana v{replaces.version}
+            </Btn>
+            {/* A plan the stock already covers has no draft to decide on. */}
+            {drafts.some((d) => d.planId === replaces.planId) ? (
+              <Link href="/dashboard/approvals" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+                Buka Persetujuan
+              </Link>
+            ) : null}
           </div>
         </CardShell>
       );
@@ -787,14 +915,26 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
         </CardShell>
       );
     }
-    case "approval":
+    case "approval": {
+      const all = [...drafts, ...ws.drafts];
+      const ids = draftsForCard({ chat: ws.chat, drafts: all }, card.draftIds).filter((id) => all.some((d) => d.id === id));
+      if (!ids.length) {
+        return role === "OWNER" ? (
+          <Link href="/dashboard/approvals" className="hqc-link">
+            Lihat {card.draftIds.length} draf PO di Persetujuan
+          </Link>
+        ) : (
+          <p className="text-[13px] text-[var(--d-mute)]">Draf PO hanya terlihat oleh Pemilik.</p>
+        );
+      }
       return (
         <div className="flex flex-col gap-3">
-          {draftsForCard(ws, card.draftIds).map((id) => (
-            <DraftCard key={id} draftId={id} />
+          {ids.map((id) => (
+            <PoDraftCard key={id} draftId={id} />
           ))}
         </div>
       );
+    }
     case "evaluation": {
       const e = card.evaluation;
       return (

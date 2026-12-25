@@ -4,7 +4,10 @@ import Link from "next/link";
 import { Bot, ClipboardCheck, Coins, Megaphone, MessagesSquare, Network, ScrollText, Truck, Wallet, ArrowRight, ShieldCheck, TrendingUp } from "lucide-react";
 import { formatPct, formatRupiah, formatWib } from "@/lib/umkm-engine";
 import type { AgentKey } from "@/lib/workspace-model";
-import { DraftCard } from "./draft-card";
+import { RecentAudit } from "./audit";
+import { useServerDrafts } from "@/lib/server-drafts";
+import { PoDraftCard } from "./po-draft-card";
+import { SalesAnalyticsSection } from "./sales-analytics";
 import { AGENT_META, Empty, Meter, PLAN_STATUS_LABEL, Panel, PanelHead, StatusBadge, cx, useWorkspace } from "./ui";
 
 const AGENTS: { key: AgentKey; scope: string; tools: string[] }[] = [
@@ -17,8 +20,11 @@ export function Overview() {
   const { ws } = useWorkspace();
   const livePlans = ws.plans.filter((p) => p.status !== "SUPERSEDED");
   const plan = [...livePlans].sort((a, b) => b.createdAt - a.createdAt)[0];
-  const pending = ws.drafts.filter((d) => d.status === "PENDING");
-  const attention = ws.drafts.filter((d) => d.status === "PENDING" || d.status === "BLOCKED" || d.status === "STALE");
+  const { drafts: serverDrafts } = useServerDrafts(ws.presetKey);
+  const drafts = [...serverDrafts, ...ws.drafts]; // automations still draft in the browser only
+  const pending = drafts.filter((d) => d.status === "PENDING");
+  const attention = drafts.filter((d) => d.status === "PENDING" || d.status === "BLOCKED" || d.status === "STALE");
+  const orders = drafts.filter((d) => d.status === "EXECUTED").length;
   const pendingTotal = pending.reduce((s, d) => s + d.totalIdr, 0);
   const lastEval = ws.evaluations.at(-1);
   const limit = ws.policy.spendingLimitIdr;
@@ -28,6 +34,11 @@ export function Overview() {
 
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-5">
+      <SalesAnalyticsSection />
+
+      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.01em]">
+        Promo dan tim agen <span className="text-[13px] font-normal text-[var(--d-mute)]">· rencana dan draf dari server, sisanya masih simulasi</span>
+      </h2>
       <Panel className="grid grid-cols-2 divide-[var(--d-line)] max-lg:[&>*:nth-child(-n+2)]:border-b max-lg:[&>*:nth-child(odd)]:border-r lg:grid-cols-4 lg:divide-x">
         <Kpi icon={ShieldCheck} label="Margin guardrail" value={formatPct(ws.policy.marginThresholdPct, 0)} sub={plan ? `Rencana terakhir ${formatPct(plan.margin.marginPct)}` : "Belum ada rencana"} tone={plan && !plan.margin.passes ? "danger" : undefined} />
         <Kpi
@@ -37,10 +48,10 @@ export function Overview() {
           sub={limit === null ? "Pending " + formatRupiah(pendingTotal) : `${formatRupiah(pendingTotal)} pending`}
           meter={limit === null ? undefined : { value: pendingTotal, max: limit }}
         />
-        <Kpi icon={ClipboardCheck} label="Draf PO pending" value={String(pending.length)} sub={`${attention.length - pending.length} BLOCKED/STALE · ${ws.purchaseOrders.length} PO tercatat`} />
+        <Kpi icon={ClipboardCheck} label="Draf PO pending" value={String(pending.length)} sub={`${attention.length - pending.length} BLOCKED/STALE · ${orders} PO tercatat`} />
         <Kpi
           icon={Coins}
-          label="Laba kotor riil"
+          label="Laba kotor promo terakhir"
           value={lastEval ? formatRupiah(lastEval.actualGrossProfitIdr) : "Belum ada"}
           sub={lastEval ? `${lastEval.offerName} · ${lastEval.actualUnitsSold}/${lastEval.targetQty} terjual` : "Catat realisasi di Evaluasi"}
         />
@@ -155,7 +166,7 @@ export function Overview() {
           {attention.length ? (
             <div className="flex flex-col gap-3 p-3">
               {attention.slice(0, 2).map((d) => (
-                <DraftCard key={d.id} draftId={d.id} compact />
+                <PoDraftCard key={d.id} draftId={d.id} compact />
               ))}
             </div>
           ) : (
@@ -173,27 +184,7 @@ export function Overview() {
               </Link>
             }
           />
-          {ws.audit.length ? (
-            <ol className="flex flex-col">
-              {[...ws.audit]
-                .reverse()
-                .slice(0, 7)
-                .map((e) => (
-                  <li key={e.id} className="flex flex-col gap-0.5 border-b border-[var(--d-line)] px-4 py-2.5 last:border-b-0">
-                    <p className="flex items-center gap-2 text-[13px]">
-                      <code className="font-mono text-[12px] font-medium">{e.action}</code>
-                      <StatusBadge status={e.outcome} />
-                    </p>
-                    <p className="truncate text-[13px] text-[var(--d-mute)]" title={e.detail}>
-                      {e.actor} · {e.target} · {e.detail}
-                    </p>
-                    <p className="font-mono text-[11.5px] tabular-nums text-[var(--d-faint)]">{formatWib(e.at)}</p>
-                  </li>
-                ))}
-            </ol>
-          ) : (
-            <Empty icon={ScrollText} title="Belum ada kejadian." />
-          )}
+          <RecentAudit />
         </Panel>
       </div>
     </div>
