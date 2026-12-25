@@ -9,6 +9,7 @@ import {
   type AutomationInput, type AutomationJob, type AutomationRun,
 } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";
+import { ReportSchedules } from "./report-schedules";
 import { Btn, Field, cx, inputCls, useWorkspace } from "./ui";
 
 const SURFACE = "rounded-[14px] border border-[var(--d-line)] bg-[var(--d-surface)]";
@@ -252,7 +253,8 @@ function DeliveryToast({ run, close }: { run: AutomationRun; close: () => void }
 
 export function Automations() {
   const { ws, role } = useWorkspace();
-  return <AutomationWorkspace key={ws.id + ws.createdAt} ws={ws} locked={role !== "OWNER"} />;
+  const simulation = <AutomationWorkspace key={ws.id + ws.createdAt} ws={ws} locked={role !== "OWNER"} />;
+  return ws.presetKey === "custom" ? simulation : <ReportSchedules key={ws.id} simulation={simulation} />;
 }
 
 function AutomationWorkspace({ ws, locked }: { ws: ReturnType<typeof useWorkspace>["ws"]; locked: boolean }) {
@@ -286,7 +288,7 @@ function AutomationWorkspace({ ws, locked }: { ws: ReturnType<typeof useWorkspac
           <p className={cx("mt-1 max-w-[650px] text-[13.5px] leading-relaxed", MUTED)}>
             Jadwal cek stok, rekap margin, dan pengingat draf PO otomatis (WIB) — seluruh pembelian tetap lewat persetujuan HITL.
           </p>
-          <p className={cx("mt-1 text-[12px] leading-relaxed", MUTED)}>Di demo ini, jadwal berjalan hanya untuk usaha aktif saat dashboard terbuka dan Anda masuk sebagai Pemilik.</p>
+          <p className={cx("mt-1 text-[12px] leading-relaxed", MUTED)}>Simulasi: jadwal berjalan hanya untuk usaha aktif saat dashboard terbuka dan Anda masuk sebagai Pemilik.</p>
         </div>
         <Btn variant={locked ? "secondary" : "primary"} icon={locked ? Lock : Plus} title={locked ? DENIED : undefined}
           aria-disabled={locked || undefined} aria-label={locked ? "Tambah otomasi (khusus Pemilik)" : undefined} onClick={() => {
