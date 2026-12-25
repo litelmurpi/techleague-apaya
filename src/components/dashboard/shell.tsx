@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Building2,
   CalendarClock,
@@ -20,6 +20,7 @@ import {
   RotateCcw,
   ScrollText,
   ShieldCheck,
+  ShoppingBasket,
   Store,
   TrendingUp,
   UserRound,
@@ -29,24 +30,28 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
+import { currentSession, switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
+import { resetDemoSession } from "@/lib/demo-reset";
+import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (ws: Workspace) => number; badgeLabel?: string };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: (ws: Workspace, openDrafts: number) => number; badgeLabel?: string };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Kerja",
     items: [
       { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
+      { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket },
       { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
       {
         href: "/dashboard/approvals",
         label: "Persetujuan",
         icon: ClipboardCheck,
-        badge: (ws) => ws.drafts.filter((d) => d.status === "PENDING" || d.status === "STALE" || d.status === "BLOCKED").length,
+        badge: (_ws, openDrafts) => openDrafts,
         badgeLabel: "draf perlu tindakan",
       },
       { href: "/dashboard/promo", label: "Promo & Poster", icon: Megaphone },
@@ -64,7 +69,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Simulasi peran di browser (mockup frontend, otorisasi server AT-09 di fase backend)";
+const ROLE_SIMULATION = "Peran demo. POS, Persetujuan dan Audit Log diperiksa server; halaman lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -88,7 +93,13 @@ function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
 export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   useAutomationScheduler();
+  // Every page starts from the role of the session; without one the simulated role stays.
+  useEffect(() => {
+    currentSession().catch(() => {});
+  }, []);
   useThemeScope();
+  const openDrafts = useOpenDrafts();
+  useEffect(loadOpenDrafts, []);
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [switcher, setSwitcher] = useState(false);
@@ -197,7 +208,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <ul className="flex flex-col gap-0.5">
               {g.items.map((item) => {
                 const active = item === current;
-                const count = item.badge?.(ws) ?? 0;
+                const count = item.badge?.(ws, openDrafts) ?? 0;
                 return (
                   <li key={item.href}>
                     <Link
@@ -233,7 +244,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               type="button"
               role="radio"
               aria-checked={state.role === r}
-              onClick={() => actions.setRole(r)}
+              onClick={() => void switchRole(r)}
               className={cx(
                 "flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors",
                 state.role === r ? "bg-white text-[#111211]" : "text-[var(--d-rail-mute)] hover:text-white"
@@ -300,13 +311,17 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <span className="truncate">{current.label}</span>
           </h1>
           <div className="ml-auto flex min-w-0 items-center gap-2">
-            <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
-              Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, 0)}</b>
-            </span>
-            <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
-              Batas belanja{" "}
-              <b className="font-semibold text-[var(--d-ink)]">{ws.policy.spendingLimitIdr === null ? "tanpa batas" : formatRupiah(ws.policy.spendingLimitIdr)}</b>
-            </span>
+            {state.role === "OWNER" ? (
+              <>
+                <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
+                  Margin min. <b className="font-semibold text-[var(--d-ink)]">{formatPct(ws.policy.marginThresholdPct, 0)}</b>
+                </span>
+                <span className="hidden h-7 items-center gap-1.5 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] tabular-nums text-[var(--d-mute)] md:inline-flex">
+                  Batas belanja{" "}
+                  <b className="font-semibold text-[var(--d-ink)]">{ws.policy.spendingLimitIdr === null ? "tanpa batas" : formatRupiah(ws.policy.spendingLimitIdr)}</b>
+                </span>
+              </>
+            ) : null}
             <span className="inline-flex h-7 items-center rounded-md bg-[var(--d-soft-2)] px-2 text-[12px] font-medium text-[var(--d-mute)]">Data contoh</span>
             <ThemeToggle className="h-7 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] font-medium text-[var(--d-mute)] hover:text-[var(--d-ink)]" showLabel />
             <span
@@ -338,13 +353,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Semua rencana, draf PO, PO, poster, evaluasi, otomasi, audit dan usaha buatan sendiri di browser ini dihapus, lalu kedua preset kembali ke data awal.
+            Transaksi POS, stok, draf PO, PO dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster, evaluasi, otomasi dan usaha buatan sendiri, juga kembali ke data awal.
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
             </Btn>
-            <Btn type="submit" variant="danger" icon={RotateCcw} onClick={() => actions.reset()}>
+            <Btn type="submit" variant="danger" icon={RotateCcw} onClick={() => void resetDemoSession()}>
               Reset sesi
             </Btn>
           </div>

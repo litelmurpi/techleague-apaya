@@ -116,6 +116,10 @@ export const actions = {
       return { ws: next, result: { ...result, run } };
     }, { showNotice: false });
   },
+  /** Shows the role of the server session, without a message: the visitor did not do anything. */
+  adoptRole(role: Role) {
+    commit({ ...load(), role });
+  },
   setRole(role: Role) {
     commit({ ...load(), role, notice: { kind: "ok", text: role === "OWNER" ? "Masuk sebagai Pemilik." : "Masuk sebagai Staf. Persetujuan PO dan kebijakan terkunci.", at: Date.now() } });
   },
@@ -139,6 +143,9 @@ export const actions = {
     const ws = activeWorkspace(s);
     const next = refreshStaleness(ws, Date.now());
     if (next !== ws) commit({ ...s, workspaces: s.workspaces.map((w) => (w.id === ws.id ? next : w)) });
+  },
+  notifyError(text: string) {
+    commit({ ...load(), notice: { kind: "error", text, at: Date.now() } });
   },
   dismissNotice() {
     const s = load();
