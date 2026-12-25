@@ -83,7 +83,7 @@ Common conventions:
 | POST /api/pos/sales/[id]/void | reason, version, idempotency key | reversal reference/status | Sandy; owner or specifically authorized staff; rule TBD, snapshot reversal |
 | POST /api/inventory/receipts; /adjustments | item quantities, unit, reason, optional PO ref, idempotency | movement IDs, stock after commit, audit | Sandy; granted role; adjustment/void staff policy TBD |
 | GET /api/promotions?active=true | filter dates | role-filtered active promo names/prices/period, artifact refs | Sandy; owner/staff relevant |
-| GET /api/dashboard/analytics | period | actual revenue/COGS/grossProfit/units, coverage, stock alerts/job state | Sandy; owner only |
+| GET /api/dashboard/analytics | from, to | actual revenue/COGS/grossProfit/units, previous period, series, products, coverage, stock outlook (§2.6); job state later | Sandy; owner only |
 | GET /api/inbox; GET /api/tasks | cursor/status | role-scoped findings, report/draft refs or staff tasks | Sandy; owner/staff filtered |
 | POST /api/tasks/[id]/complete | observed result/note, version, idempotency | task status/actor/time, no implicit stock change | Sandy; assigned staff or owner |
 | GET /api/plans; GET /api/plans/[id] | cursor/plan/version | owner-scoped plan, margin, stock, draft and poster status | Sandy; owner |
@@ -97,6 +97,119 @@ Common conventions:
 | POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
 
 For simplicity, grouped route rows can be separate endpoints or a minimal existing service method. Concrete route names and data schema to be approved tomorrow. Do not build endpoints outside MVP solely because named here; P1 actions need stable P0. Include owner onboarding/edit custom coffee shop data and staff navigation on same app; membership management scope for MVP remains agreed with Sandy. Model configuration server-only and not part of owner settings UI.
+
+### 2.2. Implemented by Sandy (24 Des 2026): session, demo workspace, PO approval, evaluation
+
+Status: **Local ready** on branch `feat/neon-session-approval` (service tests plus HTTP-handler tests on embedded Postgres; live Neon and UI wiring pending). Code: `src/server/` (services and HTTP adapters), `src/app/api/**/route.ts` (thin routes), `src/db/` (schema, migrations in `drizzle/`, presets).
+
+| Route | Behaviour as built |
+|---|---|
+| `POST /api/demo` | Body `{presetKey?}` (default `kedai-kopi-senja`). Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched. |
+| `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
+| `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
+| `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
+| `GET /api/drafts`, `/api/purchase-orders`, `/api/audit` | OWNER only (STAFF 403), scoped to the session outlet. |
+| `POST /api/drafts/{id}/approve` | Body `{version}`: the `planVersion` of the draft on screen. Missing is 400; any other version is 409 `VERSION_CONFLICT` with `currentVersion`, also after the PO exists. One transaction: lock outlet row, lock draft row, check the version, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft (also when this draft has a PO), return the existing PO if there is one, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) from `expiresAt` on (`now >= expiresAt`) or on any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
+| `POST /api/drafts/{id}/reject` | Body `{version, reason}` (reason min 3 chars, version as above). Allowed from `PENDING`, `BLOCKED` or `STALE`. |
+| `POST /api/drafts/{id}/revise` | Body `{priceIdr?, targetQty?, supplierOverrides?}`; an empty body recalculates. Every chosen quote must be active, for that item and in the same outlet, otherwise 400 `INVALID_INPUT`. See OpenAPI. 400 and 422 `MARGIN_FAIL` / `MISSING_DATA` change nothing. |
+| `POST /api/plans/{id}/evaluation` | Body `{actualUnitsSold, notes?}`. Plan must be `EXECUTED`, `READY` or `COMPLETED`. All figures come from `evaluateCampaign`; `isSynthetic` is true in demo workspaces. Response `data` includes `replayed`. |
+
+Decisions taken while building (please object if you disagree):
+- **Idempotency key:** the `Idempotency-Key` header wins; an `idempotencyKey` body field is accepted as a fallback. Keys are scoped per outlet. Reusing a key for a different draft is 409; replaying the same draft returns the original PO.
+- **Success status:** every route above returns 200 as documented; replays are flagged with `data.replayed` instead of a different status.
+- **Outlet row lock:** approvals, revisions and evaluations take `SELECT ... FOR UPDATE` on the outlet row first, so they run one at a time per outlet and PO numbers cannot collide. Any future endpoint that edits catalog, stock, quotes or policy (Data Usaha, POS) must take the same lock so approval staleness checks cannot race with edits.
+- **Denied attempts** (STAFF approve/reject/revise/evaluate) are written to the audit log as `*_DENIED`; they change no draft or PO.
+- **Cross-outlet access** returns 404, never 403, so ids of other outlets are not confirmed.
+- **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
+- **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
+- **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
+- **Not built yet:** rate limiting (15 runs per hour), event dispatcher and job tables, memory/insight persistence, `GET /api/plans/[id]`.
+
+### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
+
+Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon-session-approval`). Code: `src/server/pos.ts`, `src/server/stock.ts`, UI at `/dashboard/pos`. Payloads are in OpenAPI.
+
+| Route | Behaviour as built |
+|---|---|
+| `GET /api/catalog` | Active menu with price, recipe quantities, `maxQty` and `unavailableReason`. No cost, same for both roles. |
+| `GET /api/pos/sales`, `GET /api/inventory/movements` | **New.** Recent sales and the stock ledger, newest first. No HPP or cost. |
+| `POST /api/pos/sales` | OWNER or STAFF. In one transaction: lock outlet row, replay check, read price/recipe/cost, write sale, line snapshots (price, HPP, recipe, offer version), stock movements, audit and outbox event. 409 `INSUFFICIENT_STOCK` / `PRICE_CHANGED` / `IDEMPOTENCY_CONFLICT`, 422 `MISSING_DATA` / `STOCK_UNKNOWN` write nothing. |
+| `GET /api/pos/promos` | **New.** OWNER or STAFF. Plans the till may charge (`READY` or `EXECUTED`) with promo price, target and `maxQty`; no HPP or margin. The till sends the chosen `planId` as `promoRef`, so the sale counts towards that promo. |
+| `POST /api/pos/sales/{id}/void` | OWNER. Reverses the sale's own ledger rows, so later recipe edits do not matter. Sale and lines are kept. |
+| `GET /api/inventory` | Quantities; `unitCostIdr` is added for OWNER only. |
+| `POST /api/inventory/receipts` | OWNER or STAFF. Units g, kg, ml, L, pcs. With `poRef`, partial deliveries are allowed up to the ordered quantity. |
+| `POST /api/inventory/adjustments` | OWNER. Signed correction, never below 0. |
+
+Rules other builders rely on:
+- **The role comes from the session.** Pages read it from `GET /api/session` (`src/lib/session-role.ts`); `POST /api/demo/role` is called only when the visitor picks a role, so a reload never re-issues a STAFF cookie as OWNER.
+- **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
+- **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. Nothing dispatches it yet (`dispatched_at` stays null).
+- **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
+- **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
+
+Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
+
+### 2.4. Implemented by Sandy (24 Des 2026): Persetujuan page on the server
+
+Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/pos-stock-ledger`).
+
+- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. The page keeps the key of a write without an answer in `sessionStorage`, per session, outlet and content (only a hash of it), so a retry after a reload is still a replay (`src/lib/pending-writes.ts`). `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
+- **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
+- **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
+- **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
+
+### 2.5. Implemented by Sandy (24 Des 2026): Audit Log page and demo reset
+
+Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `feat/approvals-api-wiring`).
+
+- **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. Only the audit log pages so far; elsewhere `nextCursor` is null.
+- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500) and `cursor`: pass `nextCursor` to read the events before the last one received. New events do not shift the pages. `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
+- **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
+
+### 2.6. Implemented by Sandy (24 Des 2026): Dashboard Analytics
+
+Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/audit-log-and-demo-reset`).
+
+- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `jobs` and `insights` follow with the dispatcher and Ilyas's insights.
+- **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
+- **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is days since the first recorded sale / days in the period, shown as "cakupan pencatatan POS"; it assumes the till is used every day from then on. Insights (AT-23) need closed days that were really observed. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
+- **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
+- **Stock outlook (agreed with Azfa, 25 Dec):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the lead time of the fastest **active** quote plus one day at the average use of the last seven closed days, compared before rounding. Without an active quote `leadTimeDays` is null and the item is never `LOW`, only `OUT` at zero. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
+- **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo panels below it read server plans, drafts and audit since §2.7; the rest is still the browser simulation and says so.
+
+### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
+
+Status: **In review** ([PR #10](https://github.com/litelmurpi/techleague-apaya/pull/10)) on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
+
+- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{clientMessageId, route?, message}` or `{clientMessageId, action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?, replaces?}}`. Returns `{messages, plan, replayed}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **Retry:** `clientMessageId` (required, 1 to 128 characters, as in §3) names the message, per person: the conversation is private, so another owner of the outlet never gets this reply. The same id and content returns the first reply, stored in `idempotency_records` in the transaction of the plan; it never makes a new version or closes a draft. The page keeps the id of a message without an answer across a reload, as in §2.4. The same id with other content is 409 `IDEMPOTENCY_CONFLICT`.
+- **Refusals are replies:** a guardrail refusal, a failed margin or missing data is 200 with `plan: null`, and is audited as `GUARDRAIL_BLOCKED`, `PLAN_MARGIN_FAILED` or `PLAN_AWAITING_INPUT`. STAFF gets 403 and `HQ_CHAT_DENIED`.
+- **Re-planning (rule of Azfa, 25 Dec):** a plan is superseded only when the owner replaces that very plan. A new goal for a menu with an open plan stores nothing: the reply is `AWAITING_INPUT` with a `replace` card, which shows the open plan and the new one. `pricing` and `replace` cards carry `replaces: {planId, version, targetQty, priceIdr}`, the open plan when the card was made, or null. The action sends `{planId, version}` of it back; if the newest open plan of the menu is another one by then (or none, or there is one and the card had none), it is 409 `PLAN_CHANGED` and nothing changes. An old card in a second tab can therefore not close a newer draft. Executed plans stay.
+- **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. The effective limit is the stricter of this and the outlet policy, worked out again each time. Null uses the outlet policy.
+- **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
+- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is empty after a reload, because the page does not read it back; the plans and drafts are. Each reply is kept only to answer a retry.
+- **Still simulated:** Evaluasi and drafts made by Otomasi. Data Usaha moved to the server in §2.8.
+
+### 2.8. Implemented by Sandy (24 Des 2026): Data Usaha on the server
+
+Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-drafts-to-approvals`). Code: `src/server/business-data.ts`, `src/lib/business-data.ts`. Payloads are in OpenAPI.
+
+| Route | Behaviour as built |
+|---|---|
+| `POST`, `PATCH /api/catalog` | Name, POS price, recipe, bundle and active flag. A change raises `version`; past sales keep their snapshot. `GET ?include=inactive` for the owner. |
+| `POST`, `PATCH /api/inventory-items` | Name, kind, cost, perishable, and opening stock on create. The base unit is fixed. `GET /api/inventory` gives the owner `kind`, `isPerishable` and `itemVersion`. |
+| `GET`, `POST`, `PATCH /api/suppliers` | Quotes per item and pack size. A supplier is still its name; a different capitalisation joins the existing one. |
+| `GET`, `PATCH /api/policy` | Minimum margin (0 to 99,99%) and spending limit (null = none). |
+| `POST /api/inventory/adjustments` | Also accepts a counted balance: `{itemId, counted, unit, version}`. |
+
+- **OWNER only.** STAFF gets 403 and an audit row `*_DENIED`, and cannot read quotes, policy or cost.
+- **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0004_data_usaha_versions`.
+- **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08). Changes are compared on the stored values, to four decimals.
+- **Inactive menu items** leave the POS and Chat HQ, and a new plan or a revision for one is 409 `OFFER_INACTIVE`. Its open drafts are reported `STALE` and cannot be approved; rejecting still works.
+- **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.
+- **Not built:** deleting rows (deactivate instead), renaming an ingredient in the page (the API can), stock thresholds and `enabledTriggers` (Azfa), a custom business on the server.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
