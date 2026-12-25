@@ -85,6 +85,7 @@ describe("weekday and weekend demand (AT-23)", () => {
     await startDemoSchedules(db, s.owner.outletId, NOW);
     await s.run(NOW);
     expect((await s.rows()).map((r) => r.status)).toEqual(["CURRENT"]);
+    await s.sell(NOW, 2);
     const [first] = await s.rows();
 
     await s.run(wib("2026-12-25"));
@@ -95,13 +96,32 @@ describe("weekday and weekend demand (AT-23)", () => {
       ["2026-12-25", "CURRENT", 1],
     ]);
     expect(rows[0]).toEqual({ ...first, status: "SUPERSEDED" });
-    expect(rows[1]).toMatchObject({ supersedesId: first.id, sampleCount: 36, valueJson: { closedDays: 36 } }); // no sale on the 24th: a quiet day, not a missing one
+    expect(rows[1]).toMatchObject({ supersedesId: first.id, sampleCount: 36, valueJson: { closedDays: 36 } });
+  });
+
+  it("leaves out a closed day without a recorded sale instead of counting it as zero", async () => {
+    const s = await scenario();
+    await startDemoSchedules(db, s.owner.outletId, NOW);
+    const [before] = await s.shown();
+    await s.sell(wib("2026-12-26", "10:00"), 11); // the shop was closed on the 24th and 25th
+    await s.run(wib("2026-12-27"));
+    const [after] = await s.shown(wib("2026-12-27"));
+    expect(after).toMatchObject({ status: "CURRENT", sampleCount: 36, period: { start: "2026-11-19", endExclusive: "2026-12-27" } });
+    expect(after.coverage).toBeCloseTo(36 / 38, 9);
+    expect(after.value).toMatchObject({ weekendDays: 11, weekdayDays: 25, weekdayMeanUnits: before.value!.weekdayMeanUnits, weekendUnits: before.value!.weekendUnits + 11 });
+  });
+
+  it("counts a day whose only sale was voided: the till was used and sold nothing", async () => {
+    const s = await scenario();
+    await s.undo(await s.sell(NOW, 3), NOW);
+    await s.run(wib("2026-12-25"));
+    expect((await s.shown(wib("2026-12-25")))[0]).toMatchObject({ sampleCount: 36, coverage: 1, value: { weekdayDays: 26 } });
   });
 
   it("reads at most the last eight weeks", async () => {
     const s = await scenario();
-    await s.run(wib("2027-02-01"));
-    expect((await s.shown(wib("2027-02-01")))[0]).toMatchObject({ sampleCount: 56, period: { start: "2026-12-07", endExclusive: "2027-02-01" } });
+    await s.run(wib("2027-01-20"));
+    expect((await s.shown(wib("2027-01-20")))[0]).toMatchObject({ status: "CURRENT", sampleCount: 29, coverage: 29 / 56, period: { start: "2026-11-25", endExclusive: "2027-01-20" } });
   });
 
   it("a void in the period gives one new revision and names the void; a void outside it changes nothing", async () => {
@@ -144,7 +164,7 @@ describe("weekday and weekend demand (AT-23)", () => {
     expect(await s.rows()).toEqual([]); // nothing was ever sold
     await s.sell(wib("2026-12-25", "10:00"));
     await s.run(wib("2026-12-28"));
-    expect((await s.shown(wib("2026-12-28")))[0]).toMatchObject({ status: "INSUFFICIENT_DATA", value: null, sampleCount: 3, coverage: 1 });
+    expect((await s.shown(wib("2026-12-28")))[0]).toMatchObject({ status: "INSUFFICIENT_DATA", value: null, sampleCount: 1, coverage: 1 / 3 });
     const { store } = (await loadMemory(db, s.owner))!;
     expect(store.listRelevantInsights(as(s.owner, "HQ")).data).toEqual([]);
   });
@@ -283,6 +303,6 @@ describe("memory of a new run (AT-22, AT-24)", () => {
     await s.run(wib("2026-12-25"));
     const { store, readFixture } = (await loadMemory(db, s.owner))!;
     expect(buildClosedLoopPromoContext(store, as(s.owner, "HQ"), readFixture, s.paket.id)).toMatchObject({ status: "invalid_input", issues: [{ code: "INVALID_FIXTURE" }] });
-    expect(store.listRelevantInsights(as(s.owner, "FINANCE")).data).toMatchObject([{ kind: "WEEKDAY_WEEKEND_DEMAND", sourceKind: "actual", sampleCount: 36 }]);
+    expect(store.listRelevantInsights(as(s.owner, "FINANCE")).data).toMatchObject([{ kind: "WEEKDAY_WEEKEND_DEMAND", sourceKind: "actual", sampleCount: 35 }]);
   });
 });

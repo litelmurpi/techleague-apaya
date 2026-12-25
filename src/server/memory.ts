@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { businessInsights, campaignEvaluations, catalogOffers, chatConversations, chatMessages, inventoryItems, outlets, promoPlans, sales, stockEpisodes, workspaces } from "@/db/schema";
 import type { Executor, Tx } from "@/db/types";
 import { computeWeekdayWeekendDemand, demandInsightInput } from "@/lib/ai/learning";
@@ -7,7 +7,7 @@ import { MIN_PATTERN_DAYS } from "@/lib/analytics-view";
 import type { BaseUnit } from "@/lib/umkm-engine";
 import { ACTIVE_INSIGHT, loadPeriodSales } from "./analytics";
 import { toEvaluationView } from "./evaluations";
-import { addDays, localDate } from "./local-time";
+import { addDays, localDate, startOf } from "./local-time";
 import { loadOutletData } from "./outlet-data";
 import type { ActorScope } from "./session";
 
@@ -112,13 +112,25 @@ async function saveInsight(tx: Tx, outlet: Outlet, input: InsightInput, active: 
   return true;
 }
 
+/** Local days on which the till was used. A sale that was voided later counts too: the day was recorded, its sales are zero. */
+async function recordedDays(tx: Tx, outlet: Outlet, from: string): Promise<Set<string>> {
+  const rows = await tx
+    .selectDistinct({ date: sql<string>`to_char(${sales.createdAt} at time zone ${outlet.timezone}, 'YYYY-MM-DD')` })
+    .from(sales)
+    .where(and(eq(sales.outletId, outlet.id), gte(sales.createdAt, startOf(from, outlet.timezone))));
+  return new Set(rows.map((r) => r.date));
+}
+
 /**
- * Compares weekends with weekdays over the closed days up to `closedThrough`. A day counts once the outlet has sales on
- * record, so a quiet day is zero and a day before that is left out. The caller holds the outlet lock.
+ * Compares weekends with weekdays over the closed days up to `closedThrough`. Only days with a recorded sale count (rule
+ * of Azfa, PR #9): without one nobody knows whether the day was quiet, the shop was closed or the till was not used, so
+ * the day is missing and lowers the coverage, never the average. The caller holds the outlet lock.
  */
 export async function refreshDemandInsight(tx: Tx, outlet: Outlet, closedThrough: string, run: { id: string; staleBy?: TypedRef; now: Date }): Promise<boolean> {
-  const { rows, dates, isRecorded, actual } = await loadPeriodSales(tx, outlet.id, outlet.timezone, addDays(closedThrough, 1 - DEMAND_DAYS), closedThrough);
-  const days = dates.filter(isRecorded);
+  const from = addDays(closedThrough, 1 - DEMAND_DAYS);
+  const { rows, dates, actual } = await loadPeriodSales(tx, outlet.id, outlet.timezone, from, closedThrough);
+  const recorded = await recordedDays(tx, outlet, from);
+  const days = dates.filter((date) => recorded.has(date));
   if (days.length === 0) return false;
   const units = new Map<string, number>();
   for (const row of rows) units.set(row.hour.slice(0, 10), (units.get(row.hour.slice(0, 10)) ?? 0) + row.units);

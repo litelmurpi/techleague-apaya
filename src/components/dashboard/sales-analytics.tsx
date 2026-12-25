@@ -300,7 +300,7 @@ function DemandPatternCard({ insight }: { insight: Insight | undefined }) {
         </p>
       )}
       <p className="mt-4 text-[12px] text-[var(--d-mute)]">
-        {[`Dihitung dari ${sampleCount} hari yang sudah tutup`, periodLabel({ from: period.start, to: lastDay }), sourceKind === "synthetic" ? "data contoh" : null].filter(Boolean).join(" · ")}
+        {[`Dihitung dari ${sampleCount} hari yang ada transaksinya`, periodLabel({ from: period.start, to: lastDay }), sourceKind === "synthetic" ? "data contoh" : null].filter(Boolean).join(" · ")}
       </p>
     </Card>
   );
