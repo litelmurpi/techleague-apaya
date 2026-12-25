@@ -356,17 +356,21 @@ Not covered: the context reader accepts synthetic data only, so for a real outle
 
 Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/pull/20)) on branch `feat/agent-runs` (stacked on `feat/memory-insights`). Code: `src/server/agent-runs.ts`, `src/server/rate-limit.ts`, migration `0012_agent_runs`. No route uses it yet, so no public HTTP behaviour changed.
 
-- **`beginRun(db, actor, {clientMessageId, conversationId?, text, payload, buckets})`** returns `{run, isNew}`. One short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model.
-- **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The same id with another payload is 409 `IDEMPOTENCY_CONFLICT`. The id counts per outlet and user.
-- **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is 404 or null, like one that does not exist.
-- **Lost server:** a run still `RUNNING` after its lease ends as `FAILED` the next time somebody asks for it, with a reply in the thread and events to replay. It is not run again; the user sends a new message.
-- **`getRun(db, actor, runId)`:** for a reconnect or a reload.
-- **Quota:** 15 runs in any 60 minutes, per user. A demo also counts per network address, because "Reset demo" makes a new user. `runBuckets(actor, request)` names the buckets. Refused is 429 `RATE_LIMITED` with `retryAt`, and stores nothing. The address is kept only as a keyed hash; the table hangs on no outlet, so a reset does not clear it.
+`createRunStore(db)` is the `ChatStore` of `src/lib/ai/chat-service.ts` in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21): `getConversation`, `getRun`, `beginRun`, `finishRun`, with the same scope `{workspaceId, outletId, actorId, actorRole}` and the same results. Pass it as `chatStore`.
 
-Proposed, needs Ilyas: the lease of two minutes, as `/api/chat` may take 60 seconds.
+- **`beginRun(scope, input)`:** one short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model. A refusal is a value, not an error: `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`, `STALE_ACTION` or `RATE_LIMITED` with `retryAt`. A `clientMessageId` that is empty or too long throws the 400 of §2.2.
+- **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The id counts per outlet and user.
+- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Whether the price still holds against current costs is for the runtime to calculate.
+- **`finishRun(scope, run, reply, pendingPlan?)`:** stores the status, events, trace, refs, the reply and the open question together, or nothing. Call it before the client gets `run.finished`. It throws when the run already ended or its lease is over, and the first result stays. When it throws on a database error, the run is still `RUNNING` and may be finished again.
+- **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10; the runtime does not fill them yet.
+- **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is `NOT_FOUND` or null, like one that does not exist.
+- **Lost server:** a run still `RUNNING` after its lease of two minutes ends as `FAILED` the next time somebody asks for it, with a reply in the thread and events to replay. It is not run again; the user sends a new message.
+- **Quota:** 15 runs in any 60 minutes, per user. A demo also counts per network address, because "Reset demo" makes a new user: pass `buckets: runBuckets(actor, request)` in the input. Without `buckets` only the user counts. The limit is fixed here, so `limit` and `windowMs` of the caller are not used. The address is kept only as a keyed hash; the table hangs on no outlet, so a reset does not clear it.
+
+Proposed, needs Ilyas: `buckets` in `BeginRunInput`.
 Proposed, needs the team: visitors behind one address (a shared Wi-Fi) share the 15 runs of a demo, as PRD §7 says "per sesi/IP".
 
-Not built: `finishRun`. The columns for events, trace, result refs, the pending price choice and the end time are there, but nothing fills them yet, except the events of a lost run. It waits for the agreement on `replaces` and on when a choice is stale ([PR #18](https://github.com/litelmurpi/techleague-apaya/pull/18#issuecomment-8065659433)).
+Not built: `finishRun` does not store a promo plan or PO drafts, so a draft of the chat AI does not reach Persetujuan yet. That joins the same transaction once `replaces` and the moment a choice is stale are agreed ([PR #18](https://github.com/litelmurpi/techleague-apaya/pull/18#issuecomment-8065659433)).
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
