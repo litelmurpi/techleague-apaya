@@ -928,7 +928,7 @@ function staleReason(ws: Workspace, d: PoDraft, now: number): string[] | null {
   const plan = ws.plans.find((p) => p.id === d.planId);
   const current = plan ? currentSnapshotFor(ws, plan.offerId, plan.budgetIdr) : null;
   const diff: string[] = [];
-  if (now > d.expiresAt) diff.push("Draf kedaluwarsa (lewat 24 jam)");
+  if (now >= d.expiresAt) diff.push("Draf kedaluwarsa (lewat 24 jam)");
   if (!current) diff.push("Paket tidak ada lagi di katalog");
   else if (hashSnapshot(current) !== d.sourceDataHash) diff.push(...diffSnapshots(d.snapshot, current));
   return diff.length ? diff : null;

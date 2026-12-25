@@ -310,10 +310,15 @@ describe("staleness (AT-08)", () => {
     const s = await scenario();
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
-    const later = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, later), 409, "STALE");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, new Date(draft.expiresAt)), 409, "STALE"); // from that very moment
     expect((err.extra.details as { diff: string[] }).diff).toContain("Draf kedaluwarsa");
     expect(await countPos(s.owner.outletId)).toBe(0);
+
+    const other = await scenario();
+    await wisudaPlan(other);
+    const [last] = await listDrafts(db, other.owner);
+    await approveDraft(db, other.owner, last.id, { idempotencyKey: "k", version: 1 }, new Date(Date.parse(last.expiresAt) - 1));
+    expect(await countPos(other.owner.outletId)).toBe(1);
   });
 
   it("a STALE draft can be revised into a fresh version that is approvable", async () => {
