@@ -37,8 +37,8 @@ async function scenario() {
   const undo = (saleId: string) => voidSale(db, owner, saleId, { reason: "Salah input", version: 1, idempotencyKey: `v${++key}` }, NOW);
   const plan = async () => (await listPlans(db, owner)).find((p) => p.id === planId)!;
   /** Saves what the page shows now, unless `posRef` says that it was opened earlier. */
-  const evaluate = async (source: unknown, actualUnitsSold: unknown, idempotencyKey = `e${++key}`, posRef?: string) =>
-    recordEvaluation(db, owner, planId, { source, actualUnitsSold, idempotencyKey, posRef: posRef ?? (await plan()).posSales.ref });
+  const evaluate = async (source: unknown, actualUnitsSold: unknown, idempotencyKey = `e${++key}`, posRef?: string, notes?: string) =>
+    recordEvaluation(db, owner, planId, { source, actualUnitsSold, idempotencyKey, posRef: posRef ?? (await plan()).posSales.ref, notes });
   const stored = () => db.$count(campaignEvaluations, eq(campaignEvaluations.promoPlanId, planId));
   return { owner, idOf, planId, sell, undo, evaluate, plan, stored };
 }
@@ -117,19 +117,32 @@ describe("evaluation from till sales (AT-16)", () => {
 
     const till = (await s.evaluate("POS", 2)).evaluation;
     expect(till).toMatchObject({ actualRevenueIdr: today.revenueIdr, actualCogsIdr: today.cogsIdr, actualGrossProfitIdr: today.grossProfitIdr });
-    expect((await s.evaluate("MANUAL", 5)).evaluation.actualCogsIdr).toBe(today.cogsIdr + 3 * HPP);
+    // Two units from the till and three the owner reported: the two parts of the HPP add up to the total.
+    expect((await s.evaluate("MANUAL", 5)).evaluation).toMatchObject({
+      posUnits: 2, posCogsIdr: today.cogsIdr, estimatedUnits: 3, estimatedCogsIdr: 3 * HPP, actualCogsIdr: today.cogsIdr + 3 * HPP,
+    });
+    expect(till).toMatchObject({ posCogsIdr: today.cogsIdr, estimatedUnits: 0, estimatedCogsIdr: 0 });
   });
 
   it("keeps a stored evaluation when a sale is voided later, and shows the new till figure beside it", async () => {
     const s = await scenario();
     const { saleId } = await s.sell(2);
-    await s.evaluate("POS", 2, "first");
+    const seen = (await s.plan()).posSales.ref;
+    const first = await s.evaluate("POS", 2, "first", seen, "Hujan dari siang");
     await s.undo(saleId);
     const plan = await s.plan();
     expect([plan.posSales.units, plan.evaluations[0].actualUnitsSold, plan.evaluations[0].actualCogsIdr]).toEqual([0, 2, 2 * HPP]);
     // A lost answer is still answered with the first result, although the till has changed since.
-    expect(await s.evaluate("POS", 2, "first")).toMatchObject({ replayed: true, evaluation: { id: plan.evaluations[0].id } });
-    expect((await refusal(s.evaluate("MANUAL", 2, "first")))?.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(await s.evaluate("POS", 2, "first", seen, " Hujan dari siang ")).toEqual({ ...first, replayed: true });
+    // The key stands for everything that was sent, so any other content is refused instead of answered with old figures.
+    for (const other of [
+      s.evaluate("MANUAL", 2, "first", seen, "Hujan dari siang"),
+      s.evaluate("POS", 3, "first", seen, "Hujan dari siang"),
+      s.evaluate("POS", 2, "first", plan.posSales.ref, "Hujan dari siang"),
+      s.evaluate("POS", 2, "first", seen, "Cerah"),
+      s.evaluate("POS", 2, "first", seen),
+    ])
+      expect(await refusal(other)).toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     expect(await s.stored()).toBe(1);
   });
 

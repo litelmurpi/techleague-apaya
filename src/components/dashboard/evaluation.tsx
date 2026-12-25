@@ -193,6 +193,11 @@ function PlanEvaluation({ plan, isSynthetic, save }: { plan: PromoPlan; isSynthe
             </Field>
           )}
           {raw !== "" && !valid ? <p className="text-[13px] text-[var(--d-danger)]">{isNumber ? `Kasir sudah mencatat ${sold} paket, jadi totalnya tidak bisa lebih kecil.` : "Angkanya terlalu besar."}</p> : null}
+          {ev && source === "MANUAL" && sold > 0 && units > sold ? (
+            <p className="text-[13px] text-[var(--d-mute)]">
+              HPP {formatRupiah(ev.actualCogsIdr)} = {sold} paket dari kasir {formatRupiah(ev.actualCogsIdr - (units - sold) * plan.hppIdr)} + {units - sold} paket perkiraan {formatRupiah((units - sold) * plan.hppIdr)} memakai HPP rencana.
+            </p>
+          ) : null}
           <dl className="grid grid-cols-2 gap-3 text-[13px]">
             <div>
               <dt className="text-[var(--d-mute)]">Harga</dt>
@@ -221,7 +226,7 @@ function PlanEvaluation({ plan, isSynthetic, save }: { plan: PromoPlan; isSynthe
             <Panel className="grid grid-cols-2 sm:grid-cols-3">
               <Metric k="Unit" target={`${ev.targetQty}`} actual={`${ev.actualUnitsSold}`} diff={`${ev.unitVariance > 0 ? "+" : ev.unitVariance < 0 ? "−" : ""}${Math.abs(ev.unitVariance)} paket`} neg={ev.unitVariance < 0} />
               <Metric k="Omzet" target={formatRupiah(ev.targetRevenueIdr)} actual={formatRupiah(ev.actualRevenueIdr)} diff={formatRupiah(ev.revenueVarianceIdr)} neg={ev.revenueVarianceIdr < 0} />
-              <Metric k="HPP riil" target={formatRupiah(ev.targetQty * ev.hppIdr)} actual={formatRupiah(ev.actualCogsIdr)} />
+              <Metric k={units === sold ? "HPP riil" : sold ? "HPP (sebagian perkiraan)" : "HPP (perkiraan)"} target={formatRupiah(ev.targetQty * ev.hppIdr)} actual={formatRupiah(ev.actualCogsIdr)} />
               <Metric k="Laba kotor" target={formatRupiah(ev.targetGrossProfitIdr)} actual={formatRupiah(ev.actualGrossProfitIdr)} diff={formatRupiah(ev.actualGrossProfitIdr - ev.targetGrossProfitIdr)} neg={ev.actualGrossProfitIdr < ev.targetGrossProfitIdr} />
               <div className="col-span-2 flex flex-col justify-center gap-2 border-t border-[var(--d-line)] p-4">
                 <p className="flex items-baseline justify-between text-[13px] text-[var(--d-mute)]">
@@ -270,7 +275,7 @@ function PlanEvaluation({ plan, isSynthetic, save }: { plan: PromoPlan; isSynthe
                       <td className={cx(tdCls, "font-mono text-[12.5px]")}>{formatWib(h.createdAt)}</td>
                       <td className={tdCls}>
                         {SOURCE_LABEL[h.source ?? "MANUAL"]}
-                        {h.source === "MANUAL" && h.posUnits ? <span className="block text-[12.5px] text-[var(--d-mute)]">{h.posUnits} dari kasir</span> : null}
+                        {h.source === "MANUAL" && h.posUnits ? <span className="block text-[12.5px] text-[var(--d-mute)]">{h.posUnits} dari kasir, {h.actualUnitsSold - h.posUnits} perkiraan</span> : null}
                       </td>
                       <td className={cx(tdCls, numCls)}>
                         {h.actualUnitsSold}/{h.targetQty}

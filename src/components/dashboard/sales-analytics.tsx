@@ -84,7 +84,7 @@ function DataNote({ data, refresh }: { data: SalesAnalytics; refresh: () => Prom
   const notes = [
     periodLabel(period),
     period.to === data.today ? `sampai ${formatWib(Date.parse(data.asOf)).split(", ")[1].slice(0, 5)} WIB` : null,
-    coverage < 1 ? `tercatat ${observedDays} dari ${(Date.parse(period.to) - Date.parse(period.from)) / 86_400_000 + 1} hari` : null,
+    coverage < 1 ? `cakupan pencatatan POS ${observedDays} dari ${(Date.parse(period.to) - Date.parse(period.from)) / 86_400_000 + 1} hari` : null,
     sourceKind === "synthetic" ? "data contoh" : null,
   ];
   return (
@@ -619,7 +619,7 @@ function StockForecast({ stock }: { stock: StockOutlook[] }) {
               {[
                 s.available === null ? null : `sisa ${formatQty(s.available, s.unit)}`,
                 s.status === "LOW" ? `± ${formatNumber(s.daysLeft!)} hari` : null,
-                s.leadTimeDays === null ? "belum ada supplier" : `kirim ${s.leadTimeDays} hari`,
+                s.leadTimeDays === null ? "waktu kirim belum diketahui" : `kirim ${s.leadTimeDays} hari`,
               ]
                 .filter(Boolean)
                 .join(" · ")}

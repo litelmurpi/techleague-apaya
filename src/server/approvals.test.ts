@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
@@ -21,6 +21,7 @@ import { createPlan, type PlanOutcome } from "./plans";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
@@ -310,10 +311,15 @@ describe("staleness (AT-08)", () => {
     const s = await scenario();
     await wisudaPlan(s);
     const [draft] = await listDrafts(db, s.owner);
-    const later = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
-    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, later), 409, "STALE");
+    const err = await expectApiError(approveDraft(db, s.owner, draft.id, { idempotencyKey: "k", version: 1 }, new Date(draft.expiresAt)), 409, "STALE"); // from that very moment
     expect((err.extra.details as { diff: string[] }).diff).toContain("Draf kedaluwarsa");
     expect(await countPos(s.owner.outletId)).toBe(0);
+
+    const other = await scenario();
+    await wisudaPlan(other);
+    const [last] = await listDrafts(db, other.owner);
+    await approveDraft(db, other.owner, last.id, { idempotencyKey: "k", version: 1 }, new Date(Date.parse(last.expiresAt) - 1));
+    expect(await countPos(other.owner.outletId)).toBe(1);
   });
 
   it("a STALE draft can be revised into a fresh version that is approvable", async () => {
@@ -414,7 +420,11 @@ describe("audit trail", () => {
     await db.transaction(async (tx) => {
       for (let i = 0; i < 3; i++) await writeAudit(tx, { actor: a.owner, action: `TOGETHER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
     });
-    for (let i = 0; i < 4; i++) await writeAudit(db, { actor: a.owner, action: `LATER_${i}`, entityType: "outlet", entityId: a.owner.outletId });
+    const later = async (action: string) => {
+      vi.advanceTimersByTime(1); // the clock of this file stands still otherwise
+      await writeAudit(db, { actor: a.owner, action, entityType: "outlet", entityId: a.owner.outletId });
+    };
+    for (let i = 0; i < 4; i++) await later(`LATER_${i}`);
     const all = (await listAudit(db, a.owner)).items.map((e) => e.id);
     expect(all).toHaveLength(7);
 
@@ -424,7 +434,7 @@ describe("audit trail", () => {
       const page = await listAudit(db, a.owner, { limit: 2, cursor });
       paged.push(...page.items.map((e) => e.id));
       cursor = page.nextCursor ?? undefined;
-      await writeAudit(db, { actor: a.owner, action: "MEANWHILE", entityType: "outlet", entityId: a.owner.outletId }); // new events do not shift the pages
+      await later("MEANWHILE"); // new events do not shift the pages
     } while (cursor);
     expect(paged).toEqual(all);
     expect((await listAudit(db, b.owner, { cursor: all[0] })).items).toEqual([]);
