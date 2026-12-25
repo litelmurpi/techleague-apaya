@@ -77,7 +77,7 @@ describe("Chat HQ on the server", () => {
     const first = await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.");
     const asked = await say(actor, "Siapkan 40 Paket Wisuda harga Rp22.000, anggaran Rp400.000.");
     expect(asked.plan).toBeNull();
-    expect(asked.messages.at(-1)).toMatchObject({ status: "AWAITING_INPUT" });
+    expect(asked.messages.at(-1)).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("putuskan dulu di Persetujuan") });
     expect([card(asked, "approval"), card(asked, "poster")]).toEqual([undefined, undefined]); // nothing was made
     expect(asked.messages.at(-1)!.steps!.map((s) => s.tool)).not.toContain("prepare_po_draft");
     const choice = card(asked, "replace")!;
@@ -98,6 +98,18 @@ describe("Chat HQ on the server", () => {
     await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
     await say(actor, "Siapkan 45 Paket Wisuda harga Rp22.000.");
     expect((await listPlans(db, actor)).find((p) => p.id === second.plan!.id)!.status).toBe("EXECUTED");
+  });
+
+  it("asks as well when the stock covers the running plan, without pointing to a draft that does not exist", async () => {
+    const actor = await owner();
+    const running = await say(actor, "Siapkan 10 Paket Wisuda harga Rp22.000.");
+    expect(running.plan!.status).toBe("READY");
+    const asked = await say(actor, "Siapkan 12 Paket Wisuda harga Rp22.000.");
+    expect(asked.messages.at(-1)!.text).toContain("masih berjalan");
+    expect(asked.messages.at(-1)!.text).not.toContain("Persetujuan");
+    expect((await listPlans(db, actor)).map((p) => p.status)).toEqual(["READY"]);
+    await pick(actor, card(asked, "replace")!);
+    expect((await listPlans(db, actor)).map((p) => p.status)).toEqual(["READY", "SUPERSEDED"]);
   });
 
   it("an old card never closes a newer draft: two tabs, one price card opened before the other tab made a plan", async () => {
