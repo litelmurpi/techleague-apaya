@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
@@ -20,6 +20,7 @@ import { createPlan, type PlanOutcome } from "./plans";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
