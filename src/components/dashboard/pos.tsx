@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownUp, Ban, Boxes, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket } from "lucide-react";
+import { ArrowDownUp, Ban, Boxes, CircleCheck, Minus, PackageCheck, PackagePlus, Plus, ReceiptText, ShoppingBasket } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import { formatQty, formatRupiah, type BaseUnit } from "@/lib/umkm-engine";
 import { ErrorText, ServerGate, messageOf, useIdempotentWrite, useServerData, type Session } from "./server-data";
@@ -42,7 +42,15 @@ type Movement = {
   reason: string | null;
   createdAt: string;
 };
-type PosData = { session: Session; menu: MenuItem[]; promos: Promo[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
+/** A purchase order that still waits for goods. Only the owner gets the supplier. */
+type OpenOrder = {
+  poRef: string;
+  poNumber: string;
+  orderedAt: string;
+  supplierName?: string;
+  lines: { itemId: string; name: string; unit: BaseUnit; ordered: number; received: number; remaining: number }[];
+};
+type PosData = { session: Session; orders: OpenOrder[]; menu: MenuItem[]; promos: Promo[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
 
 const REASON_LABEL = { NO_PRICE: "Belum ada harga", DATA_INCOMPLETE: "Data belum lengkap", OUT_OF_STOCK: "Bahan habis" };
 const KIND_LABEL = { SALE: "Penjualan", VOID: "Pembatalan", RECEIPT: "Barang masuk", ADJUSTMENT: "Koreksi" };
@@ -58,14 +66,15 @@ const time = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", 
 const when = (iso: string) => time.format(new Date(iso));
 
 async function fetchData(session: Session): Promise<PosData> {
-  const [menu, promos, sales, stock, movements] = await Promise.all([
+  const [menu, promos, sales, stock, movements, orders] = await Promise.all([
     api<{ items: MenuItem[] }>("/api/catalog"),
     api<{ items: Promo[] }>("/api/pos/promos"),
     api<{ items: Receipt[] }>("/api/pos/sales"),
     api<{ items: StockRow[] }>("/api/inventory"),
     api<{ items: Movement[] }>("/api/inventory/movements"),
+    api<{ items: OpenOrder[] }>("/api/inventory/receipts"),
   ]);
-  return { session, menu: menu.items, promos: promos.items, sales: sales.items, stock: stock.items, movements: movements.items };
+  return { session, menu: menu.items, promos: promos.items, sales: sales.items, stock: stock.items, movements: movements.items, orders: orders.items };
 }
 
 export function Pos() {
@@ -116,7 +125,7 @@ function PosTabs({ data, refresh }: { data: PosData; refresh: () => Promise<void
       ) : null}
       {tab === "stock" ? (
         <div role="tabpanel" id="pos-panel-stock" aria-labelledby="pos-tab-stock">
-          <Stock stock={data.stock} movements={data.movements} isOwner={isOwner} onChanged={refresh} />
+          <Stock stock={data.stock} orders={data.orders} movements={data.movements} isOwner={isOwner} onChanged={refresh} />
         </div>
       ) : null}
     </div>
@@ -443,10 +452,12 @@ function VoidDialog({ sale, onClose, onChanged }: { sale: Receipt; onClose: () =
 // Stock and ledger
 // ---------------------------------------------------------------------------
 
-function Stock({ stock, movements, isOwner, onChanged }: { stock: StockRow[]; movements: Movement[]; isOwner: boolean; onChanged: () => Promise<void> }) {
+function Stock({ stock, orders, movements, isOwner, onChanged }: { stock: StockRow[]; orders: OpenOrder[]; movements: Movement[]; isOwner: boolean; onChanged: () => Promise<void> }) {
+  const [arrived, setArrived] = useState<string | null>(null); // kept here: the list goes when the last order is complete
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
       <div className="flex min-w-0 flex-col gap-4">
+        {orders.length > 0 || arrived ? <OpenOrders orders={orders} notice={arrived} onDone={setArrived} onChanged={onChanged} /> : null}
         <Panel>
           <PanelHead icon={Boxes} title="Stok bahan" />
           <div className="d-scroll overflow-x-auto">
@@ -510,12 +521,115 @@ function Stock({ stock, movements, isOwner, onChanged }: { stock: StockRow[]; mo
           )}
         </Panel>
       </div>
-      <StockForm stock={stock} isOwner={isOwner} onChanged={onChanged} />
+      <StockForm stock={stock} orders={orders} isOwner={isOwner} onChanged={onChanged} />
     </div>
   );
 }
 
-function StockForm({ stock, isOwner, onChanged }: { stock: StockRow[]; isOwner: boolean; onChanged: () => Promise<void> }) {
+/** 10.000 ml is typed as 10 L. */
+const bigUnit = (qty: number, unit: BaseUnit) => (unit !== "pcs" && qty >= 1000 ? { unit: INPUT_UNITS[unit][1], factor: 1000 } : { unit: unit as string, factor: 1 });
+
+function OpenOrders({ orders, notice, onDone, onChanged }: { orders: OpenOrder[]; notice: string | null; onDone: (notice: string) => void; onChanged: () => Promise<void> }) {
+  const [targetId, setTargetId] = useState("");
+  const target = orders.find((o) => o.poRef === targetId);
+  return (
+    <Panel>
+      <PanelHead icon={PackageCheck} title="Menunggu barang datang" meta={orders.length ? `${orders.length} PO` : "Semua PO sudah datang"} />
+      {notice ? (
+        <p role="status" className="flex items-center gap-2 border-b border-[var(--d-line)] px-4 py-2.5 text-[13.5px] text-[var(--d-ok)] last:border-b-0">
+          <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+          {notice}
+        </p>
+      ) : null}
+      <ul className="empty:hidden">
+        {orders.map((order) => (
+          <li key={order.poRef} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--d-line)] px-4 py-3 last:border-b-0">
+            <div className="min-w-0 flex-1 basis-56">
+              <p className="font-mono text-[13px] font-medium">{order.poNumber}</p>
+              <p className="text-[13px] text-[var(--d-mute)]">
+                {order.supplierName ? `${order.supplierName} · ` : ""}
+                {when(order.orderedAt)}
+              </p>
+              <ul className="mt-1 text-[14px] tabular-nums">
+                {order.lines.map((l) => (
+                  <li key={l.itemId}>
+                    {l.name}: {l.remaining > 0 ? `kurang ${formatQty(l.remaining, l.unit)}` : "sudah lengkap"}
+                    {l.received > 0 && l.remaining > 0 ? <span className="text-[var(--d-mute)]"> dari {formatQty(l.ordered, l.unit)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <Btn icon={PackagePlus} onClick={() => setTargetId(order.poRef)}>
+              Catat barang datang
+            </Btn>
+          </li>
+        ))}
+      </ul>
+      {target ? <ReceiveDialog order={target} onClose={() => setTargetId("")} onDone={onDone} onChanged={onChanged} /> : null}
+    </Panel>
+  );
+}
+
+function ReceiveDialog({ order, onClose, onDone, onChanged }: { order: OpenOrder; onClose: () => void; onDone: (notice: string) => void; onChanged: () => Promise<void> }) {
+  const lines = order.lines.filter((l) => l.remaining > 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const write = useIdempotentWrite();
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const typed = lines.map((l) => ({ itemId: l.itemId, qty: Number(String(f.get(l.itemId) ?? "").trim().replace(",", ".") || "0"), unit: bigUnit(l.remaining, l.unit).unit }));
+    if (typed.some((l) => !(l.qty >= 0))) return setError("Jumlah harus berupa angka.");
+    const items = typed.filter((l) => l.qty > 0);
+    if (items.length === 0) return setError("Isi jumlah minimal satu bahan yang datang.");
+    const note = String(f.get("note") ?? "").trim();
+    setBusy(true);
+    setError(null);
+    try {
+      const { replayed } = await write<{ replayed: boolean }>("/api/inventory/receipts", { items, poRef: order.poRef, reason: `Barang ${order.poNumber}${note ? `: ${note}` : ""}` });
+      onDone(replayed ? `Barang ${order.poNumber} sudah tercatat dari percobaan sebelumnya, jadi stok tidak ditambah lagi.` : `Barang ${order.poNumber} dicatat. Stok sudah bertambah.`);
+      await onChanged();
+      onClose();
+    } catch (err) {
+      setError(messageOf(err));
+      setBusy(false);
+      if (err instanceof ApiFailure && err.status === 409) await onChanged();
+    }
+  }
+
+  return (
+    <Dialog title="Catat barang datang" onClose={onClose}>
+      <form onSubmit={submit} className="flex flex-col gap-4 p-5">
+        <div>
+          <h2 className="text-[16px] font-semibold">Barang datang</h2>
+          <p className="font-mono text-[13px] text-[var(--d-mute)]">{order.poNumber}</p>
+        </div>
+        <p className="text-[14px] text-[var(--d-mute)]">Hitung barangnya dulu, lalu isi jumlah yang benar-benar datang. Isi 0 kalau belum datang; sisanya bisa dicatat nanti.</p>
+        {lines.map((l) => {
+          const { unit, factor } = bigUnit(l.remaining, l.unit);
+          return (
+            <Field key={l.itemId} label={`${l.name} (${unit})`} hint={`Belum datang: ${formatQty(l.remaining, l.unit)}`}>
+              <input name={l.itemId} required inputMode="decimal" defaultValue={String(l.remaining / factor).replace(".", ",")} className={inputCls} />
+            </Field>
+          );
+        })}
+        <Field label="Catatan (opsional)">
+          <input name="note" maxLength={200} className={inputCls} placeholder="Satu kemasan penyok" />
+        </Field>
+        {error ? <ErrorText>{error}</ErrorText> : null}
+        <div className="flex justify-end gap-2">
+          <Btn onClick={onClose}>Kembali</Btn>
+          <Btn type="submit" variant="primary" disabled={busy}>
+            {busy ? "Menyimpan…" : "Tambah ke stok"}
+          </Btn>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function StockForm({ stock, orders, isOwner, onChanged }: { stock: StockRow[]; orders: OpenOrder[]; isOwner: boolean; onChanged: () => Promise<void> }) {
   const [mode, setMode] = useState<"in" | "out">("in");
   const [itemId, setItemId] = useState(stock[0]?.itemId ?? "");
   const [busy, setBusy] = useState(false);
@@ -523,6 +637,7 @@ function StockForm({ stock, isOwner, onChanged }: { stock: StockRow[]; isOwner: 
   const write = useIdempotentWrite();
   const item = stock.find((s) => s.itemId === itemId);
   const removing = isOwner && mode === "out";
+  const waiting = removing ? undefined : orders.find((o) => o.lines.some((l) => l.itemId === itemId && l.remaining > 0));
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -570,6 +685,11 @@ function StockForm({ stock, isOwner, onChanged }: { stock: StockRow[]; isOwner: 
             ))}
           </select>
         </Field>
+        {waiting ? (
+          <p className="rounded-[10px] bg-[var(--d-warn-bg)] px-3 py-2 text-[13px] text-[var(--d-warn)]">
+            {waiting.poNumber} masih menunggu bahan ini. Kalau barangnya dari PO itu, catat di &ldquo;Menunggu barang datang&rdquo; supaya tidak terhitung dua kali.
+          </p>
+        ) : null}
         <div className="grid grid-cols-[1fr_96px] gap-2">
           <Field label="Jumlah">
             <input name="qty" required inputMode="decimal" className={inputCls} placeholder="0" />

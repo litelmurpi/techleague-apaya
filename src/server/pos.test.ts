@@ -20,7 +20,7 @@ import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
 import { createSale, listCatalog, listPromos, listSales, usageOf, voidSale } from "./pos";
 import { signSession } from "./session";
-import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
+import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
 
 let db: Database;
 beforeAll(async () => {
@@ -287,6 +287,39 @@ describe("receipts and adjustments (AT-18)", () => {
     expect(await s.stockOf("Susu Oat")).toBe(15_000);
   });
 
+  it("lists the orders that still wait for goods, with what is left of each line", async () => {
+    const s = await scenario();
+    const other = await scenario();
+    const order = async (targetQty: number, key: string, at: Date) => {
+      const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty, priceIdr: 22_000 }, at);
+      if (plan.status !== "CREATED") throw new Error(plan.status);
+      return (await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: key, version: 1 }, at)).po;
+    };
+    const receive = (poRef: string | undefined, key: string, qty: number) =>
+      receiveStock(db, s.staff, { items: [{ itemId: s.itemId("Susu Oat"), qty, unit: "ml" }], reason: "Terima", poRef, idempotencyKey: key }, NOW);
+    expect(await listOpenOrders(db, s.owner)).toEqual({ items: [], nextCursor: null });
+    const first = await order(50, "p1", NOW);
+    const second = await order(40, "p2", new Date(NOW.getTime() + 60_000));
+
+    await receive(undefined, "loose", 500); // bought without a PO
+    await receive(first.id, "r1", 2_500.5);
+    const { items } = await listOpenOrders(db, s.owner);
+    expect(items.map((o) => o.poNumber)).toEqual([first.poNumber, second.poNumber]);
+    expect(items[0]).toEqual({
+      poRef: first.id,
+      poNumber: first.poNumber,
+      orderedAt: first.createdAt,
+      supplierName: first.supplierName,
+      lines: [{ itemId: s.itemId("Susu Oat"), name: "Susu Oat", unit: "ml", ordered: 10_000, received: 2_500.5, remaining: 7_499.5 }],
+    });
+    expect(items[1].lines[0].received).toBe(0);
+    expect((await listOpenOrders(db, other.owner)).items).toEqual([]);
+    await expectApiError(receiveStock(db, other.owner, { items: [{ itemId: other.itemId("Susu Oat"), qty: 1, unit: "L" }], reason: "Terima", poRef: first.id, idempotencyKey: "x" }, NOW), 404, "NOT_FOUND");
+
+    await receive(first.id, "r2", 7_499.5);
+    expect((await listOpenOrders(db, s.staff)).items.map((o) => o.poNumber)).toEqual([second.poNumber]);
+  });
+
   it("only the OWNER corrects stock, never below zero", async () => {
     const s = await scenario();
     const adjust = (actor: typeof s.owner, delta: number, key: string) =>
@@ -366,12 +399,17 @@ describe("menu, demo reset and HTTP", () => {
     const res = await h.saleCreate(call("/api/pos/sales", { cart }, { "idempotency-key": "h1" }));
     expect(res.status).toBe(201);
     const bodies = [await res.text()];
-    for (const r of [h.salesList(call("/api/pos/sales")), h.catalogList(call("/api/catalog")), h.inventoryList(call("/api/inventory")), h.movementsList(call("/api/inventory/movements"))]) {
+    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, new Date());
+    if (plan.status !== "CREATED") throw new Error(plan.status);
+    await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: "p", version: 1 });
+    for (const r of [h.openOrders(call("/api/inventory/receipts")), h.salesList(call("/api/pos/sales")), h.catalogList(call("/api/catalog")), h.inventoryList(call("/api/inventory")), h.movementsList(call("/api/inventory/movements"))]) {
       const got = await r;
       expect(got.status).toBe(200);
       bodies.push(await got.text());
     }
+    expect(bodies[1]).toContain("PO-");
     expect(bodies.join("\n")).not.toMatch(/hpp|unitCost|margin|supplier/i);
+    expect(bodies[1]).not.toMatch(/idr|price|total/i);
     expect((await h.saleCreate(call("/api/pos/sales", { cart }, { "idempotency-key": "h2", origin: "https://evil.example" }))).status).toBe(403);
     expect((await h.saleCreate(new Request("http://localhost/api/pos/sales", { method: "POST", body: "{}" }))).status).toBe(401);
     expect((await h.stockAdjust(call("/api/inventory/adjustments", { items: [] }))).status).toBe(403);

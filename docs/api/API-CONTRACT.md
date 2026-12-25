@@ -381,6 +381,18 @@ Status: **In review** ([PR #22](https://github.com/litelmurpi/techleague-apaya/p
 - **One transaction per demo, oldest first:** a demo that fails is logged and tried again the next day, and does not keep the others. A run that is cut off keeps what it did.
 - **Two new indexes** (`sale_lines.offer_id`, `stock_movements.operation_id`): without them each deletion read these tables in full. This also made "Reset demo" slower with every other demo in the database.
 
+### 2.18. Implemented by Sandy (26 Des 2026): receiving goods of a PO
+
+Status: **Local** on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/pos`. No migration.
+
+- **`GET /api/inventory/receipts` (new, proposed):** the POs of the outlet that still wait for goods, oldest first: `{poRef, poNumber, orderedAt, lines: [{itemId, name, unit, ordered, received, remaining}]}`. An order leaves the list when every line is complete.
+- **Roles:** OWNER and STAFF, because both may receive goods (§2.3). No price or total for either; `supplierName` is added for OWNER only. `GET /api/purchase-orders` stays OWNER only.
+- **UI:** "Menunggu barang datang" lists the orders. "Catat barang datang" fills in what is left, the user corrects it, and one `POST /api/inventory/receipts` with `poRef` records it. 0 means not arrived. The form for goods without a PO warns when an open order still waits for that item, so a delivery is not counted twice.
+
+Proposed, needs Azfa: staff see the PO number and quantities, but not the supplier.
+
+Not built: closing an order that will never be complete. It stays in the list.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:

@@ -205,7 +205,7 @@ export function DraftView({
         ) : null}
         {draft.status === "EXECUTED" && draft.poNumber ? (
           <Note tone="ok" icon={Check}>
-            <span className="font-mono font-semibold">{draft.poNumber}</span> tercatat {draft.decidedAt ? formatWib(draft.decidedAt) : ""}. Stok belum berubah sampai barang diterima.
+            <span className="font-mono font-semibold">{draft.poNumber}</span> tercatat {draft.decidedAt ? formatWib(draft.decidedAt) : ""}. Stok bertambah saat barang datang dan dicatat di POS, tab Stok.
           </Note>
         ) : null}
         {draft.status === "REJECTED" ? <Note tone="info" icon={Ban}>Ditolak: {draft.rejectReason}</Note> : null}

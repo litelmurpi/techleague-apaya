@@ -32,7 +32,7 @@ export function serverDraftActions({ id, planVersion: version }: ServerDraft, { 
   };
   return {
     // One key per draft: a double click or a retry after a timeout returns the same PO.
-    approve: () => send<{ poNumber: string }>("approve", { version }, (po) => `${po.poNumber} tercatat. Stok belum berubah sampai barang diterima.`, `approve-${id}`),
+    approve: () => send<{ poNumber: string }>("approve", { version }, (po) => `${po.poNumber} tercatat. Stok bertambah saat barang datang dan dicatat di POS, tab Stok.`, `approve-${id}`),
     reject: (reason) => send("reject", { version, reason }, () => "Draf ditolak. Tidak ada PO yang dibuat."),
     revise: (revision) => send<{ version: number }>("revise", revision, (r) => `Revisi disimpan sebagai versi ${r.version}. Versi baru perlu persetujuan sendiri.`),
     recalculate: () => send<{ version: number }>("revise", {}, (r) => `Dihitung ulang dengan data terbaru sebagai versi ${r.version}.`),
