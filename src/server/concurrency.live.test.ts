@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
-import { automations, businessEvents, campaignEvaluations, catalogOffers, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+import { automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
@@ -103,6 +103,8 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
 
   it("AT-19: sales and dispatchers at the same time give one job per low item and lose no event", async () => {
     const { actor, offerId } = await demo();
+    const [oat] = await db.select().from(inventoryItems).where(and(eq(inventoryItems.outletId, actor.outletId), eq(inventoryItems.name, "Susu Oat")));
+    await db.update(inventorySnapshots).set({ stockBaseUnit: "2300" }).where(eq(inventorySnapshots.inventoryItemId, oat.id)); // low from the second sale on
     const sell = (i: number) => createSale(db, actor, { cart: [{ offerId, qty: 1 }], idempotencyKey: `sale-${i}` });
     await sell(0);
     await Promise.all([1, 2, 3, 4].flatMap((i) => [sell(i), dispatchEvents(db, { outletId: actor.outletId })]));
@@ -110,8 +112,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
 
     const events = await db.select().from(businessEvents).where(eq(businessEvents.outletId, actor.outletId));
     expect([events.length, events.filter((e) => e.dispatchedAt === null).length]).toEqual([5, 0]);
-    // Caramel syrup is out in the demo; nothing else runs low after five packages.
-    expect(await db.select().from(stockEpisodes).where(eq(stockEpisodes.outletId, actor.outletId))).toHaveLength(1);
+    expect(await db.select().from(stockEpisodes).where(eq(stockEpisodes.outletId, actor.outletId))).toMatchObject([{ inventoryItemId: oat.id, status: "OPEN" }]);
     expect(await db.select().from(jobs).where(eq(jobs.outletId, actor.outletId))).toHaveLength(1);
   });
 
