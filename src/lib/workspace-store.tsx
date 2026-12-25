@@ -18,10 +18,16 @@ import {
   validateAutomation,
   type ActionResult,
   type AutomationInput,
+  type ChatMessage,
   type CustomWorkspaceInput,
+  type PromoPlan,
   type Role,
   type Workspace,
 } from "./workspace-model";
+
+import { mergeBusinessData, type BusinessData } from "./business-data";
+import { addChatReply, mergeServerPlans, type ServerPlan } from "./server-plans";
+import type { DraftStatus } from "./umkm-engine";
 
 export type Notice = { kind: "ok" | "error"; text: string; at: number };
 
@@ -89,6 +95,11 @@ function noticeFrom(result: ActionResult): Notice {
   return { kind: result.ok ? "ok" : "error", text: result.message, at: Date.now() };
 }
 
+function updatePreset(presetKey: string | null, fn: (ws: Workspace) => Workspace) {
+  const s = load();
+  commit({ ...s, workspaces: s.workspaces.map((w) => (w.presetKey === presetKey ? fn(w) : w)) });
+}
+
 export const actions = {
   /** Replaces the active workspace with the output of a pure transition. */
   apply<Result extends ActionResult>(fn: (ws: Workspace, role: Role, now: number) => { ws: Workspace; result?: Result } | Workspace, { showNotice = true } = {}): Result | undefined {
@@ -116,6 +127,10 @@ export const actions = {
       return { ws: next, result: { ...result, run } };
     }, { showNotice: false });
   },
+  /** Shows the role of the server session, without a message: the visitor did not do anything. */
+  adoptRole(role: Role) {
+    commit({ ...load(), role });
+  },
   setRole(role: Role) {
     commit({ ...load(), role, notice: { kind: "ok", text: role === "OWNER" ? "Masuk sebagai Pemilik." : "Masuk sebagai Staf. Persetujuan PO dan kebijakan terkunci.", at: Date.now() } });
   },
@@ -140,6 +155,22 @@ export const actions = {
     const next = refreshStaleness(ws, Date.now());
     if (next !== ws) commit({ ...s, workspaces: s.workspaces.map((w) => (w.id === ws.id ? next : w)) });
   },
+  /** Plans stored on the server, for the workspace the server session belongs to. */
+  mergeServerPlans(presetKey: string | null, plans: ServerPlan[], drafts: { planId: string; status: DraftStatus }[]) {
+    updatePreset(presetKey, (ws) => mergeServerPlans(ws, plans, drafts));
+  },
+  syncBusinessData(presetKey: string | null, data: BusinessData) {
+    updatePreset(presetKey, (ws) => mergeBusinessData(ws, data, Date.now()));
+  },
+  addChatReply(presetKey: string, reply: { messages: ChatMessage[]; plan: PromoPlan | null }) {
+    updatePreset(presetKey, (ws) => addChatReply(ws, reply));
+  },
+  notifyOk(text: string) {
+    commit({ ...load(), notice: { kind: "ok", text, at: Date.now() } });
+  },
+  notifyError(text: string) {
+    commit({ ...load(), notice: { kind: "error", text, at: Date.now() } });
+  },
   dismissNotice() {
     const s = load();
     if (s.notice) commit({ ...s, notice: null });
@@ -155,8 +186,10 @@ export function useActiveWorkspace() {
   return s ? { state: s, ws: activeWorkspace(s), role: s.role } : null;
 }
 
-export function useAutomationScheduler() {
+/** Runs the simulated automations. `paused` for a business on the server, whose schedules run there. */
+export function useAutomationScheduler(paused: boolean) {
   useEffect(() => {
+    if (paused) return;
     // shortcut: current-minute slots run while the demo is mounted, use a server scheduler for unattended runs.
     function runDue() {
       const s = load();
@@ -174,5 +207,5 @@ export function useAutomationScheduler() {
     runDue();
     const interval = window.setInterval(runDue, 15_000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [paused]);
 }
