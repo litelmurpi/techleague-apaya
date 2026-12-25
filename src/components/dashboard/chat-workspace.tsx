@@ -36,12 +36,14 @@ import {
 } from "lucide-react";
 import { formatPct, formatQty, formatRupiah } from "@/lib/umkm-engine";
 import {
+  priceChoiceText,
   quickPrompts,
   runHq,
   runPlanFromChat,
   type AgentKey,
   type Card,
   type ChatMessage,
+  type OpenPlan,
   type PromoPlan,
   type Route,
   type Workspace,
@@ -231,11 +233,12 @@ export function ChatWorkspace() {
     setText("");
   }
 
-  function choosePrice(card: Extract<Card, { type: "pricing" }>, priceIdr: number) {
-    if (running || card.budgetIdr === undefined) return;
-    const userText = `Pakai harga ${formatRupiah(priceIdr)} untuk ${card.targetQty} ${card.offerName}.`;
-    const plan = { offerId: card.offerId, targetQty: card.targetQty, priceIdr, budgetIdr: card.budgetIdr ?? null };
-    void start({ route: "HQ", userText, body: { action: { type: "SELECT_PRICE", ...plan } }, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
+  function choosePrice({ offerName, replaces, ...plan }: PriceChoice) {
+    if (running) return;
+    const userText = priceChoiceText(plan.priceIdr, plan.targetQty, offerName, replaces);
+    // The server replaces only the plan this card showed, and refuses when another one is open by now.
+    const body = { action: { type: "SELECT_PRICE", ...plan, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
+    void start({ route: "HQ", userText, body, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
   }
 
   function stop(e: React.MouseEvent) {
@@ -604,7 +607,9 @@ function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
   );
 }
 
-function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+type PriceChoice = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan | null };
+
+function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const steps = m.steps ?? [];
   return (
     <div className="hqc-msg is-agent">
@@ -687,7 +692,7 @@ function CardShell({ icon: Icon, title, tone = "default", children }: { icon: ty
   );
 }
 
-function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const { ws, role } = useWorkspace();
   const { drafts } = useServerDrafts(ws.presetKey);
   switch (card.type) {
@@ -740,7 +745,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
                   key={o.priceIdr}
                   type="button"
                   disabled={!card.actionable || needsNewPrompt || disabled}
-                  onClick={() => onChoose(card, o.priceIdr)}
+                  onClick={() => onChoose({ offerId: card.offerId, offerName: card.offerName, targetQty: card.targetQty, priceIdr: o.priceIdr, budgetIdr: card.budgetIdr ?? null, replaces: card.replaces ?? null })}
                   className="flex flex-col items-start rounded-[10px] border border-[var(--d-line-strong)] px-3 py-2.5 text-left transition-colors hover:border-[var(--d-ink)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[var(--d-line-strong)] disabled:hover:bg-transparent"
                 >
                   <span className="text-[17px] font-semibold tabular-nums">{formatRupiah(o.priceIdr)}</span>
@@ -749,7 +754,27 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
               ))}
             </div>
             {!card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
+            {card.replaces ? <p className="text-[12.5px] text-[var(--d-mute)]">Harga yang dipilih menggantikan rencana v{card.replaces.version} ({card.replaces.targetQty} paket, {formatRupiah(card.replaces.priceIdr)}) yang masih terbuka.</p> : null}
             {needsNewPrompt ? <p className="text-[12.5px] text-[var(--d-mute)]">Kirim ulang tujuan promo untuk memuat batas belanjanya.</p> : null}
+          </div>
+        </CardShell>
+      );
+    }
+    case "replace": {
+      const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces } = card;
+      return (
+        <CardShell icon={RotateCcw} title={`Rencana ${offerName} masih terbuka`} tone="warn">
+          <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)]">
+            <Stat k={`Sekarang, v${replaces.version}`} v={`${replaces.targetQty} × ${formatRupiah(replaces.priceIdr)}`} />
+            <Stat k="Rencana baru" v={`${targetQty} × ${formatRupiah(priceIdr)}`} />
+          </dl>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces })} disabled={disabled}>
+              Gantikan rencana v{replaces.version}
+            </Btn>
+            <Link href="/dashboard/approvals" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+              Buka Persetujuan
+            </Link>
           </div>
         </CardShell>
       );
