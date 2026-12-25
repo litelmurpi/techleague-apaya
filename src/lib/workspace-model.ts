@@ -182,6 +182,9 @@ export type TraceStep = {
   ms: number;
 };
 
+/** An open plan as a chat card showed it. The owner replaces exactly this one, or nothing. */
+export type OpenPlan = { planId: string; version: number; targetQty: number; priceIdr: number };
+
 export type Card =
   | { type: "clarify"; missing: string[]; href?: string; hrefLabel?: string }
   | { type: "guardrail"; reason: string }
@@ -198,7 +201,9 @@ export type Card =
       minPriceIdr: number;
       options: { priceIdr: number; marginPct: number }[];
       actionable: boolean;
+      replaces?: OpenPlan | null; // server replies only
     }
+  | { type: "replace"; offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan }
   | { type: "margin"; offerName: string; hppLines: HppLine[]; margin: MarginResult }
   | { type: "stock"; offerName: string; targetQty: number; stock: StockPlan }
   | { type: "poster"; posterId: string }
@@ -1318,6 +1323,10 @@ export function runHq(input: Workspace, prompt: string, route: Route, actor: Pla
 }
 
 /** Owner picks a trade-off option in the chat: appended as a user turn, then HQ recalculates. */
+/** What the owner says by choosing a price on a card. */
+export const priceChoiceText = (priceIdr: number, targetQty: number, offerName: string, replaces?: { version: number } | null) =>
+  `Pakai harga ${formatRupiah(priceIdr)} untuk ${targetQty} ${offerName}${replaces ? `, gantikan rencana v${replaces.version}` : ""}.`;
+
 export function runPlanFromChat(input: Workspace, req: PlanRequest, userText: string, actor: PlanActor): Workspace {
   const { role, now } = actor;
   const ws0 = clone(input);

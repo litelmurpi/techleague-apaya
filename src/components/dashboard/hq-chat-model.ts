@@ -61,11 +61,11 @@ export function threadMessages(ws: Pick<Workspace, "chat">, route: Route): ChatM
   return ws.chat.filter((m) => m.route === route);
 }
 
-/** A thread needs the owner when its latest reply offers price options, or a draft it proposed still waits. */
+/** A thread needs the owner when its latest reply offers price options or asks to replace a plan, or a draft it proposed still waits. */
 export function threadNeedsAction(ws: ChatView, route: Route): boolean {
   const msgs = threadMessages(ws, route);
   const last = msgs.at(-1);
-  if (last?.role === "agent" && last.cards?.some((c) => c.type === "pricing" && c.actionable)) return true;
+  if (last?.role === "agent" && last.cards?.some((c) => (c.type === "pricing" && c.actionable) || c.type === "replace")) return true;
   return msgs.some((m) =>
     m.cards?.some((c) => c.type === "approval" && c.draftIds.some((id) => ["PENDING", "STALE"].includes(ws.drafts.find((d) => d.id === id)?.status ?? ""))),
   );
