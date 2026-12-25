@@ -238,12 +238,13 @@ Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/ev
   - `POS`: the figure the owner saw. It must equal what the till has recorded.
   - `MANUAL` (default): includes the till sales. Below them is 422 `BELOW_POS_SALES`. Both errors carry `details.posUnits`.
 - **Till sales of a promo:** committed sales with that `promoRef`, and in them only the promo's own menu. Voided sales do not count.
-- **HPP:** units the till recorded keep the HPP stored on their sale, so the figures match the dashboard. Other units cost the HPP of the plan, as in PRD §6. Both are equal while costs have not changed.
+- **HPP:** units the till recorded keep the HPP stored on their sale, so the figures match the dashboard. Other units cost the HPP of the plan, as in PRD §6. Confirmed by Azfa on 25 Dec. The answer keeps the two apart, so the figures can be reconciled: `posUnits` and `posCogsIdr` come from the till, `estimatedUnits` and `estimatedCogsIdr` are an estimate, and the two amounts add up to `actualCogsIdr`.
+- **Retry:** the key belongs to the whole request (plan and version, `source`, `actualUnitsSold`, `posRef`, `notes`). The same request gives the first result, also when the sales have changed since; other content under the key is 409 `IDEMPOTENCY_CONFLICT`.
 - **`GET /api/plans`:** each plan adds `posSales: {units, cogsIdr, transactions, ref}` and `evaluations`, newest first.
 - **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
 - **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
 
-Differs from the first proposal: no `version` (a revision is a new plan id) and no `period` (all sales of the promo count). For Azfa: please confirm the HPP rule. For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
+Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

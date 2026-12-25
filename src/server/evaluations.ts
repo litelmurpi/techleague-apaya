@@ -4,8 +4,9 @@ import type { Database, Executor } from "@/db/types";
 import { evaluateCampaign, formatRupiah, type CampaignEvaluation } from "@/lib/umkm-engine";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
+import { findReplay, saveReplay } from "./idempotency";
 import type { ActorScope } from "./session";
-import { isUuid } from "./validate";
+import { hashRequest, isUuid } from "./validate";
 
 export type EvaluationSource = "POS" | "MANUAL";
 
@@ -16,6 +17,11 @@ export type EvaluationView = CampaignEvaluation & {
   /** POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes `posUnits`. */
   source: EvaluationSource;
   posUnits: number;
+  /** Part of `actualCogsIdr`: the HPP stored on the till sales. */
+  posCogsIdr: number;
+  /** The other part: units only the owner reported, at the HPP of the plan. An estimate, not a recorded cost. */
+  estimatedUnits: number;
+  estimatedCogsIdr: number;
   isSynthetic: boolean;
   notes: string | null;
   createdAt: string;
@@ -58,6 +64,9 @@ export const toEvaluationView = (plan: typeof promoPlans.$inferSelect, row: type
   planVersion: row.planVersion,
   source: row.source as EvaluationSource,
   posUnits: row.posUnits,
+  posCogsIdr: row.actualCogsIdr - (row.actualUnitsSold - row.posUnits) * plan.hppIdr,
+  estimatedUnits: row.actualUnitsSold - row.posUnits,
+  estimatedCogsIdr: (row.actualUnitsSold - row.posUnits) * plan.hppIdr,
   isSynthetic: row.isSynthetic,
   notes: row.notes,
   createdAt: row.createdAt.toISOString(),
@@ -68,7 +77,8 @@ export const toEvaluationView = (plan: typeof promoPlans.$inferSelect, row: type
  * approved price and HPP stored on the plan and the HPP of the till sales; the model only reads the result afterwards.
  * `actualUnitsSold` is always the total, so till sales and a manual figure are never added up. `posRef` names the
  * till sales the owner reviewed (left out: none), and those must still be the ones on record: a void and a new sale
- * can keep the number of units and change the HPP.
+ * can keep the number of units and change the HPP. The key belongs to the whole request: sent again unchanged it gives
+ * the first result, also after later sales; with any other content it is refused.
  */
 export async function recordEvaluation(
   db: Database,
@@ -111,16 +121,14 @@ export async function recordEvaluation(
       .where(and(eq(promoPlans.id, planId), eq(promoPlans.outletId, actor.outletId)));
     if (!plan) throw notFound("Rencana promo");
 
-    const [existing] = await tx
-      .select()
-      .from(campaignEvaluations)
-      .where(and(eq(campaignEvaluations.promoPlanId, plan.id), eq(campaignEvaluations.idempotencyKey, key)));
-    if (existing) {
-      if (existing.actualUnitsSold !== actualUnitsSold || existing.source !== chosen) {
-        throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Kunci yang sama sudah dipakai dengan jumlah terjual atau sumber berbeda.");
-      }
-      return { replayed: true, evaluation: toEvaluationView(plan, existing) };
-    }
+    const posRef = input.posRef ?? NO_SALES.ref;
+    const request = {
+      scope: "evaluation.record",
+      key,
+      requestHash: hashRequest({ planId: plan.id, planVersion: plan.version, source: chosen, actualUnitsSold, posRef, notes }),
+    };
+    const first = await findReplay<EvaluationView>(tx, actor.outletId, request);
+    if (first) return { replayed: true, evaluation: first };
 
     if (!EVALUABLE.includes(plan.status)) {
       throw new ApiError(409, "INVALID_STATE", `Rencana berstatus ${plan.status} belum dapat dievaluasi.`, {
@@ -130,7 +138,7 @@ export async function recordEvaluation(
 
     // Sales take the same outlet lock, so this count cannot change before the evaluation is stored.
     const recorded = (await promoSales(tx, actor.outletId)).get(plan.id) ?? NO_SALES;
-    if ((input.posRef ?? NO_SALES.ref) !== recorded.ref || (chosen === "POS" && actualUnitsSold !== recorded.units)) {
+    if (posRef !== recorded.ref || (chosen === "POS" && actualUnitsSold !== recorded.units)) {
       const now = recorded.units ? `${recorded.units} paket dengan HPP ${formatRupiah(recorded.cogsIdr)}` : "0 paket";
       throw new ApiError(409, "SALES_CHANGED", `Catatan kasir sudah berubah, sekarang ${now}. Periksa angka terbaru sebelum menyimpan.`, { details: { posUnits: recorded.units } });
     }
@@ -175,6 +183,8 @@ export async function recordEvaluation(
         synthetic: actor.isDemo,
       },
     });
-    return { replayed: false, evaluation: toEvaluationView(plan, row) };
+    const evaluation = toEvaluationView(plan, row);
+    await saveReplay(tx, actor.outletId, request, evaluation, row.createdAt);
+    return { replayed: false, evaluation };
   });
 }

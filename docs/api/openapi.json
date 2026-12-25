@@ -4366,7 +4366,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. posRef names the till sales the owner reviewed (posSales.ref of the plan; left out: none). 409 SALES_CHANGED when the sales on record are no longer exactly those; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server.",
+        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. posRef names the till sales the owner reviewed (posSales.ref of the plan; left out: none). 409 SALES_CHANGED when the sales on record are no longer exactly those; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server. The Idempotency-Key belongs to the whole request: repeated unchanged it returns the first result, with any other content (also posRef or notes) it is 409 IDEMPOTENCY_CONFLICT.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -8264,6 +8264,21 @@
             "minimum": 0,
             "description": "Units the till had recorded when this was stored; part of actualUnitsSold."
           },
+          "posCogsIdr": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "HPP of posUnits, as stored on those sales. Part of actualCogsIdr."
+          },
+          "estimatedUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "actualUnitsSold minus posUnits: reported by the owner only."
+          },
+          "estimatedCogsIdr": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Estimate: estimatedUnits at the HPP of the plan. posCogsIdr + estimatedCogsIdr = actualCogsIdr."
+          },
           "targetQty": {
             "type": "integer",
             "minimum": 1
@@ -8327,6 +8342,9 @@
           "planVersion",
           "source",
           "posUnits",
+          "posCogsIdr",
+          "estimatedUnits",
+          "estimatedCogsIdr",
           "targetQty",
           "actualUnitsSold",
           "priceIdr",
