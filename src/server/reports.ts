@@ -258,7 +258,8 @@ export async function updateAutomation(db: Database, actor: ActorScope, id: stri
   const fieldErrors: Record<string, string> = {};
   if (!Number.isInteger(body.version)) fieldErrors.version = "Versi data wajib disertakan.";
   if (body.enabled !== undefined && typeof body.enabled !== "boolean") fieldErrors.enabled = "Pilihan harus ya atau tidak.";
-  if (body.runAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(body.runAt))) fieldErrors.runAt = "Pakai format jam HH:MM.";
+  // The scheduler calls once a day, so another hour would be a promise nobody keeps. Custom schedules are P1-2.
+  if (body.runAt !== undefined) fieldErrors.runAt = "Jam laporan tetap dan belum bisa diubah.";
   if (Object.keys(fieldErrors).length) throw new ApiError(400, "INVALID_INPUT", "Pengaturan otomasi tidak valid.", { fieldErrors });
 
   return db.transaction(async (tx) => {
@@ -269,18 +270,14 @@ export async function updateAutomation(db: Database, actor: ActorScope, id: stri
       throw new ApiError(409, "VERSION_CONFLICT", "Otomasi ini sudah diubah dari tempat lain. Muat ulang lalu ulangi perubahanmu.", { currentVersion: row.version });
     }
     const enabled = (body.enabled as boolean | undefined) ?? row.enabled;
-    const runAt = (body.runAt as string | undefined) ?? row.runAt;
-    if (enabled === row.enabled && runAt === row.runAt) return toAutomation(row, outlet.timezone);
+    if (enabled === row.enabled) return toAutomation(row, outlet.timezone);
     const jobType = row.jobType as ReportType;
     const [saved] = await tx
       .update(automations)
-      .set({ enabled, runAt, nextDueAt: nextSlot(jobType, runAt, outlet.timezone, now), version: row.version + 1, updatedAt: now })
+      .set({ enabled, nextDueAt: nextSlot(jobType, row.runAt, outlet.timezone, now), version: row.version + 1, updatedAt: now })
       .where(eq(automations.id, row.id))
       .returning();
-    const changes = [
-      ...(enabled === row.enabled ? [] : [enabled ? "diaktifkan" : "dijeda"]),
-      ...(runAt === row.runAt ? [] : [`jam ${row.runAt} → ${runAt}`]),
-    ];
+    const changes = [enabled ? "diaktifkan" : "dijeda"];
     await writeAudit(tx, { actor, action: "AUTOMATION_UPDATED", entityType: "automation", entityId: row.id, payload: { name: REPORT_LABEL[jobType], changes } });
     return toAutomation(saved, outlet.timezone);
   });

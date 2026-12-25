@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { auditEvents, inventoryItems, inventorySnapshots, staffTasks, stockMovements } from "@/db/schema";
@@ -14,6 +14,7 @@ import { completeTask, createTask, listTasks } from "./tasks";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
@@ -80,6 +81,21 @@ describe("staff tasks", () => {
     const own = await createTask(db, s.owner, { title: "Hitung susu oat", itemId: s.oat.id, idempotencyKey: next() }, NOW);
     await s.count(1_500);
     expect((await s.checks(s.staff)).map((t) => t.id)).toEqual([own.id]);
+  });
+
+  it("AT-21: an item with an open check gets no second one from the owner either", async () => {
+    const s = await scenario();
+    const write = (title: string, itemId?: string) => createTask(db, s.owner, { title, itemId, idempotencyKey: next() }, NOW);
+    await s.count(1_500);
+    const [check] = await s.checks(s.staff);
+    await expect(write("Hitung susu oat", s.oat.id)).rejects.toMatchObject({ status: 409, code: "TASK_ALREADY_OPEN", extra: { details: { taskId: check.id } } });
+    expect(await s.checks(s.staff)).toHaveLength(1);
+    expect((await write("Rapikan rak susu")).item).toBeNull(); // other work is not held up
+    // Two at once: one of them wins.
+    await completeTask(db, s.staff, check.id, { version: 1, note: "Sudah dihitung", idempotencyKey: next() }, NOW);
+    const both = await Promise.allSettled([write("Hitung lagi", s.oat.id), write("Hitung susu", s.oat.id)]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await s.checks(s.staff, "OPEN")).toHaveLength(1);
   });
 
   it("an item whose stock was never recorded gets one check, also after it is finished", async () => {
