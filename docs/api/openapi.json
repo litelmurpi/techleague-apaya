@@ -2934,7 +2934,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "OWNER only. What the automatic work found or finished, newest first. Staff read /api/tasks.",
+        "description": "OWNER only. What the automatic work found or finished, newest first. Staff read /api/tasks. STAFF gets 403: their work list is GET /api/tasks, with a badge in the sidebar. Reports count from the moment they were published, so a correction of an old period is new.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"

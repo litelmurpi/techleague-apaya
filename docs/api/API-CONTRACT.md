@@ -299,16 +299,16 @@ Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks
 
 - **Nothing is copied into an inbox.** Every entry is read from where it is stored, so it cannot disagree with the page it links to.
 - **`OPEN` (waits for the owner):** open shortages (§2.9) and PO drafts that are `PENDING`, `BLOCKED` or `STALE`. Approving, rejecting or revising happens in Persetujuan, never here.
-- **`INFO`:** reports (§2.11), finished staff tasks (§2.12) and shortages that are over; the latest 20 of each.
+- **`INFO`:** reports (§2.11), finished staff tasks (§2.12) and shortages that are over; of each the 20 published last. A corrected report counts from the moment of the correction, so it shows up as new also when its period is old. Entries of the same moment keep one fixed order.
 - **`aiSummary`** on a shortage or report comes from the artifact of its job, and is null until the runner writes one.
 - **Unread:** one time per owner and outlet. It never moves back and never past now. The page marks what it shows as read; the sidebar counts the rest and refreshes every 30 seconds.
 
 | Route | Body and result |
 | --- | --- |
-| `GET /api/inbox` | OWNER. `items`: `{id, kind, title, detail, status, createdAt, isNew, aiSummary, resultRefs}`, newest first. `kind` is `STOCK`, `PO_DRAFT`, `REPORT` or `TASK` |
+| `GET /api/inbox` | OWNER; STAFF gets 403 and uses `GET /api/tasks` with the badge in the sidebar. `items`: `{id, kind, title, detail, status, createdAt, isNew, aiSummary, resultRefs}`, newest first. `kind` is `STOCK`, `PO_DRAFT`, `REPORT` or `TASK` |
 | `POST /api/inbox/seen` | OWNER. `{seenAt}`: `createdAt` of the newest entry shown. Safe to repeat, so no idempotency key |
 
-Differs from the first proposal: owner only, because it holds revenue and purchase totals; staff read `GET /api/tasks`. No `cursor` or `status`, the list is short.
+Differs from the first proposal (owner only agreed with Azfa, 25 Dec): owner only, because it holds revenue and purchase totals; staff read `GET /api/tasks`. No `cursor` or `status`, the list is short.
 
 For Ilyas: an `ops_finding` of a `STOCK_CRITICAL` job shows up here by itself once it has an `aiSummary`. Findings of other job types (`FORECAST_RISK`, `PROMO_PLAN`) have no entry yet.
 
