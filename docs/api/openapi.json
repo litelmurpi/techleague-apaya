@@ -415,7 +415,7 @@
         "tags": [
           "Session"
         ],
-        "description": "Reset only caller demo scope; real workspace prohibited.",
+        "description": "Reset only caller demo scope; real workspace prohibited. Replaces the workspace and issues a new session cookie; the old one becomes 401.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -485,6 +485,77 @@
         ]
       }
     },
+    "/api/demo/role": {
+      "post": {
+        "operationId": "switch_demo_role",
+        "summary": "Switch demo role",
+        "tags": [
+          "Session"
+        ],
+        "description": "Demo workspaces only (403 otherwise). Re-issues the session cookie as the workspace's OWNER or STAFF user so server-side role enforcement can be shown (AT-09). Added by Sandy on 24 Des 2026.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "OWNER",
+                      "STAFF"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/catalog": {
       "get": {
         "operationId": "list_catalog",
@@ -492,7 +563,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Active menu, same fields for both roles. `include=inactive` adds inactive items for the OWNER and is ignored for STAFF.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -565,19 +636,14 @@
         },
         "parameters": [
           {
-            "name": "cursor",
+            "name": "include",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "inactive"
+              ]
             }
           }
         ]
@@ -588,7 +654,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_NAME (case-insensitive) makes a retry safe.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -629,9 +695,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -642,19 +705,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -663,24 +713,64 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 80
                   },
                   "priceIdr": {
-                    "$ref": "#/components/schemas/Idr"
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null = not sold at the POS yet."
                   },
-                  "components": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/RecipeComponent"
-                    }
+                  "isBundle": {
+                    "type": "boolean"
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "components": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "itemId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "qty": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "unit": {
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ],
+                          "description": "Default: the item's base unit."
+                        }
+                      },
+                      "required": [
+                        "itemId",
+                        "qty"
+                      ]
+                    }
                   }
                 },
                 "required": [
                   "name",
-                  "priceIdr"
+                  "components"
                 ]
               }
             }
@@ -693,7 +783,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Send only the fields to change; `components` replaces the whole recipe. Past sales keep their own price, HPP and recipe. An inactive item leaves the POS and Chat HQ, and its open drafts turn STALE and cannot be approved. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -734,9 +824,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -747,19 +834,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -774,19 +848,59 @@
                     "$ref": "#/components/schemas/Version"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 80
                   },
                   "priceIdr": {
-                    "$ref": "#/components/schemas/Idr"
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null = not sold at the POS yet."
                   },
-                  "components": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/RecipeComponent"
-                    }
+                  "isBundle": {
+                    "type": "boolean"
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "components": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "itemId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "qty": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "unit": {
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ],
+                          "description": "Default: the item's base unit."
+                        }
+                      },
+                      "required": [
+                        "itemId",
+                        "qty"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -933,7 +1047,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. Every quote of the outlet, inactive ones included.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1005,14 +1119,6 @@
         },
         "parameters": [
           {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "itemId",
             "in": "query",
             "required": false,
@@ -1028,7 +1134,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_QUOTE when the supplier already has a quote for this item and pack size.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1069,9 +1175,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1082,19 +1185,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1106,30 +1196,46 @@
                     "$ref": "#/components/schemas/Id"
                   },
                   "supplierName": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
                   "packQty": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "exclusiveMinimum": 0,
+                    "description": "In the item's base unit."
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "packLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   },
                   "packPriceIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "moq": {
                     "type": "integer",
                     "minimum": 1
                   },
+                  "moq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
                   "leadTimeDays": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "active": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "itemId",
-                  "supplierName"
+                  "supplierName",
+                  "packQty",
+                  "packLabel",
+                  "packPriceIdr",
+                  "moq",
+                  "leadTimeDays"
                 ]
               }
             }
@@ -1142,7 +1248,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. The item of a quote is fixed. Set active to false to stop using a quote. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1183,9 +1289,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1196,19 +1299,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1222,29 +1312,37 @@
                   "version": {
                     "$ref": "#/components/schemas/Version"
                   },
-                  "itemId": {
-                    "$ref": "#/components/schemas/Id"
-                  },
                   "supplierName": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
                   "packQty": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "exclusiveMinimum": 0,
+                    "description": "In the item's base unit."
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "packLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   },
                   "packPriceIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "moq": {
                     "type": "integer",
                     "minimum": 1
                   },
+                  "moq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
                   "leadTimeDays": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "active": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1264,7 +1362,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed editable fields; validate reference ownership and units. Stock quantities are changed only via movement services.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. 409 DUPLICATE_NAME (case-insensitive) makes a retry safe.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1305,9 +1403,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1318,19 +1413,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1339,7 +1421,17 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "RAW_MATERIAL",
+                      "SKU_PRODUCT",
+                      "PACKAGING"
+                    ]
                   },
                   "unit": {
                     "$ref": "#/components/schemas/Unit"
@@ -1353,9 +1445,10 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Per base unit; null = not known yet."
                   },
-                  "threshold": {
+                  "stock": {
                     "anyOf": [
                       {
                         "type": "number",
@@ -1364,11 +1457,16 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Opening stock, recorded in the ledger; null or absent = never counted."
+                  },
+                  "isPerishable": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "name",
+                  "kind",
                   "unit"
                 ]
               }
@@ -1382,7 +1480,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Draft grouped collection PATCH uses entity ID and optimistic version; route/granularity to be frozen.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. `version` is the row's itemVersion. The base unit is fixed and stock changes only through receipts, adjustments and sales. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1423,9 +1521,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1436,19 +1531,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1463,10 +1545,17 @@
                     "$ref": "#/components/schemas/Version"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
                   },
-                  "unit": {
-                    "$ref": "#/components/schemas/Unit"
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "RAW_MATERIAL",
+                      "SKU_PRODUCT",
+                      "PACKAGING"
+                    ]
                   },
                   "unitCostIdr": {
                     "anyOf": [
@@ -1477,18 +1566,11 @@
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Per base unit; null = not known yet."
                   },
-                  "threshold": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                  "isPerishable": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1508,7 +1590,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1563,7 +1645,7 @@
         "tags": [
           "Business data"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Open PO drafts made under the old policy become STALE. 409 VERSION_CONFLICT (with currentVersion) when the row changed since it was read; an unchanged save writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -1604,9 +1686,6 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           },
@@ -1617,19 +1696,6 @@
             "$ref": "#/components/responses/Error422"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1643,16 +1709,18 @@
                   "marginMinPct": {
                     "type": "number",
                     "minimum": 0,
-                    "maximum": 100
+                    "maximum": 99.99
                   },
                   "spendingLimitIdr": {
-                    "$ref": "#/components/schemas/Idr"
-                  },
-                  "enabledTriggers": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -1664,14 +1732,217 @@
         }
       }
     },
+    "/api/pos/promos": {
+      "get": {
+        "operationId": "list_pos_promos",
+        "summary": "Promos the till may charge",
+        "tags": [
+          "Business data"
+        ],
+        "description": "Plans that are READY or EXECUTED, newest first, for the promo choice at checkout. Same fields for both roles: no HPP or margin. Send planId as promoRef in POST /api/pos/sales.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "planId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "version": {
+                                "$ref": "#/components/schemas/Version"
+                              },
+                              "offerId": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "offerName": {
+                                "type": "string"
+                              },
+                              "priceIdr": {
+                                "$ref": "#/components/schemas/Idr"
+                              },
+                              "targetQty": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "maxQty": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Units current stock covers."
+                              }
+                            },
+                            "required": [
+                              "planId",
+                              "version",
+                              "offerId",
+                              "offerName",
+                              "priceIdr",
+                              "targetQty",
+                              "maxQty"
+                            ]
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/api/pos/sales": {
+      "get": {
+        "operationId": "list_sales",
+        "summary": "List sales",
+        "tags": [
+          "POS"
+        ],
+        "description": "Latest sales of the outlet, newest first. Safe receipts for both roles.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SaleReceipt"
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ]
+      },
       "post": {
         "operationId": "create_sale",
         "summary": "Create sale",
         "tags": [
           "POS"
         ],
-        "description": "Server validates prices/discount and authoritative recipe; persist sale/line/BOM/HPP snapshot/movement/audit/outbox atomically. Response excludes HPP for staff.",
+        "description": "Server decides price, recipe and HPP. sellingPriceIdr is only compared (409 PRICE_CHANGED); a nonzero discountIdr is 422 DISCOUNT_NOT_ALLOWED. promoRef charges the approved price of a READY or EXECUTED plan. Sale, lines, stock movements, audit and outbox event commit atomically. A replay returns 201 with replayed=true. No HPP in the response.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -1792,11 +2063,10 @@
         "tags": [
           "POS"
         ],
-        "description": "Owner or specifically authorized staff only (staff permission TBD). Reverse original snapshot exactly once.",
+        "description": "OWNER only for now (staff rule TBD, STAFF gets 403 and an audit row). Reverses the sale's own stock movements exactly once.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER",
-          "STAFF"
+          "OWNER"
         ],
         "x-priority": "P0",
         "responses": {
@@ -1900,7 +2170,7 @@
         "tags": [
           "POS"
         ],
-        "description": "Authorized role only; stock movement after actual receipt.",
+        "description": "OWNER or STAFF of the outlet. Adds stock after actual receipt. With poRef, partial deliveries are allowed but never beyond the ordered quantity (409 OVER_RECEIPT).",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -1988,7 +2258,14 @@
                           "exclusiveMinimum": 0
                         },
                         "unit": {
-                          "$ref": "#/components/schemas/Unit"
+                          "type": "string",
+                          "enum": [
+                            "g",
+                            "kg",
+                            "ml",
+                            "L",
+                            "pcs"
+                          ]
                         }
                       },
                       "required": [
@@ -2024,11 +2301,10 @@
         "tags": [
           "POS"
         ],
-        "description": "Staff adjustment permission TBD; nonzero signed delta and reason; validate stock and version.",
+        "description": "OWNER only for now (staff rule TBD, STAFF gets 403). Nonzero signed delta and reason; stock cannot go below 0. An item line is either a signed `delta`, or a counted balance: `counted` with the stock `version` seen, which is 409 VERSION_CONFLICT if stock moved meanwhile. A count may set the first balance of an item that was never counted. One request uses one form.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER",
-          "STAFF"
+          "OWNER"
         ],
         "x-priority": "P0",
         "responses": {
@@ -2102,22 +2378,64 @@
                   "items": {
                     "type": "array",
                     "items": {
-                      "type": "object",
-                      "properties": {
-                        "itemId": {
-                          "$ref": "#/components/schemas/Id"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "itemId": {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            "delta": {
+                              "type": "number"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "enum": [
+                                "g",
+                                "kg",
+                                "ml",
+                                "L",
+                                "pcs"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "itemId",
+                            "delta",
+                            "unit"
+                          ]
                         },
-                        "delta": {
-                          "type": "number"
-                        },
-                        "unit": {
-                          "$ref": "#/components/schemas/Unit"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "itemId": {
+                              "$ref": "#/components/schemas/Id"
+                            },
+                            "counted": {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            "unit": {
+                              "type": "string",
+                              "enum": [
+                                "g",
+                                "kg",
+                                "ml",
+                                "L",
+                                "pcs"
+                              ]
+                            },
+                            "version": {
+                              "$ref": "#/components/schemas/Version"
+                            }
+                          },
+                          "required": [
+                            "itemId",
+                            "counted",
+                            "unit",
+                            "version"
+                          ]
                         }
-                      },
-                      "required": [
-                        "itemId",
-                        "delta",
-                        "unit"
                       ]
                     },
                     "minItems": 1
@@ -2135,6 +2453,104 @@
             }
           }
         }
+      }
+    },
+    "/api/inventory/movements": {
+      "get": {
+        "operationId": "list_stock_movements",
+        "summary": "List stock movements",
+        "tags": [
+          "POS"
+        ],
+        "description": "Append-only stock ledger, newest first. Quantities only, no cost.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/StockMovement"
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ]
       }
     },
     "/api/promotions": {
@@ -2258,7 +2674,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review. Return scoped current/historical-labeled insights with provenance; actual metrics remain sourced from committed POS.",
+        "description": "Revenue, HPP and gross profit of committed POS sales in a period of local calendar days, plus how long the current stock lasts. Default: the last seven days including today. A period past today is cut at today; at most 366 days. jobs and insights are not returned yet.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -2275,13 +2691,152 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "actual": {
-                          "$ref": "#/components/schemas/ActualMetrics"
+                        "asOf": {
+                          "$ref": "#/components/schemas/Timestamp"
                         },
-                        "stockAlerts": {
+                        "today": {
+                          "$ref": "#/components/schemas/Date",
+                          "description": "Current date at the outlet; this day is not finished."
+                        },
+                        "actual": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/ActualMetrics"
+                            },
+                            {
+                              "$ref": "#/components/schemas/SalesTotals"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "observedDays": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "sourceKind": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "actual",
+                                        "synthetic"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "synthetic when any sale in the period is synthetic; null without sales."
+                                }
+                              },
+                              "required": [
+                                "observedDays",
+                                "sourceKind"
+                              ]
+                            }
+                          ],
+                          "description": "coverage = observedDays / days in the period. A day counts as observed from the first recorded sale onwards."
+                        },
+                        "previous": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/SalesTotals"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Same length, right before the period. When the period includes today it ends at the same time of day. null when not fully on record."
+                        },
+                        "granularity": {
+                          "type": "string",
+                          "enum": [
+                            "hour",
+                            "day"
+                          ],
+                          "description": "hour for a single day, otherwise day."
+                        },
+                        "series": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/OwnerFinding"
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string",
+                                "examples": [
+                                  "2026-12-24",
+                                  "2026-12-24T09"
+                                ],
+                                "description": "Local day, or local hour."
+                              },
+                              "sales": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/SalesAmounts"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "null = not on record or still to come, distinct from zero."
+                              },
+                              "previous": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/SalesAmounts"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Same slot in the previous period; null when there is no comparison."
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "sales",
+                              "previous"
+                            ]
+                          }
+                        },
+                        "products": {
+                          "type": "array",
+                          "description": "Most units first.",
+                          "items": {
+                            "allOf": [
+                              {
+                                "$ref": "#/components/schemas/SalesAmounts"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "offerId": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/Id"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "offerId",
+                                  "name"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "stock": {
+                          "type": "array",
+                          "description": "All items, most urgent first.",
+                          "items": {
+                            "$ref": "#/components/schemas/StockOutlook"
                           }
                         },
                         "jobs": {
@@ -2311,7 +2866,14 @@
                         }
                       },
                       "required": [
-                        "actual"
+                        "asOf",
+                        "today",
+                        "actual",
+                        "previous",
+                        "granularity",
+                        "series",
+                        "products",
+                        "stock"
                       ]
                     },
                     "requestId": {
@@ -2682,7 +3244,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only, newest first. Returns every plan of the outlet; nextCursor is always null for now.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -2702,7 +3264,7 @@
                         "items": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/PromoPlan"
+                            "$ref": "#/components/schemas/StoredPlan"
                           }
                         },
                         "nextCursor": {
@@ -2733,6 +3295,117 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_plan",
+        "summary": "Create plan and PO drafts",
+        "tags": [
+          "Promo & approval"
+        ],
+        "description": "OWNER only. Computes HPP, margin and stock with the deterministic engine, then stores the plan and one PO draft per supplier. Creates no PO. 409 PLAN_EXISTS when an identical plan (offer, target, price) still has an open draft; 422 MARGIN_FAIL or MISSING_DATA write nothing.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "offerId": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "offerId",
+                  "targetQty",
+                  "priceIdr"
+                ]
+              },
+              "example": {
+                "offerId": "offer-id",
+                "targetQty": 50,
+                "priceIdr": 22000
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "planId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "version": {
+                          "$ref": "#/components/schemas/Version"
+                        },
+                        "planStatus": {
+                          "type": "string",
+                          "enum": [
+                            "READY",
+                            "DRAFT"
+                          ],
+                          "description": "READY = stock is enough, no draft was needed."
+                        },
+                        "draftIds": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Id"
+                          }
+                        },
+                        "replayed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "planId",
+                        "version",
+                        "planStatus",
+                        "draftIds",
+                        "replayed"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
           "400": {
             "$ref": "#/components/responses/Error400"
           },
@@ -2745,8 +3418,11 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
-          "429": {
-            "$ref": "#/components/responses/Error429"
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           },
           "503": {
             "$ref": "#/components/responses/Error503"
@@ -2754,22 +3430,224 @@
         },
         "parameters": [
           {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "A retry with the same key and body returns the first plan with replayed true; another body is 409."
           }
         ]
+      }
+    },
+    "/api/plans/chat": {
+      "post": {
+        "operationId": "plan_chat",
+        "summary": "Send one Chat HQ turn and store its plan",
+        "tags": [
+          "Promo & approval"
+        ],
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A plan is superseded only when the action names it in replaces; a message whose plan would conflict with an open one stores nothing and answers with a replace card. When the open plan is no longer the one in replaces it is 409 PLAN_CHANGED. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
+                      "route": {
+                        "type": "string",
+                        "enum": [
+                          "HQ",
+                          "FINANCE",
+                          "OPS",
+                          "CREATIVE"
+                        ],
+                        "default": "HQ"
+                      },
+                      "message": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "clientMessageId",
+                      "message"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
+                      "action": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "SELECT_PRICE"
+                            ]
+                          },
+                          "offerId": {
+                            "$ref": "#/components/schemas/Id"
+                          },
+                          "targetQty": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "priceIdr": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "budgetIdr": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "replaces": {
+                            "description": "The open plan the card showed, which this choice replaces. Null or absent when the card showed none.",
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "planId": {
+                                    "$ref": "#/components/schemas/Id"
+                                  },
+                                  "version": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  }
+                                },
+                                "required": [
+                                  "planId",
+                                  "version"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "offerId",
+                          "targetQty",
+                          "priceIdr"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "clientMessageId",
+                      "action"
+                    ]
+                  }
+                ]
+              },
+              "example": {
+                "clientMessageId": "synthetic-msg-001",
+                "route": "HQ",
+                "message": "Siapkan 50 Paket Wisuda harga Rp22.000."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "messages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          },
+                          "description": "The owner's turn, then the agent's reply, as ChatMessage in src/lib/workspace-model.ts. Approval cards carry the ids of the stored drafts."
+                        },
+                        "plan": {
+                          "anyOf": [
+                            {
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The stored plan as PromoPlan in src/lib/workspace-model.ts, or null when nothing was stored."
+                        },
+                        "replayed": {
+                          "type": "boolean",
+                          "description": "True when this message was answered before; nothing new was stored."
+                        }
+                      },
+                      "required": [
+                        "messages",
+                        "plan",
+                        "replayed"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
       }
     },
     "/api/plans/{id}": {
@@ -2854,7 +3732,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. A PENDING draft is reported as STALE, with staleDiff, once its source data changed or it expired. The GET itself writes nothing.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3048,7 +3926,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only (STAFF 403). Audit events of the session outlet, newest first.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3120,20 +3998,25 @@
         },
         "parameters": [
           {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "filter",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "nextCursor of the previous page. Returns the events before it."
           }
         ]
       }
@@ -3370,7 +4253,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Allowed revision fields to be agreed with Azfa and Sandy; supersedes previous version.",
+        "description": "Implemented 24 Des 2026 (Sandy). Revisable fields: priceIdr, targetQty, supplierOverrides; an empty body recalculates against current data (used to recover a STALE draft). Open drafts of the plan become SUPERSEDED, a new plan version with fresh drafts is created in the same transaction, and the old poster becomes OUTDATED when the price changes. 422 MARGIN_FAIL / MISSING_DATA leave everything unchanged. Response data: planId, version, draftIds, planStatus.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3452,22 +4335,24 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "version": {
-                    "$ref": "#/components/schemas/Version"
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "New selling price in whole Rupiah. Omit to keep the current price."
                   },
-                  "quoteIds": {
-                    "type": "array",
-                    "items": {
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "New target units. Omit to keep the current target."
+                  },
+                  "supplierOverrides": {
+                    "type": "object",
+                    "description": "itemId -> supplier quote id chosen by the owner. The quote must be active, for that item and in the same outlet, otherwise 400 INVALID_INPUT and nothing changes. Previous choices are kept for omitted items.",
+                    "additionalProperties": {
                       "$ref": "#/components/schemas/Id"
                     }
-                  },
-                  "reason": {
-                    "type": "string"
                   }
-                },
-                "required": [
-                  "version"
-                ]
+                }
               }
             }
           }
@@ -3481,7 +4366,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Deduplicate POS/manual source; actual metrics computed by engine. Persist outcome linked to plan and previous decision; idempotent learning memory update via internal job/service.",
+        "description": "OWNER only. The plan must be READY, EXECUTED or COMPLETED. actualUnitsSold is always the total, so POS sales are never counted twice. posRef names the till sales the owner reviewed (posSales.ref of the plan; left out: none). 409 SALES_CHANGED when the sales on record are no longer exactly those; 422 BELOW_POS_SALES when a manual total is below the till sales. Both carry details.posUnits. All other figures are computed by the server. The Idempotency-Key belongs to the whole request: repeated unchanged it returns the first result, with any other content (also posRef or notes) it is 409 IDEMPOTENCY_CONFLICT.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3496,32 +4381,21 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "actual": {
-                          "$ref": "#/components/schemas/ActualMetrics"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/CampaignEvaluation"
                         },
-                        "varianceUnits": {
-                          "type": "integer"
-                        },
-                        "source": {
-                          "type": "string",
-                          "enum": [
-                            "POS",
-                            "MANUAL"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
                           ]
-                        },
-                        "resultRef": {
-                          "$ref": "#/components/schemas/SourceRef"
-                        },
-                        "outcomeRef": {
-                          "$ref": "#/components/schemas/SourceRef"
                         }
-                      },
-                      "required": [
-                        "actual",
-                        "varianceUnits",
-                        "source"
                       ]
                     },
                     "requestId": {
@@ -3587,57 +4461,38 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "version": {
-                        "$ref": "#/components/schemas/Version"
-                      },
-                      "source": {
-                        "type": "string",
-                        "enum": [
-                          "POS"
-                        ]
-                      },
-                      "period": {
-                        "$ref": "#/components/schemas/Period"
-                      }
-                    },
-                    "required": [
-                      "version",
-                      "source",
-                      "period"
-                    ]
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "POS",
+                      "MANUAL"
+                    ],
+                    "description": "POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes the till sales.",
+                    "default": "MANUAL"
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "version": {
-                        "$ref": "#/components/schemas/Version"
-                      },
-                      "source": {
-                        "type": "string",
-                        "enum": [
-                          "MANUAL"
-                        ]
-                      },
-                      "actualUnits": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "period": {
-                        "$ref": "#/components/schemas/Period"
-                      }
-                    },
-                    "required": [
-                      "version",
-                      "source",
-                      "actualUnits",
-                      "period"
-                    ]
+                  "actualUnitsSold": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Total units sold, including those sold through POS."
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "posRef": {
+                    "type": "string",
+                    "description": "posSales.ref of the plan as reviewed. Left out means that the till had no sales of this promo."
                   }
+                },
+                "required": [
+                  "actualUnitsSold"
                 ]
+              },
+              "example": {
+                "source": "MANUAL",
+                "actualUnitsSold": 40
               }
             }
           }
@@ -3651,7 +4506,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. The latest revision per period, newest period first. Only reads: the scheduler writes the reports.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3671,7 +4526,7 @@
                         "items": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/Report"
+                            "$ref": "#/components/schemas/StoredReport"
                           }
                         },
                         "nextCursor": {
@@ -3723,27 +4578,14 @@
         },
         "parameters": [
           {
-            "name": "cursor",
+            "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "from",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Date"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Date"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 60
             }
           }
         ]
@@ -3937,11 +4779,11 @@
     "/api/automations": {
       "get": {
         "operationId": "list_automations",
-        "summary": "List automations",
+        "summary": "List report schedules",
         "tags": [
           "Operations"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only. Only reads: the scheduler writes the reports. stockFindings holds the latest shortages found after stock changes, open ones first.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3973,11 +4815,18 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "stockFindings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/StockFinding"
+                          }
                         }
                       },
                       "required": [
                         "items",
-                        "nextCursor"
+                        "nextCursor",
+                        "stockFindings"
                       ]
                     },
                     "requestId": {
@@ -4010,25 +4859,7 @@
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        },
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        }
       }
     },
     "/api/automations/{id}": {
@@ -4038,7 +4869,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "P0 enable/disable existing schedule; custom schedule/timezone editing P1 after P0 stable.",
+        "description": "OWNER only. Switches a schedule on or off. The hour is fixed at 07:00 on the clock of the outlet; a runAt is 400. A slot that has already passed still runs as it was planned. 409 VERSION_CONFLICT on an old version.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -4100,17 +4931,6 @@
             "schema": {
               "$ref": "#/components/schemas/Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
           }
         ],
         "requestBody": {
@@ -4125,17 +4945,15 @@
                   },
                   "enabled": {
                     "type": "boolean"
-                  },
-                  "schedule": {
-                    "type": "string"
-                  },
-                  "timezone": {
-                    "type": "string"
                   }
                 },
                 "required": [
                   "version"
                 ]
+              },
+              "example": {
+                "version": 1,
+                "enabled": false
               }
             }
           }
@@ -4145,18 +4963,18 @@
     "/api/automations/{id}/trigger": {
       "post": {
         "operationId": "trigger_automation",
-        "summary": "Trigger automation",
+        "summary": "Run a report now (P1, not active)",
         "tags": [
           "Operations"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "Proposed for P1-2; there is no route yet. OWNER only. Gives the report of the last closed period, also while the schedule is off. 201 when it is new, 200 when it was already there with the same figures. 422 NO_SALES_ON_RECORD when nothing was recorded in that period.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
         ],
         "x-priority": "P1",
         "responses": {
-          "202": {
+          "200": {
             "description": "Success",
             "content": {
               "application/json": {
@@ -4164,18 +4982,58 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "jobId": {
-                          "$ref": "#/components/schemas/Id"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StoredReport"
                         },
-                        "status": {
-                          "$ref": "#/components/schemas/JobStatus"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "created": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "created"
+                          ]
                         }
-                      },
-                      "required": [
-                        "jobId",
-                        "status"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/StoredReport"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "created": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "created"
+                          ]
+                        }
                       ]
                     },
                     "requestId": {
@@ -4223,37 +5081,8 @@
             "schema": {
               "$ref": "#/components/schemas/Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "version": {
-                    "$ref": "#/components/schemas/Version"
-                  }
-                },
-                "required": [
-                  "version"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/posters/{id}": {
@@ -4565,6 +5394,90 @@
           }
         ]
       }
+    },
+    "/api/cron/dispatch": {
+      "get": {
+        "operationId": "dispatch_events",
+        "summary": "Dispatch events and run schedules",
+        "tags": [
+          "Operations"
+        ],
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [],
+        "x-priority": "P0",
+        "security": [
+          {
+            "CronSecret": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "events": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Events handled in this run."
+                        },
+                        "jobsCreated": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failedOutlets": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Outlets that failed; their work stays pending for the next run."
+                        },
+                        "queue": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "description": "Number of jobs per JobStatus, over all outlets."
+                        },
+                        "reportsCreated": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "New reports."
+                        }
+                      },
+                      "required": [
+                        "events",
+                        "jobsCreated",
+                        "failedOutlets",
+                        "queue",
+                        "reportsCreated"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4574,6 +5487,11 @@
         "in": "cookie",
         "name": "session",
         "description": "Proposed cookie name; signed HttpOnly cookie issued by login. Server verifies role, membership, active outlet and CSRF/Origin on writes."
+      },
+      "CronSecret": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "CRON_SECRET of the deployment. Only the scheduler has it."
       }
     },
     "schemas": {
@@ -4808,6 +5726,10 @@
           },
           "unit": {
             "$ref": "#/components/schemas/Unit"
+          },
+          "name": {
+            "type": "string",
+            "description": "Read only."
           }
         },
         "required": [
@@ -4826,7 +5748,14 @@
             "type": "string"
           },
           "priceIdr": {
-            "$ref": "#/components/schemas/Idr"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "$ref": "#/components/schemas/Version"
@@ -4839,6 +5768,29 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "isBundle": {
+            "type": "boolean"
+          },
+          "maxQty": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Units current stock covers if this is the only item sold (capped at 999)."
+          },
+          "unavailableReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "NO_PRICE",
+                  "DATA_INCOMPLETE",
+                  "OUT_OF_STOCK"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4862,8 +5814,16 @@
             "$ref": "#/components/schemas/Unit"
           },
           "available": {
-            "type": "number",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = never counted, distinct from 0."
           },
           "asOf": {
             "$ref": "#/components/schemas/Timestamp"
@@ -4894,8 +5854,16 @@
             "$ref": "#/components/schemas/Unit"
           },
           "available": {
-            "type": "number",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = never counted, distinct from 0."
           },
           "asOf": {
             "$ref": "#/components/schemas/Timestamp"
@@ -4924,6 +5892,21 @@
                 "type": "null"
               }
             ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "RAW_MATERIAL",
+              "SKU_PRODUCT",
+              "PACKAGING"
+            ]
+          },
+          "isPerishable": {
+            "type": "boolean"
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/Version",
+            "description": "Version of the item's own data, for PATCH /api/inventory-items. `version` belongs to the stock balance."
           }
         },
         "required": [
@@ -4932,7 +5915,10 @@
           "available",
           "asOf",
           "version",
-          "unitCostIdr"
+          "unitCostIdr",
+          "kind",
+          "isPerishable",
+          "itemVersion"
         ],
         "additionalProperties": false
       },
@@ -4968,6 +5954,15 @@
           },
           "version": {
             "$ref": "#/components/schemas/Version"
+          },
+          "itemName": {
+            "type": "string"
+          },
+          "packLabel": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4979,7 +5974,10 @@
           "packPriceIdr",
           "moq",
           "leadTimeDays",
-          "version"
+          "version",
+          "itemName",
+          "packLabel",
+          "active"
         ]
       },
       "Policy": {
@@ -4991,10 +5989,18 @@
           "marginMinPct": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100
+            "maximum": 99.99
           },
           "spendingLimitIdr": {
-            "$ref": "#/components/schemas/Idr"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = no spending limit."
           },
           "enabledTriggers": {
             "type": "array",
@@ -5013,7 +6019,14 @@
         "type": "object",
         "properties": {
           "offerId": {
-            "$ref": "#/components/schemas/Id"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -5061,6 +6074,33 @@
           },
           "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "promoRef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "voidReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "Writes only: true when this idempotency key was already processed."
           }
         },
         "required": [
@@ -5068,7 +6108,8 @@
           "status",
           "lines",
           "totalIdr",
-          "createdAt"
+          "createdAt",
+          "version"
         ],
         "additionalProperties": false,
         "description": "Safe receipt for either role. Recipe/HPP snapshots and movement references are persisted server-side; financial projections require an owner-authorized endpoint."
@@ -5088,8 +6129,11 @@
               "$ref": "#/components/schemas/OperationalStock"
             }
           },
-          "auditRef": {
+          "operationId": {
             "$ref": "#/components/schemas/Id"
+          },
+          "replayed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5418,6 +6462,40 @@
                 "quoteId"
               ]
             }
+          },
+          "offerName": {
+            "type": "string"
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "planTotalIdr": {
+            "$ref": "#/components/schemas/Idr",
+            "description": "Total of every draft in the same plan; compared with the spending limit."
+          },
+          "spendingLimitIdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "poNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5463,22 +6541,45 @@
             "$ref": "#/components/schemas/Id"
           },
           "action": {
+            "type": "string",
+            "description": "For example PO_APPROVED, SALE_VOIDED, STOCK_RECEIVED. A *_DENIED action was refused by role."
+          },
+          "actorRole": {
+            "type": "string",
+            "enum": [
+              "OWNER",
+              "STAFF"
+            ]
+          },
+          "entityType": {
             "type": "string"
           },
-          "actorId": {
+          "entityId": {
             "$ref": "#/components/schemas/Id"
           },
-          "sourceRef": {
-            "$ref": "#/components/schemas/SourceRef"
+          "payload": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human readable facts of the event. Never contains secrets."
           },
-          "occurredAt": {
+          "createdAt": {
             "$ref": "#/components/schemas/Timestamp"
           }
         },
         "required": [
           "id",
           "action",
-          "occurredAt"
+          "actorRole",
+          "entityType",
+          "entityId",
+          "payload",
+          "createdAt"
         ]
       },
       "Report": {
@@ -5618,27 +6719,31 @@
       },
       "Automation": {
         "type": "object",
+        "description": "A report schedule. nextDueAt is null while it is off.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
           },
-          "name": {
-            "type": "string"
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "DAILY_REPORT",
+              "MONTHLY_REPORT"
+            ]
           },
-          "version": {
-            "$ref": "#/components/schemas/Version"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "string"
+          "runAt": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "description": "HH:MM on the clock of the outlet."
           },
           "timezone": {
             "type": "string"
           },
-          "jobType": {
-            "type": "string"
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
           },
           "nextDueAt": {
             "anyOf": [
@@ -5650,10 +6755,24 @@
               }
             ]
           },
-          "lastJobStatus": {
+          "lastRunAt": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/JobStatus"
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastResult": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "REPORTED",
+                  "NO_DATA"
+                ]
               },
               {
                 "type": "null"
@@ -5663,10 +6782,14 @@
         },
         "required": [
           "id",
-          "name",
-          "version",
+          "jobType",
+          "runAt",
+          "timezone",
           "enabled",
-          "jobType"
+          "version",
+          "nextDueAt",
+          "lastRunAt",
+          "lastResult"
         ]
       },
       "SelectPriceAction": {
@@ -6793,6 +7916,679 @@
             "revision": 1,
             "supersedesId": null
           }
+        ]
+      },
+      "StockMovement": {
+        "type": "object",
+        "properties": {
+          "movementId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "itemId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Unit"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SALE",
+              "VOID",
+              "RECEIPT",
+              "ADJUSTMENT"
+            ]
+          },
+          "delta": {
+            "type": "number"
+          },
+          "balanceAfter": {
+            "type": "number",
+            "minimum": 0
+          },
+          "saleId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "movementId",
+          "itemId",
+          "name",
+          "unit",
+          "kind",
+          "delta",
+          "balanceAfter",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "SalesAmounts": {
+        "type": "object",
+        "properties": {
+          "units": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "cogsIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "grossProfitIdr": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "units",
+          "revenueIdr",
+          "cogsIdr",
+          "grossProfitIdr"
+        ],
+        "description": "Committed POS sales only, from the price and HPP stored on each sale line. A voided sale leaves the day it was sold on."
+      },
+      "SalesTotals": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SalesAmounts"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "grossMarginPct": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null when there is no revenue."
+              },
+              "period": {
+                "$ref": "#/components/schemas/Period"
+              }
+            },
+            "required": [
+              "transactions",
+              "grossMarginPct",
+              "period"
+            ]
+          }
+        ]
+      },
+      "StockOutlook": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Unit"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OUT",
+              "LOW",
+              "UNKNOWN",
+              "OK"
+            ],
+            "description": "UNKNOWN = never counted. LOW (proposed rule) = daysLeft is at most the fastest supplier lead time plus one day."
+          },
+          "avgDailyUse": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Average use per day over the last seven closed days on record."
+          },
+          "daysLeft": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leadTimeDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fastest supplier; null when no supplier offers the item."
+          }
+        },
+        "required": [
+          "itemId",
+          "name",
+          "unit",
+          "available",
+          "status",
+          "avgDailyUse",
+          "daysLeft",
+          "leadTimeDays"
+        ]
+      },
+      "StoredPlan": {
+        "type": "object",
+        "description": "A stored promo plan as listed for the owner.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "offerName": {
+            "type": "string"
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "hppIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "budgetIdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spending limit given for this plan; null uses the outlet policy."
+          },
+          "status": {
+            "type": "string",
+            "description": "DRAFT, READY, EXECUTED, COMPLETED, STALE, REJECTED or SUPERSEDED. Read GET /api/drafts for live staleness."
+          },
+          "supersedesPlanId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draftIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "posSales": {
+            "type": "object",
+            "description": "Committed POS sales that used this promo, counting only its own menu.",
+            "properties": {
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cogsIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ref": {
+                "type": "string",
+                "description": "Names exactly these sales; send it back as posRef. Changes with every sale or void."
+              }
+            },
+            "required": [
+              "units",
+              "cogsIdr",
+              "transactions",
+              "ref"
+            ]
+          },
+          "evaluations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignEvaluation"
+            },
+            "description": "Newest first."
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "offerName",
+          "targetQty",
+          "priceIdr",
+          "hppIdr",
+          "budgetIdr",
+          "status",
+          "supersedesPlanId",
+          "draftIds",
+          "createdAt",
+          "posSales",
+          "evaluations"
+        ]
+      },
+      "CampaignEvaluation": {
+        "type": "object",
+        "description": "Result of a promo against its target, computed by the engine. It does not change after it is stored.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "planId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "planVersion": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "POS",
+              "MANUAL"
+            ],
+            "description": "POS = exactly what the till recorded. MANUAL = a total entered by the owner, which includes the till sales."
+          },
+          "posUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Units the till had recorded when this was stored; part of actualUnitsSold."
+          },
+          "posCogsIdr": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "HPP of posUnits, as stored on those sales. Part of actualCogsIdr."
+          },
+          "estimatedUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "actualUnitsSold minus posUnits: reported by the owner only."
+          },
+          "estimatedCogsIdr": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Estimate: estimatedUnits at the HPP of the plan. posCogsIdr + estimatedCogsIdr = actualCogsIdr."
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "actualUnitsSold": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total units sold."
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "hppIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "targetRevenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualRevenueIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "revenueVarianceIdr": {
+            "type": "integer"
+          },
+          "actualCogsIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "actualGrossProfitIdr": {
+            "type": "integer"
+          },
+          "targetGrossProfitIdr": {
+            "type": "integer"
+          },
+          "unitVariance": {
+            "type": "integer"
+          },
+          "achievementPct": {
+            "type": "number",
+            "minimum": 0
+          },
+          "isSynthetic": {
+            "type": "boolean"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "planId",
+          "planVersion",
+          "source",
+          "posUnits",
+          "posCogsIdr",
+          "estimatedUnits",
+          "estimatedCogsIdr",
+          "targetQty",
+          "actualUnitsSold",
+          "priceIdr",
+          "hppIdr",
+          "targetRevenueIdr",
+          "actualRevenueIdr",
+          "revenueVarianceIdr",
+          "actualCogsIdr",
+          "actualGrossProfitIdr",
+          "targetGrossProfitIdr",
+          "unitVariance",
+          "achievementPct",
+          "isSynthetic",
+          "notes",
+          "createdAt"
+        ]
+      },
+      "StockFinding": {
+        "type": "object",
+        "description": "An item that ran low. Quantities are those of the moment it was found.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "g",
+              "ml",
+              "pcs"
+            ]
+          },
+          "available": {
+            "type": "number"
+          },
+          "requiredQty": {
+            "type": "number"
+          },
+          "openedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unit",
+          "available",
+          "requiredQty",
+          "openedAt",
+          "closedAt"
+        ]
+      },
+      "StoredReport": {
+        "type": "object",
+        "description": "Actual sales of a closed day or month, calculated by the server. aiSummary is null until the AI job has written one.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "DAILY_REPORT",
+              "MONTHLY_REPORT"
+            ]
+          },
+          "period": {
+            "type": "object",
+            "description": "Local dates, the last day included.",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/Date"
+              },
+              "to": {
+                "$ref": "#/components/schemas/Date"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Goes up when the figures of the period change."
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "SCHEDULE",
+              "MANUAL",
+              "CORRECTION"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "revenueIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "cogsIdr": {
+                "$ref": "#/components/schemas/Idr"
+              },
+              "grossProfitIdr": {
+                "type": "integer"
+              },
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "grossMarginPct": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Length of the period."
+              },
+              "observedDays": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Days on which the outlet was already recording sales."
+              },
+              "sourceKind": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "actual",
+                      "synthetic"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "products": {
+                "type": "array",
+                "description": "Most sold first.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "offerId": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "units": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "revenueIdr": {
+                      "$ref": "#/components/schemas/Idr"
+                    },
+                    "cogsIdr": {
+                      "$ref": "#/components/schemas/Idr"
+                    },
+                    "grossProfitIdr": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "offerId",
+                    "name",
+                    "units",
+                    "revenueIdr",
+                    "cogsIdr",
+                    "grossProfitIdr"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "units",
+              "revenueIdr",
+              "cogsIdr",
+              "grossProfitIdr",
+              "transactions",
+              "grossMarginPct",
+              "days",
+              "observedDays",
+              "sourceKind",
+              "products"
+            ]
+          },
+          "aiSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "jobType",
+          "period",
+          "revision",
+          "trigger",
+          "metrics",
+          "aiSummary",
+          "createdAt"
         ]
       }
     },
