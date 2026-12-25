@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { chatConversations, chatMessages, memberships, users } from "@/db/schema";
@@ -11,6 +11,7 @@ import type { ActorScope } from "./session";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
@@ -65,6 +66,14 @@ describe("stored Chat HQ conversations", () => {
     await say(second, "2", "Berapa margin Paket Wisuda?", "FINANCE");
     expect((await listChat(db, second)).map((m) => m.route)).toEqual(["FINANCE", "FINANCE"]);
     expect(await listChat(db, actor)).toHaveLength(2);
+    // Sending is as private as reading: the same id and text is a message of their own, not a look at the partner's reply.
+    const [mine] = await listChat(db, actor);
+    const same = await say(second, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    expect([same.replayed, same.plan]).toEqual([false, null]); // the shared plan is still open, so it is not replaced either
+    expect(same.messages.map((m) => m.id)).not.toContain(mine.id);
+    expect(await listChat(db, second)).toHaveLength(4);
+    expect(await listChat(db, actor)).toHaveLength(2);
+    expect(await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.")).toMatchObject({ replayed: true, messages: [{ id: mine.id }, {}] });
   });
 
   it("leaves out threads of the AI chat, and a reset removes everything", async () => {

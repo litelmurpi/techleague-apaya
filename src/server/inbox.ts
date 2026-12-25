@@ -33,7 +33,7 @@ async function stockEntries(db: Database, outletId: string): Promise<Entry[]> {
     .innerJoin(jobs, eq(jobs.id, stockEpisodes.jobId))
     .leftJoin(jobArtifacts, eq(jobArtifacts.jobId, stockEpisodes.jobId))
     .where(eq(stockEpisodes.outletId, outletId))
-    .orderBy(desc(stockEpisodes.openedAt));
+    .orderBy(desc(jobs.createdAt), desc(stockEpisodes.id));
   const entries = rows.map(({ episode, name, unit, foundAt, content }): Entry => {
     const left = Number(episode.availableBaseUnit);
     const qty = (value: string | number) => formatQty(Number(value), unit as BaseUnit);
@@ -66,7 +66,7 @@ async function draftEntries(db: Database, actor: ActorScope, now: Date): Promise
 }
 
 async function reportEntries(db: Database, actor: ActorScope): Promise<Entry[]> {
-  return (await listReports(db, actor, MAX_NEWS)).map((r) => ({
+  return (await listReports(db, actor, MAX_NEWS, "published")).map((r) => ({
     id: r.id,
     kind: "REPORT",
     title: `${REPORT_LABEL[r.jobType]} ${reportPeriodLabel(r.jobType, r.period)}`,
@@ -110,7 +110,7 @@ export async function listInbox(db: Database, actor: ActorScope, now = new Date(
   return groups
     .flat()
     .map((e) => ({ ...e, isNew: Date.parse(e.createdAt) > seenAt }))
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)); // the same order on every read
 }
 
 /**

@@ -16,7 +16,7 @@ type StockEvent = Pick<typeof businessEvents.$inferSelect, "id" | "type" | "enti
 
 const isCritical = (row: StockOutlook) => row.status === "LOW" || row.status === "OUT";
 const requiredQty = (row: StockOutlook) =>
-  Math.ceil((row.avgDailyUse ?? 0) * ((row.leadTimeDays ?? 0) + RESTOCK_BUFFER_DAYS + RESTOCK_COVER_DAYS));
+  row.leadTimeDays === null ? 0 : Math.ceil((row.avgDailyUse ?? 0) * (row.leadTimeDays + RESTOCK_BUFFER_DAYS + RESTOCK_COVER_DAYS));
 
 /** The balance of each item after each of these events, oldest first. */
 async function balancesAfter(tx: Tx, events: StockEvent[]) {
@@ -71,14 +71,15 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
       at: event.occurredAt,
       isOk: stockOutlook([{ ...source, stock: balance }], quotes, usage)[0].status === "OK",
     }));
+    // Once: after the count it is up to the owner to record it, and asking again after every sale would not help.
+    if (item.status === "UNKNOWN" && !tasks.some((t) => t.itemId === item.itemId && !t.createdBy && !t.episodeId)) await addCheck(item, null);
+    if (item.leadTimeDays === null) continue; // no active supplier: neither a shortage nor its end can be told
     let current = open.find((o) => o.episode.inventoryItemId === item.itemId);
     const recovery = history.find((h) => h.isOk) ?? (item.status === "OK" ? latest : undefined);
     if (current && recovery) {
       await tx.update(stockEpisodes).set({ status: "CLOSED", closedAt: recovery.at, closedByEventId: recovery.event.id }).where(eq(stockEpisodes.id, current.episode.id));
       current = undefined;
     }
-    // Once: after the count it is up to the owner to record it, and asking again after every sale would not help.
-    if (item.status === "UNKNOWN" && !tasks.some((t) => t.itemId === item.itemId && !t.createdBy && !t.episodeId)) await addCheck(item, null);
     const need = requiredQty(item);
     // Without recent use there is no quantity to ask Ops for; the dashboard still shows the item as out.
     if (!isCritical(item) || need <= 0) continue;

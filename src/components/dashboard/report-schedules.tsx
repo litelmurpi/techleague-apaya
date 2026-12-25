@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CalendarClock, ChevronDown, FileText, PackageSearch, Pause, Play } from "lucide-react";
 import { api } from "@/lib/api";
 import { REPORT_LABEL, reportPeriodLabel, type Automation, type Report, type StockFinding } from "@/lib/reports-view";
 import { formatPct, formatQty, formatRupiah, formatWib } from "@/lib/umkm-engine";
 import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Session } from "./server-data";
-import { Btn, Empty, Panel, PanelHead, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
+import { Btn, Empty, Panel, PanelHead, cx, numCls, tdCls, thCls, useWorkspace } from "./ui";
 
 type Data = { session: Session; schedules: Automation[]; findings: StockFinding[]; reports: Report[] };
 
@@ -48,7 +48,7 @@ export function ReportSchedules({ simulation }: { simulation: React.ReactNode })
                   <Schedule key={`${s.id}:${s.version}`} schedule={s} poll={poll} />
                 ))}
                 <p className="border-t border-[var(--d-line)] px-4 py-3 text-[12.5px] text-[var(--d-mute)]">
-                  Angka laporan dihitung server dari transaksi POS yang sah. Server mengecek jadwal sekali sehari sekitar 07.00 WIB, jadi jam lain diproses pada pengecekan berikutnya.
+                  Angka laporan dihitung server dari transaksi POS yang sah. Jadwalnya berjalan sekali sehari sekitar pukul 07.00 WIB.
                 </p>
               </Panel>
               <StockWatch findings={findings} />
@@ -73,10 +73,10 @@ export function ReportSchedules({ simulation }: { simulation: React.ReactNode })
 }
 
 function Schedule({ schedule: s, poll }: { schedule: Automation; poll: () => Promise<void> }) {
-  const [runAt, setRunAt] = useState(s.runAt);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const label = REPORT_LABEL[s.jobType];
+  const hour = `${s.runAt.replace(":", ".")} WIB`;
 
   async function run(task: () => Promise<string | null>) {
     if (busy) return;
@@ -91,22 +91,18 @@ function Schedule({ schedule: s, poll }: { schedule: Automation; poll: () => Pro
     await poll();
     setBusy(false);
   }
-  const update = (change: { enabled?: boolean; runAt?: string }) =>
+  const update = (change: { enabled: boolean }) =>
     run(async () => {
       await api(`/api/automations/${s.id}`, { method: "PATCH", body: { version: s.version, ...change } });
       return null;
     });
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (runAt && runAt !== s.runAt) void update({ runAt });
-  }
 
   return (
     <article aria-label={label} className="flex flex-col gap-3 border-b border-[var(--d-line)] p-4 last-of-type:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-[15px] font-semibold">{label}</h3>
-          <p className="text-[13px] text-[var(--d-mute)]">{s.jobType === "DAILY_REPORT" ? "Setiap hari, merangkum kemarin" : "Setiap tanggal 1, merangkum bulan lalu"}</p>
+          <p className="text-[13px] text-[var(--d-mute)]">{s.jobType === "DAILY_REPORT" ? `Setiap hari pukul ${hour}, merangkum kemarin` : `Setiap tanggal 1 pukul ${hour}, merangkum bulan lalu`}</p>
         </div>
         <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium", s.enabled ? "bg-[var(--d-ok-bg)] text-[var(--d-ok)]" : "bg-[var(--d-soft-2)] text-[var(--d-mute)]")}>
           <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
@@ -124,15 +120,7 @@ function Schedule({ schedule: s, poll }: { schedule: Automation; poll: () => Pro
           {s.lastResult === "NO_DATA" ? <dd className="text-[12.5px] text-[var(--d-warn)]">Belum ada penjualan pada periode itu</dd> : null}
         </div>
       </dl>
-      <div className="flex flex-wrap items-center gap-2">
-        <form onSubmit={submit} className="flex items-center gap-2">
-          <input type="time" required aria-label={`Jam ${label.toLowerCase()} (WIB)`} value={runAt} onChange={(e) => setRunAt(e.target.value)} className={cx(inputCls, "w-[118px]!")} />
-          {runAt !== s.runAt ? (
-            <Btn type="submit" disabled={busy || !runAt}>
-              Simpan jam
-            </Btn>
-          ) : null}
-        </form>
+      <div>
         <Btn icon={s.enabled ? Pause : Play} disabled={busy} onClick={() => update({ enabled: !s.enabled })}>
           {s.enabled ? "Jeda" : "Aktifkan"}
         </Btn>

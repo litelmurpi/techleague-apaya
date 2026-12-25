@@ -36,12 +36,14 @@ import {
 } from "lucide-react";
 import { formatPct, formatQty, formatRupiah } from "@/lib/umkm-engine";
 import {
+  priceChoiceText,
   quickPrompts,
   runHq,
   runPlanFromChat,
   type AgentKey,
   type Card,
   type ChatMessage,
+  type OpenPlan,
   type PromoPlan,
   type Route,
   type Workspace,
@@ -134,6 +136,8 @@ export function ChatWorkspace() {
   const view: ChatView = { chat: ws.chat, drafts: [...server.drafts, ...ws.drafts] };
   /** A turn that waits for a demo session, because the server had none. */
   const [waiting, setWaiting] = useState<Turn | null>(null);
+  /** A turn that turned out to be answered already, above. Only the owner decides to ask it again. */
+  const [repeated, setRepeated] = useState<Turn | null>(null);
   /** The server turn in flight, and its reply once it arrived but is still being revealed. */
   const active = useRef(0);
   const unsaved = useRef<(() => void) | null>(null);
@@ -198,6 +202,7 @@ export function ChatWorkspace() {
     const { at } = next;
     active.current = at;
     setWaiting(null);
+    setRepeated(null);
     setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
     const simulate = () => setRun(prepareRun(turn.route, turn.userText, turn.compute, turn.restore));
     const { presetKey } = ws;
@@ -209,18 +214,18 @@ export function ChatWorkspace() {
       const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
       // The same message sent again after a lost answer, also after a reload, returns the first reply instead of a second plan.
-      const ask = async () => {
-        const clientMessageId = await openWrite("/api/plans/chat", turn.body);
-        const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } }).catch((e: unknown) => {
-          if (isRefusal(e)) closeWrite(clientMessageId);
-          throw e;
-        });
-        closeWrite(clientMessageId);
-        return reply;
-      };
-      let reply = await ask();
-      // That first reply is already in the conversation above, so the owner is asking again.
-      if (reply.messages.every((m) => ws.chat.some((x) => x.id === m.id))) reply = await ask();
+      const clientMessageId = await openWrite("/api/plans/chat", turn.body);
+      const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } }).catch((e: unknown) => {
+        if (isRefusal(e)) closeWrite(clientMessageId);
+        throw e;
+      });
+      closeWrite(clientMessageId);
+      // The conversation already shows this very reply. One click is one request: nothing is sent again by itself.
+      if (mounted.current && active.current === at && reply.messages.every((m) => ws.chat.some((x) => x.id === m.id))) {
+        setRun(null);
+        setRepeated(turn);
+        return setAnnounce("Pesan ini sudah dijawab sebelumnya. Tidak ada rencana baru.");
+      }
       // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
       if (reply.plan) await loadServerDrafts(session).catch(() => undefined);
       const commit = () => {
@@ -261,11 +266,12 @@ export function ChatWorkspace() {
     setText("");
   }
 
-  function choosePrice(card: Extract<Card, { type: "pricing" }>, priceIdr: number) {
-    if (busy || card.budgetIdr === undefined) return;
-    const userText = `Pakai harga ${formatRupiah(priceIdr)} untuk ${card.targetQty} ${card.offerName}.`;
-    const plan = { offerId: card.offerId, targetQty: card.targetQty, priceIdr, budgetIdr: card.budgetIdr ?? null };
-    void start({ route: "HQ", userText, body: { action: { type: "SELECT_PRICE", ...plan } }, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
+  function choosePrice({ offerName, replaces, ...plan }: PriceChoice) {
+    if (busy) return;
+    const userText = priceChoiceText(plan.priceIdr, plan.targetQty, offerName, replaces);
+    // The server replaces only the plan this card showed, and refuses when another one is open by now.
+    const body = { action: { type: "SELECT_PRICE", ...plan, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
+    void start({ route: "HQ", userText, body, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
   }
 
   function stop(e: React.MouseEvent) {
@@ -541,6 +547,14 @@ export function ChatWorkspace() {
               </div>
             </>
           ) : null}
+          {repeated?.route === route && !running ? (
+            <div className="hqc-msg is-agent">
+              <p className="hqc-bubble">Pesan “{repeated.userText}” sudah dijawab sebelumnya dan balasannya ada di atas, jadi tidak ada yang dibuat ulang.</p>
+              <Btn className="self-start" onClick={() => start(repeated)}>
+                Kirim sebagai pesan baru
+              </Btn>
+            </div>
+          ) : null}
         </div>
 
         <form
@@ -602,6 +616,7 @@ export function ChatWorkspace() {
                 active.current = 0;
                 unsaved.current = null;
                 setWaiting(null);
+                setRepeated(null);
                 setRun(null);
                 setStopped([]);
                 setTexts({});
@@ -648,7 +663,9 @@ function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
   );
 }
 
-function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+type PriceChoice = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan | null };
+
+function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const steps = m.steps ?? [];
   return (
     <div className="hqc-msg is-agent">
@@ -731,7 +748,7 @@ function CardShell({ icon: Icon, title, tone = "default", children }: { icon: ty
   );
 }
 
-function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extract<Card, { type: "pricing" }>, p: number) => void; disabled: boolean }) {
+function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const { ws, role } = useWorkspace();
   const { drafts } = useServerDrafts(ws.presetKey);
   switch (card.type) {
@@ -784,7 +801,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
                   key={o.priceIdr}
                   type="button"
                   disabled={!card.actionable || needsNewPrompt || disabled}
-                  onClick={() => onChoose(card, o.priceIdr)}
+                  onClick={() => onChoose({ offerId: card.offerId, offerName: card.offerName, targetQty: card.targetQty, priceIdr: o.priceIdr, budgetIdr: card.budgetIdr ?? null, replaces: card.replaces ?? null })}
                   className="flex flex-col items-start rounded-[10px] border border-[var(--d-line-strong)] px-3 py-2.5 text-left transition-colors hover:border-[var(--d-ink)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[var(--d-line-strong)] disabled:hover:bg-transparent"
                 >
                   <span className="text-[17px] font-semibold tabular-nums">{formatRupiah(o.priceIdr)}</span>
@@ -793,7 +810,27 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (c: Extr
               ))}
             </div>
             {!card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
+            {card.replaces ? <p className="text-[12.5px] text-[var(--d-mute)]">Harga yang dipilih menggantikan rencana v{card.replaces.version} ({card.replaces.targetQty} paket, {formatRupiah(card.replaces.priceIdr)}) yang masih terbuka.</p> : null}
             {needsNewPrompt ? <p className="text-[12.5px] text-[var(--d-mute)]">Kirim ulang tujuan promo untuk memuat batas belanjanya.</p> : null}
+          </div>
+        </CardShell>
+      );
+    }
+    case "replace": {
+      const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces } = card;
+      return (
+        <CardShell icon={RotateCcw} title={`Rencana ${offerName} masih terbuka`} tone="warn">
+          <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)]">
+            <Stat k={`Sekarang, v${replaces.version}`} v={`${replaces.targetQty} × ${formatRupiah(replaces.priceIdr)}`} />
+            <Stat k="Rencana baru" v={`${targetQty} × ${formatRupiah(priceIdr)}`} />
+          </dl>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces })} disabled={disabled}>
+              Gantikan rencana v{replaces.version}
+            </Btn>
+            <Link href="/dashboard/approvals" className="text-[14px] font-medium text-[var(--d-agent)] underline underline-offset-4">
+              Buka Persetujuan
+            </Link>
           </div>
         </CardShell>
       );

@@ -491,7 +491,7 @@ describe("HITL state machine", () => {
 
   it("AT-08: expired draft is rejected with 409 STALE", () => {
     const { ws, draft } = pending();
-    const res = approveDraft(ws, draft.id, { role: "OWNER", idempotencyKey: "k1", now: draft.expiresAt + 1 });
+    const res = approveDraft(ws, draft.id, { role: "OWNER", idempotencyKey: "k1", now: draft.expiresAt });
     expect(res.result.status).toBe(409);
     expect(res.ws.drafts.find((d) => d.id === draft.id)!.status).toBe("STALE");
     expect(res.ws.plans.at(-1)?.status).toBe("STALE");

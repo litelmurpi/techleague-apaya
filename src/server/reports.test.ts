@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers, inventoryItems, inventorySnapshots, jobs, reports, workspaces } from "@/db/schema";
+import { catalogOffers, inventoryItems, inventorySnapshots, jobs, reports, workspaces, supplierQuotes } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { closedPeriod, createJobRunner } from "@/lib/ai/jobs";
 import { getSalesAnalytics } from "./analytics";
@@ -146,13 +146,13 @@ describe("report schedules (AT-20)", () => {
     expect(await s.run(wib("2026-12-27", "08:00"))).toMatchObject({ reportsCreated: 0 });
 
     const now = wib("2026-12-27", "08:00");
-    const on = await updateAutomation(db, s.owner, s.daily.id, { version: 2, enabled: true, runAt: "09:30" }, now);
-    expect(on).toMatchObject({ runAt: "09:30", nextDueAt: wib("2026-12-27", "09:30").toISOString(), version: 3 });
-    expect(await updateAutomation(db, s.owner, s.daily.id, { version: 3, runAt: "09:30" }, now)).toEqual(on); // nothing changed
-    await s.run(wib("2026-12-27", "09:31"));
-    expect((await listReports(db, s.owner)).map((r) => r.period.from)).toEqual(["2026-12-26"]);
+    const on = await updateAutomation(db, s.owner, s.daily.id, { version: 2, enabled: true }, now);
+    expect(on).toMatchObject({ runAt: "07:00", nextDueAt: wib("2026-12-28").toISOString(), version: 3 });
+    expect(await updateAutomation(db, s.owner, s.daily.id, { version: 3, enabled: true }, now)).toEqual(on); // nothing changed
+    await s.run(wib("2026-12-28", "07:01"));
+    expect((await listReports(db, s.owner)).map((r) => r.period.from)).toEqual(["2026-12-27"]);
     const [event] = (await listAudit(db, s.owner)).items;
-    expect(event).toMatchObject({ action: "AUTOMATION_UPDATED", payload: { name: "Laporan harian", changes: ["diaktifkan", "jam 07:00 → 09:30"] } });
+    expect(event).toMatchObject({ action: "AUTOMATION_UPDATED", payload: { name: "Laporan harian", changes: ["diaktifkan"] } });
   });
 
   it("a change never drops a slot that has already passed", async () => {
@@ -167,7 +167,8 @@ describe("report schedules (AT-20)", () => {
     const update = (body: Record<string, unknown>, id = s.daily.id) => refusal(updateAutomation(db, s.owner, id, body, NOW));
     expect(await update({ version: 9, enabled: false })).toEqual([409, "VERSION_CONFLICT"]);
     expect(await update({ enabled: false })).toEqual([400, "INVALID_INPUT"]);
-    for (const runAt of ["24:00", "7:00", "", 7]) expect(await update({ version: 1, runAt })).toEqual([400, "INVALID_INPUT"]);
+    // The hour is fixed in P0, also when it is asked for together with a change that is allowed.
+    for (const runAt of ["09:30", "07:00", "", null]) expect(await update({ version: 1, enabled: false, runAt })).toEqual([400, "INVALID_INPUT"]);
     expect(await update({ version: 1, enabled: "ya" })).toEqual([400, "INVALID_INPUT"]);
     expect(await update({ version: 1, enabled: false }, other.daily.id)).toEqual([404, "NOT_FOUND"]);
     expect(await refusal(triggerAutomation(db, s.owner, other.daily.id, NOW))).toEqual([404, "NOT_FOUND"]);
@@ -273,14 +274,16 @@ it("AT-20: the scheduler writes the report while nobody has the page open, and r
 
 it("lists what the stock watch found, open items first", async () => {
   const s = await scenario();
-  const [oat] = await db.select().from(inventoryItems).where(and(eq(inventoryItems.outletId, s.owner.outletId), eq(inventoryItems.name, "Susu Oat")));
-  const count = async (counted: number) => {
-    const [stock] = await db.select().from(inventorySnapshots).where(eq(inventorySnapshots.inventoryItemId, oat.id));
-    await adjustStock(db, s.owner, { items: [{ itemId: oat.id, counted, unit: "ml", version: stock.version }], reason: "Hitung fisik", idempotencyKey: `c${++key}` }, NOW);
+  const count = async (name: string, counted: number) => {
+    const [item] = await db.select().from(inventoryItems).where(and(eq(inventoryItems.outletId, s.owner.outletId), eq(inventoryItems.name, name)));
+    const [stock] = await db.select().from(inventorySnapshots).where(eq(inventorySnapshots.inventoryItemId, item.id));
+    await adjustStock(db, s.owner, { items: [{ itemId: item.id, counted, unit: item.baseUnit, version: stock.version }], reason: "Hitung fisik", idempotencyKey: `c${++key}` }, NOW);
     await dispatchEvents(db, { outletId: s.owner.outletId, now: NOW });
   };
-  await count(1_500);
-  await count(9_000);
+  const [caramel] = await db.select().from(inventoryItems).where(and(eq(inventoryItems.outletId, s.owner.outletId), eq(inventoryItems.name, "Sirup Karamel")));
+  await db.insert(supplierQuotes).values({ outletId: s.owner.outletId, supplierName: "Contoh Sirup", inventoryItemId: caramel.id, packSizeBaseUnit: "750", packUnitLabel: "Botol", pricePerPackIdr: 30_000, moqPacks: 1, leadTimeDays: 2 });
+  await count("Susu Oat", 1_500);
+  await count("Susu Oat", 9_000);
   const { stockFindings } = await listAutomations(db, s.owner);
   expect(stockFindings.map((f) => [f.name, f.closedAt === null])).toEqual([["Sirup Karamel", true], ["Susu Oat", false]]);
   expect(stockFindings[1]).toMatchObject({ unit: "ml", available: 1_500, requiredQty: 7_714 });

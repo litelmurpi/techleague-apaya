@@ -49,7 +49,10 @@ export async function listTasks(db: Database, actor: ActorScope, { status }: { s
   return readTasks(db, actor.outletId, { status });
 }
 
-/** OWNER only: a task for the staff of this outlet, optionally about one item. */
+/**
+ * OWNER only: a task for the staff of this outlet, optionally about one item. An item has one open check at a time,
+ * whoever asked for it; the dispatcher keeps the same rule under the same lock.
+ */
 export async function createTask(
   db: Database,
   actor: ActorScope,
@@ -73,6 +76,13 @@ export async function createTask(
     if (itemId) {
       const [item] = await tx.select({ id: inventoryItems.id }).from(inventoryItems).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.outletId, actor.outletId)));
       if (!item) throw notFound("Bahan");
+      const [open] = await tx
+        .select({ id: staffTasks.id, title: staffTasks.title })
+        .from(staffTasks)
+        .where(and(eq(staffTasks.outletId, actor.outletId), eq(staffTasks.inventoryItemId, itemId), eq(staffTasks.status, "OPEN")));
+      if (open) {
+        throw new ApiError(409, "TASK_ALREADY_OPEN", `Bahan ini masih punya tugas terbuka: "${open.title}". Tunggu tugas itu selesai, atau buat tugas tanpa memilih bahan.`, { details: { taskId: open.id } });
+      }
     }
     const [{ id }] = await tx
       .insert(staffTasks)

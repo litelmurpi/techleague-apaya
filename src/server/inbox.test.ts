@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs } from "@/db/schema";
+import { catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs, reports } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { InboxItem } from "@/lib/inbox-view";
 import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
@@ -9,13 +9,14 @@ import { createDemoSession, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { createHandlers } from "./handlers";
 import { listInbox, markInboxSeen } from "./inbox";
-import { startDemoSchedules } from "./reports";
+import { listReports, startDemoSchedules } from "./reports";
 import { sessionCookieHeader, signSession, type ActorScope } from "./session";
 import { adjustStock } from "./stock";
 import { completeTask, createTask, listTasks } from "./tasks";
 
 let db: Database;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: at(30) }); // code that reads the clock itself is on the same day as the data
   db = await createPgliteDb();
 });
 
@@ -34,8 +35,7 @@ async function scenario() {
     await dispatchEvents(db, { outletId: owner.outletId, now });
   };
   const plan = (now: Date) => createPromoPlan(db, owner, { offerId: paket.id, targetQty: 50, priceIdr: 22_000, idempotencyKey: next() }, now);
-  /** The demo also has an item without stock; its finding is left out here. */
-  const inbox = async (now: Date) => (await listInbox(db, owner, now)).filter((i) => !i.title.startsWith("Sirup Karamel"));
+  const inbox = (now: Date) => listInbox(db, owner, now);
   return { owner, staff, oat, count, plan, inbox };
 }
 const brief = (items: InboxItem[]) => items.map((i) => [i.kind, i.status, i.title]);
@@ -90,6 +90,27 @@ describe("owner inbox", () => {
     await finish("Cek mesin", at(5));
     expect(await news()).toEqual(["Tugas selesai: Cek mesin"]);
     await expect(markInboxSeen(db, s.owner, { seenAt: "kemarin" }, at(6))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("a correction of an old period is news, also with more than twenty newer periods", async () => {
+    const s = await scenario();
+    await startDemoSchedules(db, s.owner.outletId, at(1));
+    const [stored] = await db.select().from(reports).where(eq(reports.outletId, s.owner.outletId));
+    const row = { ...stored, id: undefined };
+    const day = (n: number) => new Date(Date.UTC(2026, 10, n)).toISOString().slice(0, 10);
+    const older = Array.from({ length: 25 }, (_, i) => ({ ...row, periodStart: day(i + 1), periodEndExclusive: day(i + 2), createdAt: at(2) }));
+    await db.insert(reports).values(older);
+    await markInboxSeen(db, s.owner, { seenAt: at(3).toISOString() }, at(3));
+    await db.insert(reports).values({ ...older[0], revision: 2, trigger: "CORRECTION", createdAt: at(4) });
+
+    const items = (await s.inbox(at(5))).filter((i) => i.kind === "REPORT");
+    expect(items).toHaveLength(20);
+    expect(items[0]).toMatchObject({ title: "Laporan harian 1 Nov 2026", isNew: true, createdAt: at(4).toISOString() });
+    expect(items[0].detail).toContain("dihitung ulang");
+    expect(items.filter((i) => i.isNew)).toHaveLength(1);
+    expect((await s.inbox(at(5))).map((i) => i.id)).toEqual((await s.inbox(at(5))).map((i) => i.id));
+    // The report page keeps the order of the periods.
+    expect((await listReports(db, s.owner, 3)).map((r) => r.period.from)).toEqual(["2026-12-23", "2026-11-25", "2026-11-24"]);
   });
 
   it("shows the summary of a finding once a job has written one", async () => {
