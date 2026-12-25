@@ -354,7 +354,7 @@ Not covered: the context reader accepts synthetic data only, so for a real outle
 
 ### 2.16. Implemented by Sandy (25 Des 2026): reserving an AI run and its quota
 
-Status: **Local ready** on branch `feat/agent-runs` (stacked on `feat/memory-insights`). Code: `src/server/agent-runs.ts`, `src/server/rate-limit.ts`, migration `0012_agent_runs`. No route uses it yet, so no public HTTP behaviour changed.
+Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/pull/20)) on branch `feat/agent-runs` (stacked on `feat/memory-insights`). Code: `src/server/agent-runs.ts`, `src/server/rate-limit.ts`, migration `0012_agent_runs`. No route uses it yet, so no public HTTP behaviour changed.
 
 - **`beginRun(db, actor, {clientMessageId, conversationId?, text, payload, buckets})`** returns `{run, isNew}`. One short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model.
 - **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The same id with another payload is 409 `IDEMPOTENCY_CONFLICT`. The id counts per outlet and user.
