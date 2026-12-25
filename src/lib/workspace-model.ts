@@ -14,6 +14,7 @@ import {
   hashSnapshot,
   wibDateKey,
   type CampaignEvaluation,
+  type RecordedSales,
   type CatalogOffer,
   type DraftItem,
   type DraftStatus,
@@ -59,6 +60,10 @@ export type PromoPlan = {
   draftIds: string[];
   posterId: string | null;
   createdAt: number;
+  /** Stored on the server: its drafts live in Persetujuan, not in this browser workspace. */
+  onServer?: true;
+  /** What the till sold under this promo; only known for a plan on the server. */
+  posSales?: RecordedSales & { ref: string };
 };
 
 export type PoDraft = {
@@ -117,6 +122,9 @@ export type EvaluationRecord = CampaignEvaluation & {
   planVersion: number;
   offerName: string;
   isSynthetic: boolean;
+  /** Absent on evaluations made in the browser simulation. */
+  source?: "POS" | "MANUAL";
+  posUnits?: number;
   recommendations: string[];
   createdAt: number;
 };
@@ -180,6 +188,9 @@ export type TraceStep = {
   ms: number;
 };
 
+/** An open plan as a chat card showed it. The owner replaces exactly this one, or nothing. */
+export type OpenPlan = { planId: string; version: number; targetQty: number; priceIdr: number };
+
 export type Card =
   | { type: "clarify"; missing: string[]; href?: string; hrefLabel?: string }
   | { type: "guardrail"; reason: string }
@@ -196,12 +207,14 @@ export type Card =
       minPriceIdr: number;
       options: { priceIdr: number; marginPct: number }[];
       actionable: boolean;
+      replaces?: OpenPlan | null; // server replies only
     }
+  | { type: "replace"; offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan }
   | { type: "margin"; offerName: string; hppLines: HppLine[]; margin: MarginResult }
   | { type: "stock"; offerName: string; targetQty: number; stock: StockPlan }
   | { type: "poster"; posterId: string }
   | { type: "approval"; draftIds: string[] }
-  | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean };
+  | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean; fromPos?: boolean };
 
 export type ChatMessage = {
   id: string;
@@ -212,6 +225,8 @@ export type ChatMessage = {
   status?: "COMPLETED" | "AWAITING_INPUT" | "FAILED";
   steps?: TraceStep[];
   cards?: Card[];
+  /** Stored on the server; absent in the browser simulation. */
+  onServer?: true;
 };
 
 export type Workspace = {
@@ -581,7 +596,7 @@ function automationOutput(ws: Workspace, job: AutomationJob, now: number): Pick<
   return { ...output, status: "drafted", draftIds: plan.draftIds, summary: `${summary} ${plan.draftIds.length} draf PO · ${formatRupiah(stock.totalIdr)} · ${plan.status === "BLOCKED" ? "Diblokir" : "Menunggu persetujuan"}.` };
 }
 
-export function effectivePolicy(ws: Workspace, budgetIdr: number | null): Policy {
+export function effectivePolicy(ws: Pick<Workspace, "policy">, budgetIdr: number | null): Policy {
   const limit = ws.policy.spendingLimitIdr;
   if (budgetIdr === null) return ws.policy;
   return { ...ws.policy, spendingLimitIdr: limit === null ? budgetIdr : Math.min(limit, budgetIdr) };
@@ -876,10 +891,10 @@ function supersedeOpenPlans(ws: Workspace, offerId: string, newPlanId: string, n
   }
 }
 
-function makePoster(ws: Workspace, plan: PromoPlan, now: number): Poster {
+export function makePoster(ws: Workspace, plan: PromoPlan, now: number, id = nextId(ws, "poster")): Poster {
   const price = formatRupiah(plan.priceIdr);
   const poster: Poster = {
-    id: nextId(ws, "poster"),
+    id,
     planId: plan.id,
     planVersion: plan.version,
     offerName: plan.offerName,
@@ -928,7 +943,7 @@ function staleReason(ws: Workspace, d: PoDraft, now: number): string[] | null {
   const plan = ws.plans.find((p) => p.id === d.planId);
   const current = plan ? currentSnapshotFor(ws, plan.offerId, plan.budgetIdr) : null;
   const diff: string[] = [];
-  if (now > d.expiresAt) diff.push("Draf kedaluwarsa (lewat 24 jam)");
+  if (now >= d.expiresAt) diff.push("Draf kedaluwarsa (lewat 24 jam)");
   if (!current) diff.push("Paket tidak ada lagi di katalog");
   else if (hashSnapshot(current) !== d.sourceDataHash) diff.push(...diffSnapshots(d.snapshot, current));
   return diff.length ? diff : null;
@@ -1274,11 +1289,12 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
   const targetQty = qty !== null && Number.isSafeInteger(qty) && qty !== soldUnits ? qty : null;
 
   const words = new Set(text.split(/[^a-z0-9\u00c0-\u024f]+/));
-  let best: { id: string; score: number } | null = null;
+  let best: { id: string | null; score: number } | null = null;
   for (const o of offers) {
     const tokens = o.name.toLowerCase().split(/[^a-z0-9\u00c0-\u024f]+/).filter((t) => t.length >= 4 && t !== "paket");
     const score = tokens.filter((t) => words.has(t)).length;
     if (score > 0 && (!best || score > best.score)) best = { id: o.id, score };
+    else if (best && score === best.score) best.id = null; // "latte" fits several menus: ask, never guess
   }
 
   return {
@@ -1315,6 +1331,10 @@ export function runHq(input: Workspace, prompt: string, route: Route, actor: Pla
 }
 
 /** Owner picks a trade-off option in the chat: appended as a user turn, then HQ recalculates. */
+/** What the owner says by choosing a price on a card. */
+export const priceChoiceText = (priceIdr: number, targetQty: number, offerName: string, replaces?: { version: number } | null) =>
+  `Pakai harga ${formatRupiah(priceIdr)} untuk ${targetQty} ${offerName}${replaces ? `, gantikan rencana v${replaces.version}` : ""}.`;
+
 export function runPlanFromChat(input: Workspace, req: PlanRequest, userText: string, actor: PlanActor): Workspace {
   const { role, now } = actor;
   const ws0 = clone(input);
@@ -1372,18 +1392,20 @@ function answer(ws: Workspace, prompt: string, route: Route, actor: PlanActor): 
       }
       return { ws, status: "AWAITING_INPUT", steps: [ctx, { agent: "FINANCE", tool: "get_campaign_evaluation", status: "wait", summary: "Belum ada rencana promo yang siap jalan atau dieksekusi", ms: 0 }], cards: [], text: "Belum ada rencana promo yang bisa dievaluasi. Jalankan dan setujui rencana promo dulu." };
     }
-    const assumesEightyPercent = parsed.soldUnits === null;
-    const units = parsed.soldUnits ?? Math.round(plan.targetQty * 0.8);
+    // Without a number in the message: what the till recorded, or an assumption when it recorded nothing.
+    const fromPos = parsed.soldUnits === null && !!plan.posSales?.units;
+    const assumesEightyPercent = parsed.soldUnits === null && !fromPos;
+    const units = parsed.soldUnits ?? (fromPos ? plan.posSales!.units : Math.round(plan.targetQty * 0.8));
     if (units < 0 || !Number.isSafeInteger(units * plan.priceIdr)) {
       return { ws, status: "AWAITING_INPUT", steps: [ctx], cards: [], text: "Periksa jumlah terjual. Gunakan bilangan bulat 0 atau lebih." };
     }
-    const simulation = assumesEightyPercent ? " (simulasi / asumsi 80%)" : "";
-    const ev = evaluateCampaign(plan.targetQty, units, plan.priceIdr, plan.hppIdr);
+    const simulation = assumesEightyPercent ? " (simulasi / asumsi 80%)" : fromPos ? " (dari kasir)" : "";
+    const ev = evaluateCampaign(plan.targetQty, units, plan.priceIdr, plan.hppIdr, plan.posSales);
     return {
       ws,
       status: "COMPLETED",
       steps: [ctx, { agent: "FINANCE", tool: "get_campaign_evaluation", status: "ok", summary: `${plan.offerName} v${plan.version}${simulation}: ${units}/${plan.targetQty} terjual · omzet ${formatRupiah(ev.actualRevenueIdr)} · laba kotor ${formatRupiah(ev.actualGrossProfitIdr)}`, ms: 0 }],
-      cards: [{ type: "evaluation", evaluation: ev, offerName: plan.offerName, assumesEightyPercent, recommendations: recommendations(ev, ws.policy.marginThresholdPct, perishableNamesFor(ws, plan.offerId)) }],
+      cards: [{ type: "evaluation", evaluation: ev, offerName: plan.offerName, assumesEightyPercent, fromPos, recommendations: recommendations(ev, ws.policy.marginThresholdPct, perishableNamesFor(ws, plan.offerId)) }],
       text: `Pratinjau evaluasi ${plan.offerName}${simulation}. Pencapaian ${formatPct(ev.achievementPct, 0)}. Simpan realisasi di halaman Evaluasi.`,
     };
   }
