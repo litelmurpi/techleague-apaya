@@ -20,7 +20,7 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24;
 
 const DEV_FALLBACK_SECRET = "dev-only-insecure-session-secret-change-me";
 
-function secretKey(): Uint8Array {
+export function secretKey(): Uint8Array {
   const secret = process.env.SESSION_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === "production") throw new Error("SESSION_SECRET environment variable is not set");

@@ -181,18 +181,48 @@ export const promoArtifacts = pgTable("promo_artifacts", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const agentRuns = pgTable("agent_runs", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  outletId: uuid("outlet_id")
-    .notNull()
-    .references(() => outlets.id, { onDelete: "cascade" }),
-  promoPlanId: uuid("promo_plan_id").references(() => promoPlans.id, { onDelete: "set null" }),
-  prompt: text("prompt").notNull(),
-  modelId: text("model_id").notNull(),
-  status: text("status").notNull().default("RUNNING"), // RUNNING | AWAITING_INPUT | COMPLETED | FAILED
-  stepCount: integer("step_count").notNull().default(0),
-  latencyMs: integer("latency_ms"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+/** One message to the AI chat, from its reservation before the first model call to its result. */
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // OWNER | STAFF, as it was when the run began
+    clientMessageId: text("client_message_id").notNull(),
+    requestHash: text("request_hash").notNull(),
+    promoPlanId: uuid("promo_plan_id").references(() => promoPlans.id, { onDelete: "set null" }),
+    prompt: text("prompt").notNull(),
+    modelId: text("model_id"), // null until a model answered
+    status: text("status").notNull().default("RUNNING"), // RUNNING | AWAITING_INPUT | COMPLETED | FAILED
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(), // still RUNNING after this = its server is gone
+    eventsJson: jsonb("events_json").notNull().default([]), // the SSE events, for a replay
+    traceJson: jsonb("trace_json").notNull().default([]),
+    resultRefsJson: jsonb("result_refs_json").notNull().default([]),
+    pendingJson: jsonb("pending_json"), // the price choice that is still open, with what is needed to calculate it again
+    stepCount: integer("step_count").notNull().default(0),
+    latencyMs: integer("latency_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("agent_runs_message_unique").on(table.outletId, table.userId, table.clientMessageId),
+    index("agent_runs_conversation_idx").on(table.conversationId, table.createdAt),
+  ]
+);
+
+/** Attempts per person and per network address. Tied to no outlet on purpose: "Reset demo" must not give a new quota. */
+export const rateLimits = pgTable("rate_limits", {
+  bucket: text("bucket").primaryKey(), // e.g. "ai.run:user:<id>"; an address only as a keyed hash
+  hitsJson: jsonb("hits_json").$type<string[]>().notNull().default([]), // times inside the window, oldest first
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const agentToolTraces = pgTable("agent_tool_traces", {

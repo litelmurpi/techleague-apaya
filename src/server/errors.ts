@@ -4,7 +4,7 @@ export class ApiError extends Error {
     readonly status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503,
     readonly code: string,
     message: string,
-    readonly extra: { fieldErrors?: Record<string, string>; currentVersion?: number; details?: unknown } = {}
+    readonly extra: { fieldErrors?: Record<string, string>; currentVersion?: number; retryAt?: string; details?: unknown } = {}
   ) {
     super(message);
   }

@@ -1,9 +1,10 @@
 import { and, eq, inArray, lte } from "drizzle-orm";
 import { insertPreset, type PresetKey } from "@/db/presets";
-import { memberships, users, workspaces } from "@/db/schema";
+import { memberships, rateLimits, users, workspaces } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { seedDemoHistory } from "./demo-history";
 import { forbidden, notFound } from "./errors";
+import { RUN_WINDOW_MS } from "./rate-limit";
 import { ensureAutomations } from "./reports";
 import { signSession, type ActorScope, type Role } from "./session";
 
@@ -95,6 +96,7 @@ export async function purgeExpiredDemos(db: Database, now = new Date()): Promise
       .from(workspaces)
       .where(and(eq(workspaces.isDemo, true), lte(workspaces.expiresAt, now)));
     await deleteWorkspaces(tx, expired.map((w) => w.id));
+    await tx.delete(rateLimits).where(lte(rateLimits.updatedAt, new Date(now.getTime() - RUN_WINDOW_MS)));
     return expired.length;
   });
 }

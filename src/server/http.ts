@@ -18,7 +18,7 @@ export function ok(data: unknown, rid: string, init: { status?: number; headers?
   return new Response(JSON.stringify({ data, requestId: rid }), { status: init.status ?? 200, headers });
 }
 
-/** Error envelope: `{error:{code,message,fieldErrors?,currentVersion?,details?},requestId}`. */
+/** Error envelope: `{error:{code,message,fieldErrors?,currentVersion?,retryAt?,details?},requestId}`. */
 export function fail(error: unknown, rid: string): Response {
   const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
   if (error instanceof ApiError) {
@@ -28,6 +28,7 @@ export function fail(error: unknown, rid: string): Response {
         message: error.message,
         ...(error.extra.fieldErrors ? { fieldErrors: error.extra.fieldErrors } : {}),
         ...(error.extra.currentVersion !== undefined ? { currentVersion: error.extra.currentVersion } : {}),
+        ...(error.extra.retryAt ? { retryAt: error.extra.retryAt } : {}),
         ...(error.extra.details !== undefined ? { details: error.extra.details } : {}),
       },
       requestId: rid,
