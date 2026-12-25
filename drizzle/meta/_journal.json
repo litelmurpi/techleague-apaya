@@ -92,6 +92,13 @@
       "when": 1798200953765,
       "tag": "0012_agent_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798228001987,
+      "tag": "0013_demo_cleanup_indexes",
+      "breakpoints": true
     }
   ]
 }

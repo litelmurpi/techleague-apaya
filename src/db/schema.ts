@@ -379,7 +379,10 @@ export const saleLines = pgTable(
     unitHppIdr: integer("unit_hpp_idr").notNull(),
     recipeJson: jsonb("recipe_json").notNull(), // HppLine[] per unit sold
   },
-  (table) => [uniqueIndex("sale_lines_sale_line_unique").on(table.saleId, table.lineNo)]
+  (table) => [
+    uniqueIndex("sale_lines_sale_line_unique").on(table.saleId, table.lineNo),
+    index("sale_lines_offer_idx").on(table.offerId), // deleting a demo looks up the lines of each menu item
+  ]
 );
 
 /** A manual stock change (goods received or correction); its rows in stock_movements carry the quantities. */
@@ -425,6 +428,7 @@ export const stockMovements = pgTable(
     index("stock_movements_outlet_seq_idx").on(table.outletId, table.seq),
     index("stock_movements_item_seq_idx").on(table.inventoryItemId, table.seq),
     index("stock_movements_sale_idx").on(table.saleId),
+    index("stock_movements_operation_idx").on(table.operationId), // the same for each stock operation
   ]
 );
 

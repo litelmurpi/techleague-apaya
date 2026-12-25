@@ -1,4 +1,4 @@
-import { and, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, notExists } from "drizzle-orm";
 import { insertPreset, type PresetKey } from "@/db/presets";
 import { memberships, rateLimits, users, workspaces } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
@@ -62,15 +62,20 @@ export async function switchDemoRole(db: Database, actor: ActorScope, role: Role
   return { token, actor: { ...actor, userId: target.userId, role } };
 }
 
-async function deleteWorkspaces(ex: Executor, workspaceIds: string[]): Promise<void> {
-  if (workspaceIds.length === 0) return;
+/** Removes a demo with everything in it, and its users when they belong to nothing else. False when it was already gone. */
+async function deleteWorkspace(ex: Executor, workspaceId: string): Promise<boolean> {
   const members = await ex
     .select({ userId: memberships.userId })
     .from(memberships)
-    .where(inArray(memberships.workspaceId, workspaceIds));
-  await ex.delete(workspaces).where(inArray(workspaces.id, workspaceIds)); // cascades outlets, catalog, drafts, POs, audit
+    .where(eq(memberships.workspaceId, workspaceId));
+  const gone = await ex.delete(workspaces).where(and(eq(workspaces.id, workspaceId), eq(workspaces.isDemo, true))).returning({ id: workspaces.id }); // cascades outlets, catalog, drafts, POs, audit
   const userIds = [...new Set(members.map((m) => m.userId))];
-  if (userIds.length > 0) await ex.delete(users).where(inArray(users.id, userIds));
+  if (gone.length === 0) return false;
+  if (userIds.length > 0) {
+    const elsewhere = ex.select({ id: memberships.id }).from(memberships).where(eq(memberships.userId, users.id));
+    await ex.delete(users).where(and(inArray(users.id, userIds), notExists(elsewhere)));
+  }
+  return true;
 }
 
 /** "Reset Demo": drops only the caller's workspace and clones a fresh one from the same preset. */
@@ -82,21 +87,32 @@ export async function resetDemo(db: Database, actor: ActorScope, now = new Date(
       .from(workspaces)
       .where(eq(workspaces.id, actor.workspaceId));
     if (!ws || !ws.isDemo || !ws.presetKey) throw notFound("Workspace demo");
-    await deleteWorkspaces(tx, [actor.workspaceId]);
+    await deleteWorkspace(tx, actor.workspaceId);
     return insertDemoWorkspace(tx, ws.presetKey as PresetKey, now);
   });
   return issue(fresh, actor.role);
 }
 
-/** Housekeeping for demo workspaces older than their TTL (PRD §7). Safe to run from a cron route. */
-export async function purgeExpiredDemos(db: Database, now = new Date()): Promise<number> {
-  return db.transaction(async (tx) => {
-    const expired = await tx
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(and(eq(workspaces.isDemo, true), lte(workspaces.expiresAt, now)));
-    await deleteWorkspaces(tx, expired.map((w) => w.id));
-    await tx.delete(rateLimits).where(lte(rateLimits.updatedAt, new Date(now.getTime() - RUN_WINDOW_MS)));
-    return expired.length;
-  });
+/**
+ * Deletes the demos past their 24 hours (PRD §7), oldest first, and quota rows that no longer count. Safe to repeat and
+ * to run twice at once. Each demo is its own transaction: one that fails does not keep the others, and a run that is
+ * cut off keeps what it did and leaves the rest to the next one.
+ */
+export async function purgeExpiredDemos(db: Database, now = new Date()): Promise<{ demosDeleted: number; failedDemos: number }> {
+  const expired = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.isDemo, true), lte(workspaces.expiresAt, now)))
+    .orderBy(asc(workspaces.expiresAt));
+  const total = { demosDeleted: 0, failedDemos: 0 };
+  for (const { id } of expired) {
+    try {
+      if (await db.transaction((tx) => deleteWorkspace(tx, id))) total.demosDeleted++;
+    } catch (error) {
+      total.failedDemos++;
+      console.error("Demo cleanup failed for workspace", id, error);
+    }
+  }
+  await db.delete(rateLimits).where(lte(rateLimits.updatedAt, new Date(now.getTime() - RUN_WINDOW_MS)));
+  return total;
 }

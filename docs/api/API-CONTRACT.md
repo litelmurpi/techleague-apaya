@@ -255,7 +255,7 @@ Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evalua
 - **One report per period (AT-20):** the same figures give the report that already exists. If a sale of a reported period is voided, the dispatcher adds a revision; the list shows the latest one.
 - **Coverage:** `observedDays` of `days`. A period without any recorded day gives no report: `lastResult` is `NO_DATA`.
 - **Missed slots** are caught up, at most the last seven per schedule.
-- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment.
+- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment. The same call deletes expired demos (§2.17).
 - **Reading writes nothing:** `GET /api/automations` and `GET /api/reports` only return what is stored. A new demo gets the daily report of its last slot when it is created, because its sales history is older than the visit.
 
 | Route | Body and result |
@@ -371,6 +371,15 @@ Proposed, needs Ilyas: `buckets` in `BeginRunInput`.
 Proposed, needs the team: visitors behind one address (a shared Wi-Fi) share the 15 runs of a demo, as PRD §7 says "per sesi/IP".
 
 Not built: `finishRun` does not store a promo plan or PO drafts, so a draft of the chat AI does not reach Persetujuan yet. That joins the same transaction once `replaces` and the moment a choice is stale are agreed ([PR #18](https://github.com/litelmurpi/techleague-apaya/pull/18#issuecomment-8065659433)).
+
+### 2.17. Implemented by Sandy (26 Des 2026): cleanup of expired demos
+
+Status: **Local** on branch `feat/demo-cleanup` (stacked on `feat/agent-runs`). Code: `purgeExpiredDemos` in `src/server/demo.ts`, migration `0013_demo_cleanup_indexes`.
+
+- **When:** `GET /api/cron/dispatch` deletes them after the events and reports of all outlets, and adds `demosDeleted` and `failedDemos` to its answer. The session of a demo ends after 24 hours; its data goes with the next daily run, so at most 48 hours after "Coba Demo".
+- **What:** demo workspaces past `expires_at`, with everything in them, and their users when they belong to no other workspace. A real workspace is never deleted. Quota rows older than an hour go too.
+- **One transaction per demo, oldest first:** a demo that fails is logged and tried again the next day, and does not keep the others. A run that is cut off keeps what it did.
+- **Two new indexes** (`sale_lines.offer_id`, `stock_movements.operation_id`): without them each deletion read these tables in full. This also made "Reset demo" slower with every other demo in the database.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

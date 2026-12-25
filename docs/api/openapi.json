@@ -5653,7 +5653,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",
@@ -5699,6 +5699,16 @@
                           "type": "integer",
                           "minimum": 0,
                           "description": "New reports."
+                        },
+                        "demosDeleted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Expired demo workspaces deleted in this run."
+                        },
+                        "failedDemos": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Expired demos that could not be deleted; the next run tries again."
                         }
                       },
                       "required": [
@@ -5706,7 +5716,9 @@
                         "jobsCreated",
                         "failedOutlets",
                         "queue",
-                        "reportsCreated"
+                        "reportsCreated",
+                        "demosDeleted",
+                        "failedDemos"
                       ]
                     },
                     "requestId": {
