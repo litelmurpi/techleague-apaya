@@ -374,7 +374,7 @@ Not built: `finishRun` does not store a promo plan or PO drafts, so a draft of t
 
 ### 2.17. Implemented by Sandy (26 Des 2026): cleanup of expired demos
 
-Status: **Local** on branch `feat/demo-cleanup` (stacked on `feat/agent-runs`). Code: `purgeExpiredDemos` in `src/server/demo.ts`, migration `0013_demo_cleanup_indexes`.
+Status: **In review** ([PR #22](https://github.com/litelmurpi/techleague-apaya/pull/22)) on branch `feat/demo-cleanup` (stacked on `feat/agent-runs`). Code: `purgeExpiredDemos` in `src/server/demo.ts`, migration `0013_demo_cleanup_indexes`.
 
 - **When:** `GET /api/cron/dispatch` deletes them after the events and reports of all outlets, and adds `demosDeleted` and `failedDemos` to its answer. The session of a demo ends after 24 hours; its data goes with the next daily run, so at most 48 hours after "Coba Demo".
 - **What:** demo workspaces past `expires_at`, with everything in them, and their users when they belong to no other workspace. A real workspace is never deleted. Quota rows older than an hour go too.
