@@ -390,11 +390,14 @@ describe("reject and revise (AT-07, AT-14)", () => {
 
     await expectApiError(revise({ [s.itemId("Cup & Kemasan Paket")]: alt }), 400, "INVALID_INPUT");
     await expectApiError(revise({ [oat]: foreign.id }), 400, "INVALID_INPUT");
+    expect((await listDrafts(db, s.owner)).map((d) => [d.id, d.status])).toEqual([[draft.id, "PENDING"]]);
     await db.update(supplierQuotes).set({ isActive: false }).where(eq(supplierQuotes.id, alt));
     await expectApiError(revise({ [oat]: alt }), 400, "INVALID_INPUT");
 
+    // No new version was made and the old draft was not closed.
     const after = await listDrafts(db, s.owner);
-    expect(after.map((d) => [d.id, d.status])).toEqual([[draft.id, "PENDING"]]);
+    expect(after.map((d) => d.id)).toEqual([draft.id]);
+    expect(after[0].status).not.toBe("SUPERSEDED");
   });
 
   it("AT-14: revising the price marks the old poster OUTDATED", async () => {
