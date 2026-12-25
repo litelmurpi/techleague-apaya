@@ -223,7 +223,7 @@ function PlanEvaluation({ plan, isSynthetic, save }: { plan: PromoPlan; isSynthe
       <div className="flex min-w-0 flex-col gap-5">
         {ev ? (
           <>
-            <Panel className="grid grid-cols-2 sm:grid-cols-3">
+            <Panel className="grid grid-cols-2 xl:grid-cols-3">
               <Metric k="Unit" target={`${ev.targetQty}`} actual={`${ev.actualUnitsSold}`} diff={`${ev.unitVariance > 0 ? "+" : ev.unitVariance < 0 ? "−" : ""}${Math.abs(ev.unitVariance)} paket`} neg={ev.unitVariance < 0} />
               <Metric k="Omzet" target={formatRupiah(ev.targetRevenueIdr)} actual={formatRupiah(ev.actualRevenueIdr)} diff={formatRupiah(ev.revenueVarianceIdr)} neg={ev.revenueVarianceIdr < 0} />
               <Metric k={units === sold ? "HPP riil" : sold ? "HPP (sebagian perkiraan)" : "HPP (perkiraan)"} target={formatRupiah(ev.targetQty * ev.hppIdr)} actual={formatRupiah(ev.actualCogsIdr)} />
@@ -298,7 +298,7 @@ function PlanEvaluation({ plan, isSynthetic, save }: { plan: PromoPlan; isSynthe
 
 function Metric({ k, target, actual, diff, neg }: { k: string; target: string; actual: string; diff?: string; neg?: boolean }) {
   return (
-    <div className="flex flex-col gap-1 border-b border-r border-[var(--d-line)] p-4 [&:nth-child(2n)]:max-sm:border-r-0 [&:nth-child(3n)]:sm:border-r-0">
+    <div className="flex flex-col gap-1 border-b border-r border-[var(--d-line)] p-4 [&:nth-child(2n)]:max-xl:border-r-0 [&:nth-child(3n)]:xl:border-r-0">
       <p className="text-[13px] text-[var(--d-mute)]">{k}</p>
       <p className="text-[21px] font-semibold tracking-[-0.01em] tabular-nums">{actual}</p>
       <p className="text-[12.5px] tabular-nums text-[var(--d-mute)]">Target {target}</p>
