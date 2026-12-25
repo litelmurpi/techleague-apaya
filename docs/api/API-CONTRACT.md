@@ -125,7 +125,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), `GET /api/plans/[id]`.
+- **Not built yet:** `GET /api/plans/[id]`. The storage of the limit of 15 AI runs per hour is in §2.16.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -332,7 +332,7 @@ Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbo
 | `agent` | `agent`, null = the user |
 | `cards`, `resultRefs` | inside `content_json` |
 
-Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` (events, trace, pending action) and the per-hour limit have no table yet. For STAFF, `route` needs a value that Ilyas picks.
+Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` and the per-hour limit are in §2.16. For STAFF, `route` is `STAFF` (agreed 25 Dec).
 
 ### 2.15. Implemented by Sandy (25 Des 2026): stored memory and business insights
 
@@ -350,7 +350,23 @@ Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `p
 
 Proposed, needs Azfa: at most the last 56 days count (`DEMAND_DAYS`), and the pattern covers the whole outlet, not each menu item.
 
-Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox. `agent_runs` is still unused.
+Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox.
+
+### 2.16. Implemented by Sandy (25 Des 2026): reserving an AI run and its quota
+
+Status: **Local ready** on branch `feat/agent-runs` (stacked on `feat/memory-insights`). Code: `src/server/agent-runs.ts`, `src/server/rate-limit.ts`, migration `0012_agent_runs`. No route uses it yet, so no public HTTP behaviour changed.
+
+- **`beginRun(db, actor, {clientMessageId, conversationId?, text, payload, buckets})`** returns `{run, isNew}`. One short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model.
+- **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The same id with another payload is 409 `IDEMPOTENCY_CONFLICT`. The id counts per outlet and user.
+- **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is 404 or null, like one that does not exist.
+- **Lost server:** a run still `RUNNING` after its lease ends as `FAILED` the next time somebody asks for it, with a reply in the thread and events to replay. It is not run again; the user sends a new message.
+- **`getRun(db, actor, runId)`:** for a reconnect or a reload.
+- **Quota:** 15 runs in any 60 minutes, per user. A demo also counts per network address, because "Reset demo" makes a new user. `runBuckets(actor, request)` names the buckets. Refused is 429 `RATE_LIMITED` with `retryAt`, and stores nothing. The address is kept only as a keyed hash; the table hangs on no outlet, so a reset does not clear it.
+
+Proposed, needs Ilyas: the lease of two minutes, as `/api/chat` may take 60 seconds.
+Proposed, needs the team: visitors behind one address (a shared Wi-Fi) share the 15 runs of a demo, as PRD §7 says "per sesi/IP".
+
+Not built: `finishRun`. The columns for events, trace, result refs, the pending price choice and the end time are there, but nothing fills them yet, except the events of a lost run. It waits for the agreement on `replaces` and on when a choice is stale ([PR #18](https://github.com/litelmurpi/techleague-apaya/pull/18#issuecomment-8065659433)).
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
