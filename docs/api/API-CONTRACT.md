@@ -149,7 +149,7 @@ Rules other builders rely on:
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
 - **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
-Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
+Agreed with Azfa, 25 Dec: void and adjustment are OWNER only, receipts are open to STAFF; manual discounts are refused, the promo price comes from an approved plan; low stock is derived (§2.6), no threshold is stored. A receipt with `poRef` is checked against a PO of the same outlet and capped at the ordered quantity.
 
 ### 2.4. Implemented by Sandy (24 Des 2026): Persetujuan page on the server
 
