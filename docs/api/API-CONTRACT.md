@@ -409,7 +409,7 @@ Not built: the poster is kept in the card only, there is no `promo_artifacts` ro
 
 ### 2.20. Implemented by Sandy (26 Des 2026): `/api/chat` on the session and the database
 
-Status: **Local** on branch `feat/chat-api-session` (stacked on `feat/chat-plan-storage`, with [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21) at `14cb880` merged in). Code: `src/server/ai-chat.ts`. No migration.
+Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/pull/25)) on branch `feat/chat-api-session` (stacked on `feat/chat-plan-storage`, with [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21) at `14cb880` merged in). Code: `src/server/ai-chat.ts`. No migration.
 
 - **Routes:** `POST /api/chat`, `GET /api/chat/runs/{id}` and `GET /api/chat/conversations/{id}/messages` now use the session cookie, the run store (§2.16, §2.19), `loadMemory` (§2.15), the quota per user and address, and `getOpenPlan`. A finished promo run is a plan with drafts in Persetujuan.
 - **No state in the process:** each request gets its own handlers, so a restart or a second server changes nothing. The last three messages of the user in the thread come from the database.
