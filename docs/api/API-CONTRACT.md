@@ -395,7 +395,7 @@ Not built: closing an order that will never be complete. It stays in the list.
 
 ### 2.19. Implemented by Sandy (26 Des 2026): the plan and PO drafts of an AI run
 
-Status: **Local** on branch `feat/chat-plan-storage` (stacked on `feat/receive-purchase-order`). Code: `src/server/agent-runs.ts`, `storeChatPlan` in `src/server/plans.ts`. No migration, and no public HTTP behaviour changed: `/api/chat` does not use this store yet.
+Status: **In review** ([PR #24](https://github.com/litelmurpi/techleague-apaya/pull/24)) on branch `feat/chat-plan-storage` (stacked on `feat/receive-purchase-order`). Code: `src/server/agent-runs.ts`, `storeChatPlan` in `src/server/plans.ts`. No migration, and no public HTTP behaviour changed: `/api/chat` does not use this store yet.
 
 - **`getOpenPlan(actor, offerId)`** of `createRunStore(db)`: the newest plan of a menu the owner can still decide on, as `{planId, version, targetQty, priceIdr}`, or null. Pass it as `getOpenPlan` of the chat handlers in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21). Null for staff.
 - **`finishRun(scope, run, reply, pendingPlan?, plan?)`:** with `plan = {offerId, targetQty, priceIdr, budgetIdr, replaces}` a `COMPLETED` run of an owner also stores the promo plan and one PO draft per supplier, in the transaction that stores the reply and the run. The drafts wait in Persetujuan; nothing is approved.
