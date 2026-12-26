@@ -4315,7 +4315,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Server binds actor/outlet/role; clientMessageId dedupes runs. HQ owner P0, personal/multi-mention P1, staff target enforced server-side. 500 chars, 45s/8-step/15 runs/hour targets. No raw prompts or financial trace to staff. Structured action revalidates plan state and current data.",
+        "description": "Server binds actor/outlet/role. clientMessageId dedupes per outlet and user. Repeating the same payload returns the saved run with no new quota charge; changing the payload or conversation returns IDEMPOTENCY_CONFLICT (409). HQ owner P0, personal/multi-mention P1, staff target enforced server-side. 500 chars, 45s/8-step/15 runs/hour targets. No raw prompts or financial trace to staff. Structured action revalidates active menu, latest margin and open plan state. A stale choice is 409 STALE_ACTION; a changed replacement target is 409 PLAN_CHANGED. Result events are sent after run persistence.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -4505,7 +4505,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Recover persisted, role-scoped run after stream disconnect; same clientMessageId cannot duplicate logical run. Only allowed role-scoped context references; no cross-thread or financial leakage to staff.",
+        "description": "Recover an actor-, role-, and outlet-scoped run after disconnect. A run still RUNNING after its two-minute lease becomes FAILED with replayable events. Only allowed role-scoped context references are returned.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
