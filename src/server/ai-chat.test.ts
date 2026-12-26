@@ -1,0 +1,210 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { MockLanguageModelV4 } from "ai/test";
+import { eq } from "drizzle-orm";
+import { createPgliteDb } from "@/db/pglite";
+import { agentRuns, catalogOffers, workspaces } from "@/db/schema";
+import type { Database } from "@/db/types";
+import type { ChatEvent } from "@/lib/ai/chat-service";
+import { createModelResolver } from "@/lib/ai/models";
+import type { ModelResolver } from "@/lib/ai/read-only";
+import { createAiChat } from "./ai-chat";
+import { getSalesAnalytics } from "./analytics";
+import { approveDraft, listDrafts } from "./approvals";
+import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { addDays, localDate } from "./local-time";
+import { SESSION_COOKIE } from "./session";
+import { createTask, listTasks } from "./tasks";
+
+let db: Database;
+beforeAll(async () => {
+  db = await createPgliteDb();
+});
+
+type Call = [tool: string, input: unknown];
+/** Models that make one fixed tool call per role, and what they were given. No provider is called. */
+function mockModels(calls: Record<string, Call>) {
+  const seen: { role: string; tools: string[]; prompt: string }[] = [];
+  const resolve = ((role: string) => ({
+    role,
+    provider: "mock",
+    modelId: `mock-${role}`,
+    quotaDomain: "mock",
+    model: new MockLanguageModelV4({
+      doGenerate: async ({ tools, prompt }) => {
+        seen.push({ role, tools: (tools ?? []).map((t) => t.name), prompt: JSON.stringify(prompt) });
+        const [toolName, input] = calls[role];
+        return {
+          content: [{ type: "tool-call", toolCallId: "1", toolName, input: JSON.stringify(input) }],
+          finishReason: { unified: "tool-calls", raw: undefined },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } },
+          warnings: [],
+        };
+      },
+    }),
+  })) as unknown as ModelResolver;
+  return { calls, seen, resolve };
+}
+
+const request = (session: IssuedSession | null, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+  new Request(`http://localhost${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { host: "localhost", ...(session ? { cookie: `${SESSION_COOKIE}=${session.token}` } : {}), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const errorOf = async (response: Response) => [response.status, ((await response.json()) as { error: { code: string } }).error.code];
+
+let nextId = 0;
+/** Sends one turn to a new instance of the server, as after a restart. */
+async function send(models: ModelResolver, session: IssuedSession, body: Record<string, unknown>, headers?: Record<string, string>) {
+  const chat = createAiChat(async () => db, models);
+  const response = await chat.post(request(session, "/api/chat", { clientMessageId: `m-${nextId++}`, ...body }, headers));
+  if (response.status !== 200) return { status: response.status, events: [], cards: [], text: "", conversationId: "", runId: "" };
+  const events = (await response.text()).split("\n\n").filter(Boolean).map((chunk) => JSON.parse(chunk.split("\ndata: ")[1]) as ChatEvent);
+  return {
+    status: (events.at(-1) as { status: string }).status,
+    events,
+    cards: events.flatMap((e) => (e.type === "card.upsert" ? [e] : [])),
+    text: events.flatMap((e) => (e.type === "message.delta" ? [e.textDelta] : [])).join(""),
+    conversationId: (events[0] as { conversationId: string }).conversationId,
+    runId: events[0].runId,
+  };
+}
+const demo = () => createDemoSession(db, "kedai-kopi-senja");
+const offerId = async (session: IssuedSession, name: string) =>
+  (await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, session.actor.outletId))).find((o) => o.name === name)!.id;
+const runsOf = (session: IssuedSession) => db.select().from(agentRuns).where(eq(agentRuns.outletId, session.actor.outletId));
+const promo = (offer: string, priceIdr: number) => {
+  const input = { offerId: offer, targetQty: 50, priceIdr };
+  return { HQ: ["delegate_finance", input], FINANCE: ["evaluate_margin", input], OPS: ["check_stock", input] } satisfies Record<string, Call>;
+};
+
+describe("POST /api/chat on the session and data of the server", () => {
+  it("turns a goal and a price choice into a draft in Persetujuan, across restarts", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const models = mockModels(promo(offer, 18_000));
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    expect(asked.status).toBe("AWAITING_INPUT");
+    expect(await listDrafts(db, owner.actor)).toEqual([]);
+
+    const { planId, version } = asked.events.flatMap((e) => (e.type === "run.updated" ? [e.pendingAction!] : []))[0];
+    const choice = { clientMessageId: "choice", conversationId: asked.conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } };
+    Object.assign(models.calls, promo(offer, 22_000));
+    const done = await send(models.resolve, owner, choice);
+    expect(done).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("1 draf PO senilai Rp240.000") });
+    const [draft, ...more] = await listDrafts(db, owner.actor);
+    expect(more).toEqual([]);
+    expect(draft).toMatchObject({ status: "PENDING", totalIdr: 240_000 });
+    expect(done.cards.find((c) => c.kind === "PO_DRAFT")!.typedPayload).toMatchObject({ draftId: draft.id, poApproved: false });
+
+    const modelCalls = models.seen.length;
+    expect((await send(models.resolve, owner, choice)).events.map((e) => e.type)).toEqual(done.events.map((e) => e.type));
+    expect(models.seen).toHaveLength(modelCalls); // a repeat calls no model and stores nothing
+    expect(await listDrafts(db, owner.actor)).toHaveLength(1);
+
+    const chat = createAiChat(async () => db, models.resolve);
+    const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { messages: { text: string }[] } };
+    expect(thread.data.messages.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
+    expect((await chat.run(request(owner, "/"), done.runId)).status).toBe(200);
+    // Nobody else reads it: no session, the staff of this outlet, another demo.
+    expect((await chat.run(request(null, "/"), done.runId)).status).toBe(401);
+    for (const other of [await switchDemoRole(db, owner.actor, "STAFF"), await demo()]) {
+      expect((await chat.run(request(other, "/"), done.runId)).status).toBe(404);
+      expect((await chat.messages(request(other, "/"), asked.conversationId)).status).toBe(404);
+    }
+  });
+
+  it("gives Finance the sales the dashboard shows, and refuses a day that is not closed", async () => {
+    const owner = await demo();
+    const yesterday = addDays(localDate(new Date(), "Asia/Jakarta"), -1);
+    const start = addDays(yesterday, -6);
+    const { resolve, calls } = mockModels({ FINANCE: ["get_sales_summary", { start, endExclusive: addDays(yesterday, 1) }] });
+    const ask = () => send(resolve, owner, { conversationId: null, message: "Penjualan tujuh hari terakhir?", target: { mode: "PERSONAL", agents: ["FINANCE"] } });
+    const { actual } = await getSalesAnalytics(db, owner.actor, { from: start, to: yesterday });
+    expect(actual.units).toBeGreaterThan(0);
+    const week = await ask();
+    expect(week.status).toBe("COMPLETED");
+    expect(week.cards[0].typedPayload).toMatchObject({ status: "ok", data: { units: actual.units, revenueIdr: actual.revenueIdr, cogsIdr: actual.cogsIdr, grossProfitIdr: actual.grossProfitIdr } });
+    calls.FINANCE = ["get_sales_summary", { start, endExclusive: addDays(yesterday, 2) }];
+    expect((await ask()).status).toBe("AWAITING_INPUT");
+  });
+
+  it("answers staff from the real tasks and promos, without costs, and offers no tool that stores nothing", async () => {
+    const owner = await demo();
+    const staff = await switchDemoRole(db, owner.actor, "STAFF");
+    const offer = await offerId(owner, "Paket Wisuda");
+    await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000" });
+    const [draft] = await listDrafts(db, owner.actor);
+    const task = await createTask(db, owner.actor, { title: "Hitung cup besar", idempotencyKey: "task-1" });
+
+    const { resolve, seen, calls } = mockModels({ STAFF: ["get_my_tasks", {}] });
+    const ask = () => send(resolve, staff, { conversationId: null, message: "Tugas saya apa?" });
+    const tasks = await ask();
+    expect(tasks.cards[0].typedPayload.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: task.id, title: "Hitung cup besar", status: "OPEN" })]));
+    expect(tasks.cards[0].typedPayload.data).toHaveLength((await listTasks(db, staff.actor)).length);
+    expect(seen[0].tools).toContain("get_my_tasks");
+    expect(seen[0].tools).not.toContain("complete_staff_task");
+
+    calls.STAFF = ["get_active_promotions", {}];
+    expect((await ask()).cards[0].typedPayload.data).toEqual([]); // the PO is not approved, so the till cannot sell it yet
+    await approveDraft(db, owner.actor, draft.id, { idempotencyKey: "approve", version: 1 });
+    const promos = await ask();
+    expect(promos.cards[0].typedPayload.data).toMatchObject([{ offerId: offer, priceIdr: 22_000 }]);
+    expect(JSON.stringify([tasks.events, promos.events])).not.toMatch(/hpp|margin|supplier|totalIdr|unitCost/i);
+    expect((await send(resolve, staff, { conversationId: null, message: "Promo", target: { mode: "HQ" } })).status).toBe(403);
+  });
+
+  it("does not offer Ops a draft that would reach no page", async () => {
+    const owner = await demo();
+    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    await send(resolve, owner, { conversationId: null, message: "Bahan Paket Wisuda?", target: { mode: "PERSONAL", agents: ["OPS"] } });
+    expect(seen[0].tools).toContain("check_stock");
+    expect(seen[0].tools).not.toContain("prepare_po_draft");
+  });
+
+  it("remembers the earlier questions of a thread on a new server, and only of that thread", async () => {
+    const owner = await demo();
+    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const ask = (message: string, conversationId: string | null) => send(resolve, owner, { conversationId, message, target: { mode: "PERSONAL", agents: ["OPS"] } });
+    const { conversationId } = await ask("Bahan Paket Wisuda?", null);
+    await ask("Pertanyaan lain", null);
+    await ask("Kalau untuk besok?", conversationId);
+    expect(seen.at(-1)!.prompt).toContain('Riwayat permintaan: [\\"Bahan Paket Wisuda?\\"]');
+    expect(seen.at(-1)!.prompt).not.toContain("Pertanyaan lain");
+  });
+});
+
+describe("who is let in", () => {
+  it("refuses a missing session, another site and an invalid body before a run is reserved", async () => {
+    const owner = await demo();
+    const chat = createAiChat(async () => db, mockModels({}).resolve);
+    const body = { conversationId: null, message: "Halo", clientMessageId: "x" };
+    expect((await errorOf(await chat.post(request(null, "/api/chat", body))))[0]).toBe(401);
+    expect((await chat.post(request(owner, "/api/chat", body, { origin: "https://evil.example" }))).status).toBe(403);
+    expect((await chat.post(request(owner, "/api/chat", { ...body, message: "x".repeat(501) }))).status).toBe(400);
+    expect((await chat.post(request(owner, "/api/chat", { ...body, outletId: "other" }))).status).toBe(400);
+    expect(await runsOf(owner)).toEqual([]);
+  });
+
+  it("says that the chat is off without a model or for a real outlet, and counts nothing", async () => {
+    const owner = await demo();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = { conversationId: null, message: "Halo", clientMessageId: "x" };
+    expect(await errorOf(await createAiChat(async () => db, createModelResolver({})).post(request(owner, "/api/chat", body)))).toEqual([503, "AI_UNAVAILABLE"]);
+    log.mockRestore();
+    await db.update(workspaces).set({ isDemo: false }).where(eq(workspaces.id, owner.actor.workspaceId));
+    expect(await errorOf(await createAiChat(async () => db, mockModels({}).resolve).post(request(owner, "/api/chat", body)))).toEqual([503, "AI_UNAVAILABLE"]);
+    expect(await runsOf(owner)).toEqual([]);
+  });
+
+  it("keeps the 15 runs of an address after Reset demo", async () => {
+    let session = await demo();
+    const { resolve } = mockModels({ STAFF: ["get_staff_context", {}], OPS: ["get_staff_context", {}] });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    const ask = () => send(resolve, session, { conversationId: null, message: "Halo", target: { mode: "PERSONAL", agents: ["OPS"] } }, from);
+    for (let i = 0; i < 15; i++) expect((await ask()).status).not.toBe(429);
+    expect((await ask()).status).toBe(429);
+    session = await resetDemo(db, session.actor);
+    expect((await ask()).status).toBe(429);
+  });
+});

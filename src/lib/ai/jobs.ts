@@ -229,7 +229,8 @@ export function closedPeriod(jobType: "DAILY_REPORT" | "MONTHLY_REPORT", now: nu
 }
 
 const stockPayload = z.object({ itemId: z.string().min(1), requiredQty: z.number().positive().finite(), entityRef: z.string().optional() });
-const periodPayload = z.object({ periodStart: z.iso.date(), periodEndExclusive: z.iso.date() });
+// `revision` goes up when the figures of a reported period are corrected; each revision has its own artifact.
+const periodPayload = z.object({ periodStart: z.iso.date(), periodEndExclusive: z.iso.date(), revision: z.number().int().positive().default(1) });
 const promoPayload = z.object({ message: z.string().trim().min(1).max(500), entityRef: z.string().optional() });
 
 type Plan =
@@ -259,14 +260,14 @@ function planJob(claim: ClaimedJob, context: FixtureContext, now: number, allowP
   if (claim.jobType === "DAILY_REPORT" || claim.jobType === "MONTHLY_REPORT") {
     const payload = periodPayload.safeParse(claim.payload);
     if (!payload.success) return invalid;
-    const { periodStart, periodEndExclusive } = payload.data;
+    const { periodStart, periodEndExclusive, revision } = payload.data;
     const expectedEnd = claim.jobType === "DAILY_REPORT" ? addDays(periodStart, 1) : nextMonth(periodStart);
     if ((claim.jobType === "MONTHLY_REPORT" && !periodStart.endsWith("-01")) || periodEndExclusive !== expectedEnd) return invalid;
     if (periodEndExclusive > wibToday(now)) return { kind: "done", state: "FAILED", reason: "PERIOD_NOT_CLOSED" };
     const summary = context.getSalesSummary(periodStart, periodEndExclusive);
     if (summary.status === "forbidden") return { kind: "done", state: "BLOCKED", reason: "FORBIDDEN_SCOPE" };
     if (summary.status !== "ok" && !(allowPartialReports && "data" in summary && summary.data)) return { kind: "done", state: "BLOCKED", reason: "INSUFFICIENT_DATA" };
-    return { kind: "artifact", artifactKey: `${claim.jobType}:${periodStart}`, artifactType: "finance_report",
+    return { kind: "artifact", artifactKey: `${claim.jobType}:${periodStart}${revision > 1 ? `:r${revision}` : ""}`, artifactType: "finance_report",
       facts: { jobType: claim.jobType, ...summary.data }, sourceRefs: summary.sourceRefs, state: "COMPLETED" };
   }
   const payload = promoPayload.safeParse(claim.payload);

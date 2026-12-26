@@ -1,7 +1,7 @@
-import { getDefaultChatHandlers } from "@/lib/ai/chat-service";
+import { aiChat } from "@/server/ai-chat";
 
 export const maxDuration = 60;
 
 export function POST(request: Request) {
-  return getDefaultChatHandlers().postChat(request);
+  return aiChat.post(request);
 }

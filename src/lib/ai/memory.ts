@@ -69,10 +69,12 @@ const promoFields = z.object({
   priceIdr: z.number().int().positive().safe(), hppIdr: count,
   targetRevenueIdr: count, actualRevenueIdr: count, actualCogsIdr: count,
   actualGrossProfitIdr: z.number().int(), achievementPct: z.number().nonnegative(),
+  /** The units the till recorded, with the HPP stored on those sales. Only the rest costs the HPP of the plan. */
+  posUnits: count.optional(), posCogsIdr: count.optional(),
 });
 function matchesCampaign(v: z.infer<typeof promoFields>) {
   try {
-    const e = evaluateCampaign(v.targetQty, v.actualUnitsSold, v.priceIdr, v.hppIdr);
+    const e = evaluateCampaign(v.targetQty, v.actualUnitsSold, v.priceIdr, v.hppIdr, { units: v.posUnits ?? 0, cogsIdr: v.posCogsIdr ?? 0 });
     return e.targetRevenueIdr === v.targetRevenueIdr && e.actualRevenueIdr === v.actualRevenueIdr
       && e.actualCogsIdr === v.actualCogsIdr && e.actualGrossProfitIdr === v.actualGrossProfitIdr && close(e.achievementPct, v.achievementPct);
   } catch {
@@ -155,6 +157,8 @@ const episodeSchema = z.object({
   id: z.string().min(1), workspaceId: z.string().min(1), outletId: z.string().min(1),
   itemId: z.string().min(1), episodeId: z.string().min(1), status: z.enum(["OPEN", "CLOSED"]),
   unit: baseUnitSchema, threshold: z.number().positive(), availableAtOpen: z.number().nonnegative(), openedAt: isoDateTime,
+  /** The line at recovery, when it moved with the recent use; otherwise it is `threshold`. */
+  thresholdAtClose: z.number().nonnegative().optional(),
   availableAtClose: z.number().nonnegative().optional(), closedAt: isoDateTime.optional(),
   eventIds: z.array(z.string().min(1)).min(1), sourceKind: observedSourceKind, sourceRefs: z.array(stockRefSchema).min(1),
   outcomeRef: stockRefSchema.optional(), updatedAt: isoDateTime,
@@ -162,7 +166,7 @@ const episodeSchema = z.object({
   const fail = (message: string) => ctx.addIssue({ code: "custom", message });
   if (!(e.availableAtOpen < e.threshold)) fail("Episode must open below threshold.");
   if (e.status === "OPEN" && (e.closedAt !== undefined || e.availableAtClose !== undefined)) fail("Open episode cannot carry close facts.");
-  if (e.status === "CLOSED" && (e.closedAt === undefined || e.availableAtClose === undefined || e.availableAtClose < e.threshold
+  if (e.status === "CLOSED" && (e.closedAt === undefined || e.availableAtClose === undefined || e.availableAtClose < (e.thresholdAtClose ?? e.threshold)
     || Date.parse(e.closedAt) < Date.parse(e.openedAt))) fail("Closed episode needs closedAt >= openedAt and availableAtClose >= threshold.");
 });
 export type StockShortageEpisode = z.infer<typeof episodeSchema>;

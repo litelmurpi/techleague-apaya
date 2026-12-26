@@ -491,7 +491,7 @@ describe("HITL state machine", () => {
 
   it("AT-08: expired draft is rejected with 409 STALE", () => {
     const { ws, draft } = pending();
-    const res = approveDraft(ws, draft.id, { role: "OWNER", idempotencyKey: "k1", now: draft.expiresAt + 1 });
+    const res = approveDraft(ws, draft.id, { role: "OWNER", idempotencyKey: "k1", now: draft.expiresAt });
     expect(res.result.status).toBe(409);
     expect(res.ws.drafts.find((d) => d.id === draft.id)!.status).toBe("STALE");
     expect(res.ws.plans.at(-1)?.status).toBe("STALE");
@@ -719,7 +719,9 @@ describe("Public demo store", () => {
       const store = await import("./workspace-store");
       const current = () => store.activeWorkspace(store.getState());
       store.actions.setRole("STAFF");
-      store.useAutomationScheduler();
+      store.useAutomationScheduler(true); // a business on the server runs its schedules there
+      expect([cleanups.pop(), vi.getTimerCount()]).toEqual([undefined, 0]);
+      store.useAutomationScheduler(false);
       vi.advanceTimersByTime(15_000);
       expect(current().automationRuns).toHaveLength(0);
 
@@ -730,7 +732,7 @@ describe("Public demo store", () => {
       expect(current().purchaseOrders).toHaveLength(0);
 
       cleanups.pop()?.();
-      store.useAutomationScheduler();
+      store.useAutomationScheduler(false);
       vi.advanceTimersByTime(15_000);
       expect(current().automationRuns).toHaveLength(1);
 
