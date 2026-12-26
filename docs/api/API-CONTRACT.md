@@ -461,7 +461,7 @@ A business the visitor makes is in §2.23.
 
 ### 2.23. Implemented by Sandy (27 Des 2026): "Buat usaha sendiri" on the server
 
-Status: **Local ready** on branch `feat/own-business` (stacked on §2.22), not reviewed. Code: `src/server/demo.ts`, `src/server/business-data.ts` (`readNewBusiness`), `src/lib/session-role.ts`, `src/lib/demo-reset.ts`, `src/lib/workspace-store.tsx`. No migration: it is a demo workspace with `preset_key = 'custom'`. Before, this business existed only in the browser and was lost on a reload.
+Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/pull/29)) on branch `feat/own-business` (stacked on §2.22). Code: `src/server/demo.ts`, `src/server/business-data.ts` (`readNewBusiness`), `src/lib/session-role.ts`, `src/lib/demo-reset.ts`, `src/lib/workspace-store.tsx`. No migration: it is a demo workspace with `preset_key = 'custom'`. Before, this business existed only in the browser and was lost on a reload.
 
 - **`POST /api/demo/business`** `{name, businessType, marginMinPct, spendingLimitIdr}`: all required, only `spendingLimitIdr` may be null (no limit); same rules as `/api/policy`, name 3 to 60 characters. Returns the `Session` and a new cookie, as OWNER. 400 `INVALID_INPUT` with `fieldErrors`, 403 for STAFF and outside a demo, 409 `BUSINESS_EXISTS` when the visitor has one.
 - **With a demo session** the same two users own it, so the example shops stay. **Without a session** it starts one.
