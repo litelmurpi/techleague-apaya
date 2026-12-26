@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { switchBusiness } from "./demo-reset";
 import { currentSession, startDemoSession, switchRole } from "./session-role";
 import { actions, getState } from "./workspace-store";
 
 /** A stand-in for the server: one session cookie with a role, or none. */
 let serverRole: "OWNER" | "STAFF" | null;
+let serverPreset: string;
 let calls: string[];
 let hold: Promise<void> | null;
 
 beforeEach(() => {
   serverRole = null;
+  serverPreset = "kedai-kopi-senja";
   calls = [];
   hold = null;
   vi.stubGlobal("window", {});
@@ -18,11 +21,13 @@ beforeEach(() => {
     if (path === "/api/demo") serverRole = "OWNER";
     if (!serverRole) return reply(401, { error: { code: "UNAUTHENTICATED", message: "Sesi tidak ditemukan." } });
     if (path === "/api/demo/role") serverRole = JSON.parse(init.body!).role;
-    const res = reply(200, { data: { actor: { role: serverRole }, isDemo: true, outlet: { name: "Kedai" } } });
+    if (path === "/api/demo/preset") serverPreset = JSON.parse(init.body!).presetKey;
+    const res = reply(200, { data: { items: [], actor: { role: serverRole }, isDemo: true, workspace: { presetKey: serverPreset }, outlet: { name: "Kedai" } } });
     if (path === "/api/session") await hold;
     return res;
   });
   actions.adoptRole("OWNER");
+  actions.setActive("ws-kopi-senja");
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -54,6 +59,24 @@ describe("session role", () => {
     release();
     await slow;
     expect(getState().role).toBe("STAFF");
+  });
+
+  it("choosing a business moves the server session first, and a failure leaves the business alone", async () => {
+    serverRole = "OWNER";
+    await switchBusiness({ id: "ws-kopi-pagi", presetKey: "kedai-kopi-pagi" });
+    expect([serverPreset, getState().activeId]).toEqual(["kedai-kopi-pagi", "ws-kopi-pagi"]);
+    vi.stubGlobal("fetch", async () => Promise.reject(new Error("offline")));
+    await switchBusiness({ id: "ws-kopi-senja", presetKey: "kedai-kopi-senja" });
+    expect(getState().activeId).toBe("ws-kopi-pagi");
+    expect(getState().notice?.kind).toBe("error");
+  });
+
+  it("a reloaded page shows the business of its session, and signed out the choice is only simulated", async () => {
+    await switchBusiness({ id: "ws-kopi-pagi", presetKey: "kedai-kopi-pagi" });
+    expect([serverPreset, getState().activeId]).toEqual(["kedai-kopi-senja", "ws-kopi-pagi"]);
+    serverRole = "OWNER";
+    await currentSession();
+    expect(getState().activeId).toBe("ws-kopi-senja");
   });
 
   it("signed out, the role is only simulated, and starting a demo keeps the chosen one", async () => {

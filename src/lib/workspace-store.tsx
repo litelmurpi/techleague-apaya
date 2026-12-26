@@ -10,6 +10,7 @@ import {
   createCustomWorkspace,
   nextAutomationSlot,
   presetAutomations,
+  presetKedaiKopiPagi,
   presetKedaiKopiSenja,
   presetTokoRitelKaryaLokal,
   refreshStaleness,
@@ -44,7 +45,7 @@ export function initialState(now: number): AppState {
     v: 1,
     role: "OWNER",
     activeId: "ws-kopi-senja",
-    workspaces: [presetKedaiKopiSenja(now), presetTokoRitelKaryaLokal(now)],
+    workspaces: [presetKedaiKopiSenja(now), presetKedaiKopiPagi(now), presetTokoRitelKaryaLokal(now)],
     notice: null,
   };
 }
@@ -131,6 +132,12 @@ export const actions = {
   adoptRole(role: Role) {
     commit({ ...load(), role });
   },
+  /** Shows the business of the server session, also after a reload. A business the visitor made exists only here, so it stays. */
+  adoptPreset(presetKey: string | null) {
+    const s = load();
+    const target = s.workspaces.find((w) => w.presetKey === presetKey);
+    if (target && target.id !== s.activeId && activeWorkspace(s).presetKey !== "custom") commit({ ...s, activeId: target.id });
+  },
   setRole(role: Role) {
     commit({ ...load(), role, notice: { kind: "ok", text: role === "OWNER" ? "Masuk sebagai Pemilik." : "Masuk sebagai Staf. Persetujuan PO dan kebijakan terkunci.", at: Date.now() } });
   },
@@ -180,7 +187,9 @@ export const actions = {
   },
   reset() {
     const s = load();
-    commit({ ...initialState(Date.now()), role: s.role, notice: { kind: "ok", text: "Sesi demo dipulihkan ke data awal.", at: Date.now() } });
+    const fresh = initialState(Date.now());
+    const activeId = fresh.workspaces.some((w) => w.id === s.activeId) ? s.activeId : fresh.activeId;
+    commit({ ...fresh, activeId, role: s.role, notice: { kind: "ok", text: "Sesi demo dipulihkan ke data awal.", at: Date.now() } });
   },
 };
 
