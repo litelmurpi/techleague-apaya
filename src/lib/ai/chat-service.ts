@@ -8,7 +8,7 @@ import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } 
 import { createModelResolver } from "./models";
 import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ForecastRunner, type ModelResolver, type SpecialistRole } from "./read-only";
-import { createPromoSession } from "./runtime";
+import { createPromoSession, validatePromoSelection, type OpenPromoPlan, type PromoPlan } from "./runtime";
 
 export type ActorAuth = { actorId: string; workspaceId: string; outletId: string; role: Role };
 /** Sandy's signed HTTP-only cookie session plugs in here. Returning null means unauthenticated; the body never carries authority. */
@@ -60,71 +60,146 @@ export type StoredRun = {
   runId: string; conversationId: string; status: RunStatus; pendingAction: PendingAction | null;
   resultRefs: SourceRef[]; cards: Card[]; trace: TraceEntry[]; events: ChatEvent[]; createdAt: string; finishedAt: string | null;
 };
+type IdempotentRun = { runId: string; payloadHash: string };
+type BeginRunInput = {
+  conversationId: string | null; clientMessageId: string; payload: MessageRequest | ActionRequest;
+  text: string; now: Date; limit: number; windowMs: number;
+  selection?: ActionRequest["action"];
+  buckets?: string[];
+};
+type BeginRunResult =
+  | { isNew: boolean; run: StoredRun; resumePlan?: PromoPlan }
+  | { status: "IDEMPOTENCY_CONFLICT" }
+  | { status: "RATE_LIMITED"; retryAt: string }
+  | { status: "NOT_FOUND" }
+  | { status: "STALE_ACTION" };
+
 type StoreState = {
   conversations: Record<string, { id: string; scope: Scope; createdAt: string; messages: StoredMessage[] }>;
-  runs: Record<string, StoredRun & { scope: Scope }>;
-  idempotency: Record<string, { runId: string; payloadHash: string }>;
+  runs: Record<string, StoredRun & { scope: Scope; pendingPlan?: PromoPlan }>;
+  idempotency: Record<string, IdempotentRun>;
   rateLimit: Record<string, string[]>;
 };
 
 const sameScope = (a: Scope, b: Scope) =>
   a.workspaceId === b.workspaceId && a.outletId === b.outletId && a.actorId === b.actorId && a.actorRole === b.actorRole;
 
+const RUN_LEASE_MS = 120_000;
+
 /** Serializable chat persistence. Every read is scoped to one actor; anything outside that scope is indistinguishable from absent. */
 export function createChatStore(snapshot?: string) {
   const state: StoreState = snapshot ? JSON.parse(snapshot) : { conversations: {}, runs: {}, idempotency: {}, rateLimit: {} };
   const clone = <T>(value: T): T => structuredClone(value);
+  // Old local snapshots keyed replay by conversation. Keep the first reservation for an already used ID.
+  for (const [key, prior] of Object.entries(state.idempotency)) {
+    const segments = key.split(":");
+    if (segments.length !== 5) continue;
+    const [workspace, outlet, actor, , id] = segments;
+    state.idempotency[[workspace, outlet, actor, id].join(":")] ??= prior;
+    delete state.idempotency[key];
+  }
+
+  function getRun(scope: Scope, runId: string, now = new Date()): StoredRun | null {
+    const run = state.runs[runId];
+    if (!run || !sameScope(run.scope, scope)) return null;
+    if (run.status === "RUNNING" && now.getTime() >= Date.parse(run.createdAt) + RUN_LEASE_MS) {
+      const conversation = state.conversations[run.conversationId];
+      if (!conversation || !sameScope(conversation.scope, scope)) return null;
+      const messageId = randomUUID();
+      const createdAt = now.toISOString();
+      const agent = scope.actorRole === "STAFF" ? "STAFF" : "HQ";
+      const text = "Permintaan ini terhenti sebelum selesai. Silakan kirim pesan baru.";
+      run.events = [
+        { type: "run.started", conversationId: run.conversationId, status: "RUNNING", runId, createdAt, seq: 0 },
+        { type: "message.delta", messageId, agent, textDelta: text, runId, createdAt, seq: 1 },
+        { type: "run.error", code: "RUN_TIMEOUT", message: "Run stopped before completion.", runId, createdAt, seq: 2 },
+        { type: "run.finished", status: "FAILED", messageId, resultRefs: [], runId, createdAt, seq: 3 },
+      ];
+      run.status = "FAILED";
+      run.finishedAt = createdAt;
+      conversation.messages.push({ id: messageId, runId, agent, text, status: "FAILED", createdAt, cards: [], resultRefs: [] });
+    }
+    const data: Partial<typeof run> = clone(run);
+    delete data.scope;
+    delete data.pendingPlan;
+    return data as StoredRun;
+  }
+
   return {
     snapshot: () => JSON.stringify(state),
     getConversation(scope: Scope, id: string) {
       const conversation = state.conversations[id];
       return conversation && sameScope(conversation.scope, scope) ? clone({ id, messages: conversation.messages }) : null;
     },
-    createConversation(scope: Scope, createdAt: string) {
-      const id = randomUUID();
-      state.conversations[id] = { id, scope: { ...scope }, createdAt, messages: [] };
-      return id;
-    },
-    appendMessage(scope: Scope, conversationId: string, message: StoredMessage) {
-      const conversation = state.conversations[conversationId];
-      if (!conversation || !sameScope(conversation.scope, scope)) throw new Error("Conversation scope denied.");
-      conversation.messages.push(clone(message));
-    },
-    getRun(scope: Scope, runId: string): StoredRun | null {
-      const run = state.runs[runId];
-      if (!run || !sameScope(run.scope, scope)) return null;
-      const data: Partial<typeof run> = clone(run);
-      delete data.scope;
-      return data as StoredRun;
-    },
-    latestRun(scope: Scope, conversationId: string): StoredRun | null {
-      const messages = state.conversations[conversationId]?.messages ?? [];
-      const last = messages.at(-1);
-      return last ? this.getRun(scope, last.runId) : null;
-    },
-    saveRun(scope: Scope, run: StoredRun) {
-      const existing = state.runs[run.runId];
-      if (existing && !sameScope(existing.scope, scope)) throw new Error("Run scope denied.");
-      state.runs[run.runId] = clone({ ...run, scope: { ...scope } });
-    },
-    getIdempotency: (key: string) => state.idempotency[key] ?? null,
-    setIdempotency(key: string, value: { runId: string; payloadHash: string }) {
-      state.idempotency[key] = { ...value };
-    },
-    /** Sliding window. Returns retryAt when the window is full; otherwise records the attempt. */
-    takeRateLimit(key: string, now: Date, limit: number, windowMs: number): string | null {
-      const since = now.getTime() - windowMs;
-      const recent = (state.rateLimit[key] ?? []).filter(at => Date.parse(at) > since);
-      if (recent.length >= limit) {
-        state.rateLimit[key] = recent;
-        return new Date(Date.parse(recent[0]) + windowMs).toISOString();
+    getRun,
+    // Reserve the turn atomically with quota, replay, and the latest price selection check.
+    beginRun(scope: Scope, input: BeginRunInput): BeginRunResult {
+      const existing = input.conversationId ? state.conversations[input.conversationId] : null;
+      if (input.conversationId && (!existing || !sameScope(existing.scope, scope))) return { status: "NOT_FOUND" };
+      const key = [scope.workspaceId, scope.outletId, scope.actorId, input.clientMessageId].join(":");
+      const payloadHash = createHash("sha256").update(JSON.stringify({ ...input.payload, role: scope.actorRole })).digest("hex");
+      const prior = state.idempotency[key];
+      if (prior) {
+        if (prior.payloadHash !== payloadHash) return { status: "IDEMPOTENCY_CONFLICT" };
+        const run = getRun(scope, prior.runId, input.now);
+        return run ? { isNew: false, run } : { status: "NOT_FOUND" };
       }
-      state.rateLimit[key] = [...recent, now.toISOString()];
-      return null;
+      let resumePlan: PromoPlan | undefined;
+      if (input.selection) {
+        const last = existing?.messages.at(-1);
+        const previous = last ? state.runs[last.runId] : undefined;
+        const plan = previous?.pendingPlan;
+        const { planId, version, priceIdr } = input.selection;
+        if (!previous || !sameScope(previous.scope, scope) || previous.conversationId !== input.conversationId ||
+          previous.status !== "AWAITING_INPUT" || !plan || plan.id !== planId || plan.version !== version ||
+          !plan.options.includes(priceIdr)) return { status: "STALE_ACTION" };
+        resumePlan = clone(plan);
+      }
+      const buckets = new Set(input.buckets ?? [`${scope.workspaceId}:${scope.actorId}`]);
+      const nowMs = input.now.getTime();
+      const recentByBucket = [...buckets].map(bucket => [bucket,
+        (state.rateLimit[bucket] ?? []).filter(at => Date.parse(at) > nowMs - input.windowMs)] as const);
+      const blockedUntil = recentByBucket.flatMap(([, recent]) => recent.length >= input.limit
+        ? [Date.parse(recent[recent.length - input.limit]) + input.windowMs] : []);
+      if (blockedUntil.length) {
+        return { status: "RATE_LIMITED", retryAt: new Date(Math.max(...blockedUntil)).toISOString() };
+      }
+      const createdAt = input.now.toISOString();
+      const conversation = existing ?? { id: randomUUID(), scope: { ...scope }, createdAt, messages: [] };
+      const run: StoredRun = {
+        runId: randomUUID(), conversationId: conversation.id, status: "RUNNING", pendingAction: null,
+        resultRefs: [], cards: [], trace: [], events: [], createdAt, finishedAt: null,
+      };
+      conversation.messages.push({
+        id: randomUUID(), runId: run.runId, agent: null, text: input.text, status: "COMPLETED",
+        createdAt, resultRefs: [], cards: [],
+      });
+      state.conversations[conversation.id] = conversation;
+      state.runs[run.runId] = clone({ ...run, scope });
+      state.idempotency[key] = { runId: run.runId, payloadHash };
+      for (const [bucket, recent] of recentByBucket) state.rateLimit[bucket] = [...recent, createdAt];
+      return { isNew: true, run, resumePlan };
+    },
+    // Persist the terminal run and its reply together before exposing run.finished to the client.
+    finishRun(scope: Scope, run: StoredRun, message: StoredMessage | null, pendingPlan?: PromoPlan) {
+      const existing = run.finishedAt ? getRun(scope, run.runId, new Date(run.finishedAt)) : null;
+      const conversation = state.conversations[run.conversationId];
+      if (!existing || existing.status !== "RUNNING" || existing.conversationId !== run.conversationId ||
+        !conversation || !sameScope(conversation.scope, scope)) {
+        throw new Error("Run scope or state denied.");
+      }
+      const stored = clone({ ...run, scope, pendingPlan });
+      if (message) conversation.messages.push(clone(message));
+      state.runs[run.runId] = stored;
     },
   };
 }
-export type ChatStore = ReturnType<typeof createChatStore>;
+
+type StoreOperations = Omit<ReturnType<typeof createChatStore>, "snapshot">;
+export type ChatStore = {
+  [K in keyof StoreOperations]: (...args: Parameters<StoreOperations[K]>) =>
+    ReturnType<StoreOperations[K]> | Promise<ReturnType<StoreOperations[K]>>;
+};
 
 const STAFF_FORBIDDEN_KEY = /cost|hpp|margin|supplier|quote|price|cogs|revenue|profit|policy|budget|spending|total|limit|draft|pack/i;
 
@@ -194,7 +269,7 @@ function projectResult(result: RawResult, role: Role) {
 
   const totalIdr = stock?.data && typeof stock.data.totalIdr === "number" ? stock.data.totalIdr : null;
   const text = result.pendingAction
-    ? `Margin belum memenuhi kebijakan. Pilih harga: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
+    ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
@@ -204,10 +279,18 @@ function projectResult(result: RawResult, role: Role) {
 }
 
 type PromoChat = ReturnType<typeof createPromoSession>;
-type LiveSession = { promo?: PromoChat; history: Map<SpecialistRole, string[]>; busy: boolean };
+type LiveSession = { promoBusy?: boolean; history: Map<SpecialistRole, string[]>; busy: boolean };
 
-export type ChatDeps = ChatSessionResolver & {
-  readFixture: (actor: ActorAuth) => unknown;
+type OutletMemory = { store: MemoryStore; readFixture: () => unknown };
+export type ChatMemoryLoader = (
+  scope: Pick<ActorAuth, "workspaceId" | "outletId">,
+  thread: { actor: ActorAuth; threadId: string },
+) => Promise<OutletMemory | null>;
+
+export type ChatDeps = ChatSessionResolver & (
+  | { readFixture: (actor: ActorAuth) => unknown; loadMemory?: never }
+  | { loadMemory: ChatMemoryLoader; readFixture?: never }
+) & {
   modelResolver: ModelResolver;
   chatStore?: ChatStore;
   memoryStore?: MemoryStore;
@@ -215,6 +298,8 @@ export type ChatDeps = ChatSessionResolver & {
   forecastRunner?: ForecastRunner;
   clock?: () => Date;
   rateLimit?: { limit: number; windowMs: number };
+  runBuckets?: (actor: ActorAuth, request: Request) => string[];
+  getOpenPlan?: (actor: ActorAuth, offerId: string) => Promise<OpenPromoPlan | null>;
 };
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -245,7 +330,6 @@ export function createChatHandlers(deps: ChatDeps) {
   const clock = deps.clock ?? (() => new Date());
   const clockMs = () => clock().getTime();
   const { limit, windowMs } = deps.rateLimit ?? { limit: 15, windowMs: 60 * 60 * 1000 };
-  // ponytail: live sessions (pending price plans) are process-local; after restart SELECT_PRICE returns 409 and the owner restarts the plan. Persist plans with Sandy's store when it lands.
   const sessions = new Map<string, LiveSession>();
 
   async function authenticate(request: Request): Promise<{ actor: ActorAuth; scope: Scope } | null> {
@@ -255,26 +339,28 @@ export function createChatHandlers(deps: ChatDeps) {
     return { actor, scope: { workspaceId: actor.workspaceId, outletId: actor.outletId, actorId: actor.actorId, actorRole: actor.role } };
   }
 
+  function promoFor(actor: ActorAuth, memory: OutletMemory) {
+    return createPromoSession(memory.readFixture, actor.workspaceId, deps.modelResolver, {
+      memoryStore: memory.store, outletId: actor.outletId, artifactStore, clock: clockMs,
+      getOpenPlan: deps.getOpenPlan ? offerId => deps.getOpenPlan!(actor, offerId) : undefined,
+    });
+  }
+
   function sessionFor(conversationId: string, actor: ActorAuth): LiveSession {
-    const existing = sessions.get(conversationId);
+    const key = JSON.stringify([actor.workspaceId, actor.outletId, actor.actorId, actor.role, conversationId]);
+    const existing = sessions.get(key);
     if (existing) return existing;
-    const readFixture = () => deps.readFixture(actor);
-    const created: LiveSession = {
-      promo: actor.role === "OWNER"
-        ? createPromoSession(readFixture, actor.workspaceId, deps.modelResolver, { memoryStore, outletId: actor.outletId, artifactStore, clock: clockMs })
-        : undefined,
-      history: new Map(), busy: false,
-    };
-    sessions.set(conversationId, created);
+    const created: LiveSession = { history: new Map(), busy: false };
+    sessions.set(key, created);
     return created;
   }
 
   /** Staff, PERSONAL and MULTI_MENTION routes: read-only specialists with role-scoped business tools from the shared artifact store. */
-  async function runSpecialists(session: LiveSession, actor: ActorAuth, message: string, target: MessageRequest["target"], runId: string): Promise<RawResult> {
+  async function runSpecialists(session: LiveSession, actor: ActorAuth, message: string, target: MessageRequest["target"], runId: string, memory: OutletMemory): Promise<RawResult> {
     if (session.busy) return { status: "FAILED", reason: "SESSION_BUSY", trace: [] };
     session.busy = true;
     try {
-      const fixture = deps.readFixture(actor);
+      const fixture = memory.readFixture();
       const { workspaceId, outletId, actorId, role } = actor;
       const agents: SpecialistRole[] = role === "STAFF" ? ["STAFF"] : target?.agents ?? [];
       const signal = AbortSignal.timeout(45_000);
@@ -283,7 +369,7 @@ export function createChatHandlers(deps: ChatDeps) {
         const context = createFixtureContext(fixture, { workspaceId, outletId, actorRole: role, agent });
         const history = session.history.get(agent) ?? [];
         const result = await runReadOnlyAgent(agent, context, deps.modelResolver, message, signal, history, {
-          fixture, workspaceId, outletId, actorId, artifactStore, memoryStore, forecastRunner, clock: clockMs,
+          fixture, workspaceId, outletId, actorId, artifactStore, memoryStore: memory.store, forecastRunner, clock: clockMs,
           ...(agent === "FINANCE" ? { trustedScope: createTrustedScope({ workspaceId, outletId, agentRole: "FINANCE", runId }) } : {}),
         });
         if (result.status !== "FAILED") session.history.set(agent, [...history, message].slice(-3));
@@ -329,68 +415,137 @@ export function createChatHandlers(deps: ChatDeps) {
       return fail(403, requestId, "FORBIDDEN", "This action is not available for your role.");
     }
     try {
-      parseScopedFixture(deps.readFixture(actor), { workspaceId: actor.workspaceId, outletId: actor.outletId });
+      if (deps.readFixture) parseScopedFixture(deps.readFixture(actor), { workspaceId: actor.workspaceId, outletId: actor.outletId });
     } catch {
       return fail(403, requestId, "FORBIDDEN", "Outlet context unavailable for this session.");
     }
 
-    const conversationId = input.conversationId ?? null;
-    if (conversationId && !chatStore.getConversation(scope, conversationId)) return fail(404, requestId, "NOT_FOUND", "Conversation not found.");
-
-    const idempotencyKey = [scope.workspaceId, scope.outletId, scope.actorId, conversationId ?? "-", input.clientMessageId].join(":");
-    const payloadHash = createHash("sha256").update(JSON.stringify({ ...input, role: actor.role })).digest("hex");
-    const prior = chatStore.getIdempotency(idempotencyKey);
-    if (prior) {
-      if (prior.payloadHash !== payloadHash) return fail(409, requestId, "CONFLICT", "clientMessageId was already used with a different payload.");
-      const run = chatStore.getRun(scope, prior.runId);
-      if (!run) return fail(404, requestId, "NOT_FOUND", "Run not found.");
+    const text = "action" in input ? `Pilih harga ${formatRupiah(input.action.priceIdr)}` : input.message;
+    const started = await chatStore.beginRun(scope, {
+      conversationId: input.conversationId ?? null, clientMessageId: input.clientMessageId, payload: input,
+      text, now: clock(), limit, windowMs, buckets: deps.runBuckets?.(actor, request), selection: "action" in input ? input.action : undefined,
+    });
+    if ("status" in started) {
+      switch (started.status) {
+        case "NOT_FOUND": return fail(404, requestId, "NOT_FOUND", "Conversation or run not found.");
+        case "STALE_ACTION": return fail(409, requestId, "STALE_ACTION", "Price selection is stale; reload the conversation.");
+        case "IDEMPOTENCY_CONFLICT": return fail(409, requestId, "IDEMPOTENCY_CONFLICT", "clientMessageId was already used with a different payload.");
+        case "RATE_LIMITED": return fail(429, requestId, "RATE_LIMITED", "Too many chat runs; try again later.", { retryAt: started.retryAt });
+      }
+    }
+    const { run, resumePlan } = started;
+    if (!started.isNew) {
       if (run.status === "RUNNING") return fail(409, requestId, "RUN_IN_PROGRESS", "Run is still in progress; reload it from /api/chat/runs.");
+      const refusal = run.events.find(event => event.type === "run.error" && (event.code === "PLAN_CHANGED" || event.code === "STALE_ACTION"));
+      if (refusal?.type === "run.error") return fail(409, requestId, refusal.code, refusal.message);
       return replay(run);
     }
-
-    if ("action" in input) {
-      const pending = chatStore.latestRun(scope, input.conversationId)?.pendingAction;
-      const { planId, version, priceIdr } = input.action;
-      if (!pending || pending.planId !== planId || pending.version !== version || !pending.options.includes(priceIdr)) {
-        return fail(409, requestId, "STALE_ACTION", "Price selection is stale; reload the conversation.");
-      }
-      if (!sessions.has(input.conversationId)) return fail(409, requestId, "SESSION_EXPIRED", "Plan session expired; restart the request.");
-    }
-
-    const now = clock();
-    const retryAt = chatStore.takeRateLimit(`${scope.workspaceId}:${scope.actorId}`, now, limit, windowMs);
-    if (retryAt) return fail(429, requestId, "RATE_LIMITED", "Too many chat runs; try again later.", { retryAt });
-
-    const thread = conversationId ?? chatStore.createConversation(scope, now.toISOString());
-    const runId = randomUUID();
-    const run: StoredRun = { runId, conversationId: thread, status: "RUNNING", pendingAction: null, resultRefs: [], cards: [], trace: [], events: [], createdAt: now.toISOString(), finishedAt: null };
-    const userText = "action" in input ? `Pilih harga ${formatRupiah(input.action.priceIdr)}` : input.message;
-    chatStore.appendMessage(scope, thread, { id: randomUUID(), runId, agent: null, text: userText, status: "COMPLETED", createdAt: now.toISOString(), resultRefs: [], cards: [] });
-    chatStore.saveRun(scope, run);
-    chatStore.setIdempotency(idempotencyKey, { runId, payloadHash });
+    const { runId, conversationId: thread } = run;
 
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
-    const emit = (body: EventBody) => {
+    const record = (body: EventBody) => {
       const event = { ...(actor.role === "STAFF" ? sanitizeForStaff(body) as EventBody : body), runId, seq: run.events.length, createdAt: clock().toISOString() } as ChatEvent;
       run.events.push(event);
+      return event;
+    };
+    const send = (event: ChatEvent) => {
       try {
         controller?.enqueue(frame(event));
       } catch {
         controller = null; // Client left; the run still completes and persists for reload.
       }
     };
+    const emit = (body: EventBody) => send(record(body));
+    const agent: Agent = actor.role === "STAFF" ? "STAFF" : "HQ";
+
+    async function finish(reply: StoredMessage, pendingPlan?: PromoPlan, resultEvents: EventBody[] = []) {
+      const before = run.events.length;
+      for (const event of resultEvents) record(event);
+      run.status = reply.status;
+      run.finishedAt = clock().toISOString();
+      if (reply.status === "RUNNING") throw new Error("Expected a terminal reply.");
+      record({ type: "run.finished", status: reply.status, messageId: reply.id, resultRefs: run.resultRefs });
+      try {
+        await chatStore.finishRun(scope, run, reply, pendingPlan);
+      } catch (error) {
+        run.events.length = before;
+        throw error;
+      }
+      for (const event of run.events.slice(before)) send(event);
+    }
+
+    function failedReply(messageId: string, text: string): StoredMessage {
+      run.pendingAction = null;
+      run.cards = [];
+      run.resultRefs = [];
+      return { id: messageId, runId, agent, text, status: "FAILED", createdAt: clock().toISOString(), resultRefs: [], cards: [] };
+    }
+
+    async function loadRunMemory(): Promise<OutletMemory> {
+      if (deps.loadMemory) {
+        const loaded = await deps.loadMemory({ workspaceId: scope.workspaceId, outletId: scope.outletId }, { actor, threadId: thread });
+        if (!loaded) throw new Error("Outlet memory unavailable.");
+        const fixture = loaded.readFixture();
+        parseScopedFixture(fixture, scope);
+        return { store: loaded.store, readFixture: () => fixture };
+      }
+      const readFixture = deps.readFixture;
+      const fixture = readFixture(actor);
+      return { store: memoryStore, readFixture: () => fixture };
+    }
+
+    const memoryForRun = loadRunMemory();
+    let selectionCheckFailed = false;
+    if ("action" in input && resumePlan) {
+      let stale;
+      try {
+        const memory = await memoryForRun;
+        const open = deps.getOpenPlan && await deps.getOpenPlan(actor, resumePlan.input.offerId);
+        stale = validatePromoSelection(memory.readFixture(), scope, resumePlan, input.action.priceIdr, open);
+      } catch {
+        selectionCheckFailed = true;
+      }
+      if (stale) {
+        const message = "Pilihan harga sudah tidak berlaku. Muat ulang percakapan.";
+        const reply = failedReply(randomUUID(), message);
+        try {
+          await finish(reply, undefined, [
+            { type: "run.started", conversationId: thread, status: "RUNNING" },
+            { type: "message.delta", messageId: reply.id, agent, textDelta: message },
+            { type: "run.error", code: stale, message },
+          ]);
+        } catch {
+          return fail(503, requestId, "RUN_FAILED", "Gagal menyimpan status run.");
+        }
+        return fail(409, requestId, stale, message);
+      }
+    }
 
     async function execute() {
       const messageId = randomUUID();
-      let finished = false;
       try {
         emit({ type: "run.started", conversationId: thread, status: "RUNNING" });
         const session = sessionFor(thread, actor);
         let result: RawResult;
+        let promo: PromoChat | undefined;
         try {
-          if ("action" in input) result = await session.promo!.selectPrice(input.action) as RawResult;
-          else if (actor.role === "OWNER" && (input.target?.mode ?? "HQ") === "HQ") result = await session.promo!.start(input.message) as RawResult;
-          else result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId);
+          const memory = await memoryForRun;
+          if (selectionCheckFailed) throw new Error("Price selection context unavailable.");
+
+          if ("action" in input || (actor.role === "OWNER" && (input.target?.mode ?? "HQ") === "HQ")) {
+            if (session.promoBusy) throw new Error("Promo session busy.");
+            session.promoBusy = true;
+            try {
+              promo = promoFor(actor, memory);
+              result = "action" in input
+                ? await promo.selectPrice(input.action, resumePlan) as RawResult
+                : await promo.start(input.message) as RawResult;
+            } finally {
+              session.promoBusy = false;
+            }
+          } else {
+            result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId, memory);
+          }
         } catch {
           result = { status: "FAILED", reason: "RUN_FAILED", trace: [] };
         }
@@ -409,32 +564,24 @@ export function createChatHandlers(deps: ChatDeps) {
         }
         const { cards, text } = projectResult(result, actor.role);
         const visibleCards = actor.role === "STAFF" ? cards.map(card => ({ ...card, typedPayload: sanitizeForStaff(card.typedPayload) as Record<string, unknown> })) : cards;
-        for (const card of visibleCards) emit({ type: "card.upsert", ...card });
-        const agent: Agent = actor.role === "STAFF" ? "STAFF" : "HQ";
-        emit({ type: "message.delta", messageId, agent, textDelta: text });
-        if (result.status === "FAILED") emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
+        const resultEvents: EventBody[] = visibleCards.map(card => ({ type: "card.upsert", ...card }));
+        resultEvents.push({ type: "message.delta", messageId, agent, textDelta: text });
+        if (result.status === "FAILED") resultEvents.push({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
         const pendingAction = result.status === "AWAITING_INPUT" && result.pendingAction ? result.pendingAction : null;
-        if (pendingAction) emit({ type: "run.updated", status: "AWAITING_INPUT", pendingAction });
+        if (pendingAction) resultEvents.push({ type: "run.updated", status: "AWAITING_INPUT", pendingAction });
         run.cards = visibleCards;
         run.pendingAction = pendingAction;
         run.resultRefs = [...new Map(visibleCards.flatMap(card => card.sourceRefs).map(ref => [`${ref.entityType}:${ref.id}`, ref])).values()];
-        // Persist the reply before the terminal event so a reload after run.finished always finds it.
-        chatStore.appendMessage(scope, thread, { id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(), resultRefs: run.resultRefs, cards: visibleCards });
-        run.status = result.status;
-        finished = true;
-        emit({ type: "run.finished", status: result.status, messageId, resultRefs: run.resultRefs });
+        await finish({
+          id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(),
+          resultRefs: run.resultRefs, cards: visibleCards,
+        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined, resultEvents);
       } catch {
-        if (!finished) {
-          run.status = "FAILED";
-          run.pendingAction = null;
-          run.cards = [];
-          run.resultRefs = [];
-          emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
-          emit({ type: "run.finished", status: "FAILED", messageId, resultRefs: [] });
-        }
-      } finally {
-        run.finishedAt = clock().toISOString();
-        chatStore.saveRun(scope, run);
+        const message = "Permintaan belum dapat disimpan. Silakan coba lagi.";
+        await finish(failedReply(messageId, message), undefined, [
+          { type: "message.delta", messageId, agent, textDelta: message },
+          { type: "run.error", code: "RUN_FAILED", message },
+        ]);
       }
     }
 
@@ -461,7 +608,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const auth = await authenticate(request);
     if (!auth) return fail(401, requestId, "UNAUTHENTICATED", "Sign in to continue.");
     if (!canonicalId.safeParse(conversationId).success) return fail(400, requestId, "INVALID_INPUT", "Invalid conversation id.");
-    const conversation = chatStore.getConversation(auth.scope, conversationId);
+    const conversation = await chatStore.getConversation(auth.scope, conversationId);
     if (!conversation) return fail(404, requestId, "NOT_FOUND", "Conversation not found.");
     return json(200, { data: { conversationId, messages: conversation.messages }, requestId });
   }
@@ -471,7 +618,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const auth = await authenticate(request);
     if (!auth) return fail(401, requestId, "UNAUTHENTICATED", "Sign in to continue.");
     if (!canonicalId.safeParse(runId).success) return fail(400, requestId, "INVALID_INPUT", "Invalid run id.");
-    const run = chatStore.getRun(auth.scope, runId);
+    const run = await chatStore.getRun(auth.scope, runId, clock());
     if (!run) return fail(404, requestId, "NOT_FOUND", "Run not found.");
     return json(200, { data: run, requestId });
   }
