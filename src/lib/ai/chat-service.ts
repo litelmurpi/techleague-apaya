@@ -8,7 +8,7 @@ import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } 
 import { createModelResolver } from "./models";
 import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ForecastRunner, type ModelResolver, type SpecialistRole } from "./read-only";
-import { createPromoSession, validatePromoSelection, type OpenPromoPlan, type PromoPlan } from "./runtime";
+import { createPromoSession, validatePromoSelection, type CompletedPromoPlan, type OpenPromoPlan, type PromoPlan } from "./runtime";
 
 export type ActorAuth = { actorId: string; workspaceId: string; outletId: string; role: Role };
 /** Sandy's signed HTTP-only cookie session plugs in here. Returning null means unauthenticated; the body never carries authority. */
@@ -76,7 +76,7 @@ type BeginRunResult =
 
 type StoreState = {
   conversations: Record<string, { id: string; scope: Scope; createdAt: string; messages: StoredMessage[] }>;
-  runs: Record<string, StoredRun & { scope: Scope; pendingPlan?: PromoPlan }>;
+  runs: Record<string, StoredRun & { scope: Scope; pendingPlan?: PromoPlan; plan?: CompletedPromoPlan }>;
   idempotency: Record<string, IdempotentRun>;
   rateLimit: Record<string, string[]>;
 };
@@ -122,6 +122,7 @@ export function createChatStore(snapshot?: string) {
     const data: Partial<typeof run> = clone(run);
     delete data.scope;
     delete data.pendingPlan;
+    delete data.plan;
     return data as StoredRun;
   }
 
@@ -181,14 +182,14 @@ export function createChatStore(snapshot?: string) {
       return { isNew: true, run, resumePlan };
     },
     // Persist the terminal run and its reply together before exposing run.finished to the client.
-    finishRun(scope: Scope, run: StoredRun, message: StoredMessage | null, pendingPlan?: PromoPlan) {
+    finishRun(scope: Scope, run: StoredRun, message: StoredMessage | null, pendingPlan?: PromoPlan, plan?: CompletedPromoPlan) {
       const existing = run.finishedAt ? getRun(scope, run.runId, new Date(run.finishedAt)) : null;
       const conversation = state.conversations[run.conversationId];
       if (!existing || existing.status !== "RUNNING" || existing.conversationId !== run.conversationId ||
         !conversation || !sameScope(conversation.scope, scope)) {
         throw new Error("Run scope or state denied.");
       }
-      const stored = clone({ ...run, scope, pendingPlan });
+      const stored = clone({ ...run, scope, pendingPlan, plan });
       if (message) conversation.messages.push(clone(message));
       state.runs[run.runId] = stored;
     },
@@ -227,7 +228,7 @@ const refsOf = (value: unknown): SourceRef[] =>
 type RawTrace = { agent: string; modelId?: string; tool: string; status: string; durationMs: number };
 type RawResult = {
   status: "AWAITING_INPUT" | "COMPLETED" | "FAILED"; reason?: string; trace?: RawTrace[];
-  finance?: unknown; stock?: unknown; poDraft?: unknown; poster?: unknown; pendingAction?: PendingAction;
+  plan?: CompletedPromoPlan; finance?: unknown; stock?: unknown; poDraft?: unknown; poster?: unknown; pendingAction?: PendingAction;
   results?: { tool: string; result: unknown }[]; replies?: { agent: string; results?: { tool: string; result: unknown }[] }[];
 };
 
@@ -281,7 +282,8 @@ function projectResult(result: RawResult, role: Role) {
 type PromoChat = ReturnType<typeof createPromoSession>;
 type LiveSession = { promoBusy?: boolean; history: Map<SpecialistRole, string[]>; busy: boolean };
 
-type OutletMemory = { store: MemoryStore; readFixture: () => unknown };
+/** `recentRequests`: the last messages of this user in the thread, for a server that has not seen the thread before. */
+type OutletMemory = { store: MemoryStore; readFixture: () => unknown; recentRequests?: string[] };
 export type ChatMemoryLoader = (
   scope: Pick<ActorAuth, "workspaceId" | "outletId">,
   thread: { actor: ActorAuth; threadId: string },
@@ -367,7 +369,7 @@ export function createChatHandlers(deps: ChatDeps) {
       const replies = [];
       for (const agent of agents) {
         const context = createFixtureContext(fixture, { workspaceId, outletId, actorRole: role, agent });
-        const history = session.history.get(agent) ?? [];
+        const history = session.history.get(agent) ?? memory.recentRequests ?? [];
         const result = await runReadOnlyAgent(agent, context, deps.modelResolver, message, signal, history, {
           fixture, workspaceId, outletId, actorId, artifactStore, memoryStore: memory.store, forecastRunner, clock: clockMs,
           ...(agent === "FINANCE" ? { trustedScope: createTrustedScope({ workspaceId, outletId, agentRole: "FINANCE", runId }) } : {}),
@@ -458,7 +460,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const emit = (body: EventBody) => send(record(body));
     const agent: Agent = actor.role === "STAFF" ? "STAFF" : "HQ";
 
-    async function finish(reply: StoredMessage, pendingPlan?: PromoPlan, resultEvents: EventBody[] = []) {
+    async function finish(reply: StoredMessage, pendingPlan?: PromoPlan, resultEvents: EventBody[] = [], plan?: CompletedPromoPlan) {
       const before = run.events.length;
       for (const event of resultEvents) record(event);
       run.status = reply.status;
@@ -466,7 +468,7 @@ export function createChatHandlers(deps: ChatDeps) {
       if (reply.status === "RUNNING") throw new Error("Expected a terminal reply.");
       record({ type: "run.finished", status: reply.status, messageId: reply.id, resultRefs: run.resultRefs });
       try {
-        await chatStore.finishRun(scope, run, reply, pendingPlan);
+        await chatStore.finishRun(scope, run, reply, pendingPlan, plan);
       } catch (error) {
         run.events.length = before;
         throw error;
@@ -487,7 +489,7 @@ export function createChatHandlers(deps: ChatDeps) {
         if (!loaded) throw new Error("Outlet memory unavailable.");
         const fixture = loaded.readFixture();
         parseScopedFixture(fixture, scope);
-        return { store: loaded.store, readFixture: () => fixture };
+        return { store: loaded.store, readFixture: () => fixture, recentRequests: loaded.recentRequests };
       }
       const readFixture = deps.readFixture;
       const fixture = readFixture(actor);
@@ -575,7 +577,7 @@ export function createChatHandlers(deps: ChatDeps) {
         await finish({
           id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(),
           resultRefs: run.resultRefs, cards: visibleCards,
-        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined, resultEvents);
+        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined, resultEvents, result.plan);
       } catch {
         const message = "Permintaan belum dapat disimpan. Silakan coba lagi.";
         await finish(failedReply(messageId, message), undefined, [

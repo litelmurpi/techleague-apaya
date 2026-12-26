@@ -67,6 +67,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
 
   const tools: Record<string, { description: string; schema: z.ZodType; handler: (input: unknown) => ToolResult | Promise<ToolResult> }> = {};
   const add = <T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) => {
+    if (store?.disabledTools.includes(name)) return;
     tools[name] = { description, schema, handler: handler as (input: unknown) => ToolResult | Promise<ToolResult> };
   };
   if (store && role === "STAFF") {

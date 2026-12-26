@@ -26,6 +26,8 @@ export type PromoPlan = {
   replaces?: OpenPromoPlan | null;
 };
 export type OpenPromoPlan = { planId: string; version: number };
+/** A plan that passed margin and stock, for the store to calculate again and persist with the run. */
+export type CompletedPromoPlan = MarginInput & { budgetIdr: number | null; replaces: OpenPromoPlan | null };
 
 const selectPriceSchema = z.strictObject({
   type: z.literal("SELECT_PRICE"), planId: z.string().min(1),
@@ -165,7 +167,9 @@ export function createPromoSession(
     if (stockResults.length !== 1) return { status: "FAILED" as const, reason: "STOCK_CHECK_INCOMPLETE", finance: result, trace, ...priorOutcomes };
     const stock = stockResults[0];
     const artifacts = stock.status === "ok" && options.artifactStore ? planArtifacts(fixture, plan, stock.data.totalIdr, trace) : {};
-    return { status: stock.status === "ok" ? "COMPLETED" as const : "AWAITING_INPUT" as const, finance: result, stock, trace, ...priorOutcomes, ...artifacts };
+    if (stock.status !== "ok") return { status: "AWAITING_INPUT" as const, finance: result, stock, trace, ...priorOutcomes };
+    const completed: CompletedPromoPlan = { ...input, budgetIdr, replaces };
+    return { status: "COMPLETED" as const, plan: completed, finance: result, stock, trace, ...priorOutcomes, ...artifacts };
   }
 
   return {
