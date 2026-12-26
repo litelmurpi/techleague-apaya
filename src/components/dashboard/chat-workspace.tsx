@@ -15,6 +15,7 @@ import {
   Check,
   CircleAlert,
   ClipboardCheck,
+  ClipboardList,
   FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
@@ -28,6 +29,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShoppingBasket,
   ShieldAlert,
   ShieldCheck,
   Square,
@@ -132,9 +134,9 @@ export function ChatWorkspace() {
   const [picked, setRoute] = useState<Route>("HQ");
   /** Whether the server answers with the AI. It tells with every history it sends. */
   const [aiOn, setAiOn] = useState(false);
-  const staffAi = aiOn && role === "STAFF";
-  const threads = staffAi ? STAFF_THREADS : THREADS;
-  const route = staffAi ? "HQ" : picked;
+  const staff = role === "STAFF";
+  const threads = staff ? STAFF_THREADS : THREADS;
+  const route = staff ? "HQ" : picked;
   const [pane, setPane] = useState<"list" | "thread">("thread");
   const [query, setQuery] = useState("");
   const [onlyAction, setOnlyAction] = useState(false);
@@ -166,7 +168,9 @@ export function ChatWorkspace() {
   const text = texts[route] ?? "";
   const setText = (v: string) => setTexts((m) => ({ ...m, [route]: v }));
   const running = !!run;
-  const busy = running || history === "loading"; // a turn sent before the history arrived could show twice
+  /** The rules only plan promos, which is up to the owner, so staff have nobody to ask without the AI. */
+  const staffOff = staff && !aiOn && history === "ready";
+  const busy = running || staffOff || history === "loading"; // a turn sent before the history arrived could show twice
   const runningHere = run?.route === route;
   const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
 
@@ -408,7 +412,7 @@ export function ChatWorkspace() {
   const visible = searchThreads(view, query, onlyAction, threads);
   const actionCount = threads.filter((t) => threadNeedsAction(view, t.route)).length;
   const pending = useOpenDrafts();
-  const chips = staffAi ? STAFF_PROMPTS : quickPrompts(ws);
+  const chips = staff ? STAFF_PROMPTS : quickPrompts(ws);
   const lastItem = items.at(-1);
   /** Asked before the page was opened again, and the server still works on it. */
   const isPending = !running && lastItem?.kind === "msg" && lastItem.m.role === "user" && !!lastItem.m.ai;
@@ -451,18 +455,18 @@ export function ChatWorkspace() {
   return (
     <div className="hqc d-app" data-pane={pane}>
       <nav className="hqc-rail" aria-label="Navigasi Chat HQ">
-        <Link href="/dashboard" className="hqc-rail-btn">
-          <LayoutDashboard size={19} aria-hidden="true" />
-          <span>Ringkasan</span>
+        <Link href={staff ? "/dashboard/pos" : "/dashboard"} className="hqc-rail-btn">
+          {staff ? <ShoppingBasket size={19} aria-hidden="true" /> : <LayoutDashboard size={19} aria-hidden="true" />}
+          <span>{staff ? "POS" : "Ringkasan"}</span>
         </Link>
         <button type="button" className="hqc-rail-btn" aria-current="page" onClick={() => setPane("list")}>
           <MessagesSquare size={19} aria-hidden="true" />
           <span>Chat</span>
         </button>
-        <Link href="/dashboard/approvals" className="hqc-rail-btn">
-          <ClipboardCheck size={19} aria-hidden="true" />
-          <span>Antrean</span>
-          {pending ? (
+        <Link href={staff ? "/dashboard/tasks" : "/dashboard/approvals"} className="hqc-rail-btn">
+          {staff ? <ClipboardList size={19} aria-hidden="true" /> : <ClipboardCheck size={19} aria-hidden="true" />}
+          <span>{staff ? "Tugas" : "Antrean"}</span>
+          {!staff && pending ? (
             <b className="hqc-badge" aria-label={`${pending} draf perlu tindakan`}>
               {pending}
             </b>
@@ -568,8 +572,10 @@ export function ChatWorkspace() {
           ) : items.length === 0 && waiting?.route !== route ? (
             <div className="hqc-empty">
               <Avatar agent={thread.agent} size={44} />
-              <p className="hqc-empty-title">{route === "HQ" && !staffAi ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
-              {chips.length ? (
+              <p className="hqc-empty-title">{staffOff ? "Asisten Staf belum aktif" : route === "HQ" && !staff ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
+              {staffOff ? (
+                <p className="hqc-time">{server.linked ? "Asisten ini butuh model AI. Stok bahan ada di POS, dan pekerjaanmu ada di Tugas." : "Mulai sesi demo dulu di halaman POS."}</p>
+              ) : chips.length ? (
                 <div className="hqc-suggest" role="group" aria-label="Contoh permintaan">
                   {chips.map((c) => (
                     <button key={c.id} type="button" className="hqc-chip" disabled={busy} onClick={() => send(c.prompt)}>
@@ -689,7 +695,8 @@ export function ChatWorkspace() {
             rows={1}
             value={text}
             maxLength={500}
-            placeholder={`Kirim pesan ke ${thread.title}`}
+            disabled={staffOff}
+            placeholder={staffOff ? "Asisten Staf belum aktif" : `Kirim pesan ke ${thread.title}`}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
           />
@@ -709,7 +716,7 @@ export function ChatWorkspace() {
             <>
               <b>Dijawab agen AI.</b> Angka dihitung dari data usaha dengan aturan tetap.{role === "OWNER" ? " PO tetap menunggu persetujuanmu." : ""}
             </>
-          ) : (
+          ) : staff ? null : (
             <>
               <b>Demo berbasis aturan.</b> Balasan dihitung dari data usaha dan aturan tetap, belum memakai model AI.
             </>

@@ -436,6 +436,7 @@ Status: **In review** ([PR #26](https://github.com/litelmurpi/techleague-apaya/p
 - **Price question:** an open one has `question: {conversationId, planId, version}` on its card, for the `SELECT_PRICE` action. An answered one has `closed: true`.
 - **Threads:** a new conversation belongs to the agent of `target` (`HQ`, `FINANCE`, `OPS`, `CREATIVE`), to `HQ` for several agents, and to `STAFF` for staff.
 - **Results of a specialist** (sales, stock, recipe, tasks, forecast and so on) are shown as rows, because the runtime writes no sentence about them.
+- **STAFF without the AI:** the sidebar has "Asisten Staf" for staff. The rules only plan promos, so without configured models the page says that the assistant is off and points to POS and Tugas.
 - **Lost connection:** the page follows the run with `GET /api/chat/runs/{id}` until it ends.
 
 Changed in Ilyas's files, needs Ilyas's review: when a price passes but another plan of that menu is open, the run now ends with a `SELECT_PRICE` question for that one price and `replaces` in the pending plan (`runtime.ts`), and the reply says so. A plan held by the budget, a missing supplier or an unknown stock now names the reason (`chat-service.ts`).

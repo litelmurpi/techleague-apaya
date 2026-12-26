@@ -41,7 +41,7 @@ import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks" | "inbox"; badgeLabel?: string; forStaff?: boolean };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks" | "inbox"; badgeLabel?: string; forStaff?: boolean; staffLabel?: string };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -51,7 +51,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/dashboard/inbox", label: "Inbox", icon: Inbox, badge: "inbox", badgeLabel: "kabar belum dibaca" },
       { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket, forStaff: true },
       { href: "/dashboard/tasks", label: "Tugas", icon: ClipboardList, badge: "tasks", badgeLabel: "tugas terbuka", forStaff: true },
-      { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
+      { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare, forStaff: true, staffLabel: "Asisten Staf" },
       {
         href: "/dashboard/approvals",
         label: "Persetujuan",
@@ -141,7 +141,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const ws = activeWorkspace(state);
   const current = [...ALL_ITEMS].sort((a, b) => b.href.length - a.href.length).find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)) ?? ALL_ITEMS[0];
   const isChat = pathname === "/dashboard/chat";
-  // Chat HQ is its own full-screen workspace with its own rail (back to Ringkasan, Antrean, Reset).
+  // Chat HQ is its own full-screen workspace with its own rail (Ringkasan and Antrean, for staff POS and Tugas, and Reset).
   if (isChat) return <>{children}</>;
 
   const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => state.role === "OWNER" || i.forStaff) })).filter((g) => g.items.length > 0);
@@ -242,7 +242,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                       )}
                     >
                       <item.icon className={cx("size-4", active ? "text-white" : "text-[var(--d-rail-mute)]")} aria-hidden="true" />
-                      <span className="flex-1">{item.label}</span>
+                      <span className="flex-1">{(state.role === "STAFF" && item.staffLabel) || item.label}</span>
                       {count > 0 ? (
                         <span className="min-w-5 rounded-md bg-[#2f3233] px-1.5 text-center font-mono text-[11.5px] tabular-nums text-white" aria-label={`${count} ${item.badgeLabel}`}>
                           {count}
