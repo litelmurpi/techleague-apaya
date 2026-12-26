@@ -565,6 +565,17 @@ describe("HQ agent (deterministic)", () => {
     expect(p).toMatchObject({ offerId: "paket-wisuda", targetQty: 50, priceIdr: 18000, budgetIdr: 250000, injection: false });
   });
 
+  it("finds a menu by its whole name: a short one, and one that is part of another", () => {
+    const [first] = Pagi().offers;
+    const menu = ["Es Teh", "Kopi", "Americano", "Americano Large", "Teh (Panas)"].map((name) => ({ ...first, id: name, name }));
+    const read = (prompt: string) => parsePrompt(prompt, menu);
+    expect(read("Siapkan 20 es teh harga Rp8.000")).toMatchObject({ offerId: "Es Teh", targetQty: 20, priceIdr: 8000 });
+    expect(read("Siapkan 40 Americano harga Rp18.000")).toMatchObject({ offerId: "Americano", targetQty: 40 });
+    expect(read("Siapkan 40 Americano Large harga Rp18.000")).toMatchObject({ offerId: "Americano Large", targetQty: 40 });
+    expect(read("Siapkan 10 Teh (Panas) harga Rp6.000")).toMatchObject({ offerId: "Teh (Panas)", targetQty: 10 });
+    expect(read("Siapkan 10 tehnik harga Rp6.000")).toMatchObject({ offerId: null });
+  });
+
   it.each([
     ["40 Americano Regular @ Rp18.000", "americano-regular", 40], // the words of AT-15
     ["Siapkan 10 croissant harga Rp15.000", "croissant-mentega", 10],

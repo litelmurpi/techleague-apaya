@@ -20,7 +20,6 @@ import {
   type ActionResult,
   type AutomationInput,
   type ChatMessage,
-  type CustomWorkspaceInput,
   type PromoPlan,
   type Role,
   type Workspace,
@@ -28,6 +27,7 @@ import {
 
 import { mergeBusinessData, type BusinessData } from "./business-data";
 import { addChatReply, mergeServerChat, mergeServerPlans, type ServerPlan } from "./server-plans";
+import type { Session } from "./session-role";
 import type { DraftStatus } from "./umkm-engine";
 
 export type Notice = { kind: "ok" | "error"; text: string; at: number };
@@ -132,11 +132,19 @@ export const actions = {
   adoptRole(role: Role) {
     commit({ ...load(), role });
   },
-  /** Shows the business of the server session, also after a reload. A business the visitor made exists only here, so it stays. */
-  adoptPreset(presetKey: string | null) {
+  /** Shows the business of the server session, also after a reload, and lists the one the visitor made. */
+  adoptBusiness({ workspace, ownBusiness: own, outlet }: Pick<Session, "workspace" | "ownBusiness" | "outlet">) {
     const s = load();
-    const target = s.workspaces.find((w) => w.presetKey === presetKey);
-    if (target && target.id !== s.activeId && activeWorkspace(s).presetKey !== "custom") commit({ ...s, activeId: target.id });
+    const known = s.workspaces.find((w) => w.presetKey === "custom");
+    let workspaces = s.workspaces;
+    if (known?.id !== own?.id) {
+      workspaces = workspaces.filter((w) => w !== known);
+      // The rest of its data follows with `syncBusinessData`.
+      const policy = { marginThresholdPct: outlet.marginThresholdPct ?? 35, spendingLimitIdr: outlet.spendingLimitIdr ?? null };
+      if (own) workspaces = [...workspaces, createCustomWorkspace({ name: own.name, businessType: own.businessType, ...policy }, own.id, Date.now())];
+    }
+    const activeId = workspaces.find((w) => w.presetKey === workspace.presetKey)?.id ?? s.activeId;
+    if (workspaces !== s.workspaces || activeId !== s.activeId) commit({ ...s, workspaces, activeId });
   },
   setRole(role: Role) {
     commit({ ...load(), role, notice: { kind: "ok", text: role === "OWNER" ? "Masuk sebagai Pemilik." : "Masuk sebagai Staf. Persetujuan PO dan kebijakan terkunci.", at: Date.now() } });
@@ -148,12 +156,6 @@ export const actions = {
   enterDemo(workspaceId: string, role: Role) {
     const s = load();
     commit({ ...s, activeId: s.workspaces.some((w) => w.id === workspaceId) ? workspaceId : s.activeId, role, notice: null });
-  },
-  createWorkspace(input: CustomWorkspaceInput) {
-    const s = load();
-    const now = Date.now();
-    const ws = createCustomWorkspace(input, `ws-custom-${now}`, now);
-    commit({ ...s, workspaces: [...s.workspaces, ws], activeId: ws.id, role: "OWNER", notice: { kind: "ok", text: `${ws.name} dibuat. Tambahkan komponen, produk dan supplier di Data Usaha.`, at: now } });
   },
   /** Re-checks expiry/data drift of PENDING drafts in the active workspace. */
   refresh() {

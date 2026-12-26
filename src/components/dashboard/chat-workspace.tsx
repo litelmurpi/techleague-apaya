@@ -61,7 +61,7 @@ import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
 import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
-import { onDemoReset, resetDemoSession } from "@/lib/demo-reset";
+import { onDemoReset, resetDemoSession, resetText } from "@/lib/demo-reset";
 import { PoDraftCard } from "./po-draft-card";
 import { PosterSvg } from "./poster";
 import { messageOf } from "./server-data";
@@ -236,7 +236,6 @@ export function ChatWorkspace() {
     setAnnounce(`${AGENT_NAME[threads.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
     const simulate = () => setRun(prepareRun(turn.route, turn.userText, turn.compute, turn.restore));
     const { presetKey } = ws;
-    if (presetKey === "custom") return simulate();
 
     setRun(next);
     actions.dismissNotice(); // an error from the previous try no longer applies
@@ -543,8 +542,8 @@ export function ChatWorkspace() {
             <b>{thread.title}</b>
             <span className="hqc-role">{thread.role}</span>
           </p>
-          <span className="hqc-tag">Data contoh</span>
-          {server.known && !server.linked && (server.signedIn || ws.presetKey === "custom") ? (
+          <span className="hqc-tag">{ws.presetKey === "custom" ? "Sesi demo" : "Data contoh"}</span>
+          {server.known && !server.linked && server.signedIn ? (
             <span className="hqc-tag" title="Sesi server milik usaha lain, jadi draf dari sini tidak masuk Persetujuan.">
               Simulasi browser
             </span>
@@ -734,7 +733,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server juga diganti outlet contoh baru.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">{resetText(ws)}</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal

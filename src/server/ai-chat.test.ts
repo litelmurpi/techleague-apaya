@@ -11,7 +11,8 @@ import type { ChatMessage } from "@/lib/workspace-model";
 import { createAiChat } from "./ai-chat";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, listDrafts } from "./approvals";
-import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { createItem, createOffer } from "./business-data";
+import { createDemoSession, createOwnBusiness, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { addDays, localDate } from "./local-time";
 import { runHqChat } from "./hq-chat";
 import { SESSION_COOKIE } from "./session";
@@ -83,6 +84,21 @@ const promo = (offer: string, priceIdr: number) => {
 };
 
 describe("POST /api/chat on the session and data of the server", () => {
+  it("answers for a business the visitor made, first without a menu and then with one", async () => {
+    const own = await createOwnBusiness(db, null, { name: "Kopi Teras", businessType: "FNB", marginMinPct: 35, spendingLimitIdr: null });
+    const models = mockModels(promo("no-such-menu", 18_000));
+    expect((await history(models.resolve, own)).ai).toBe(true);
+    const empty = await send(models.resolve, own, { conversationId: null, message: "Promo 40 Americano harga Rp18.000" });
+    expect(empty.cards.filter((c) => c.kind === "PO_DRAFT")).toEqual([]);
+    expect(empty.status).not.toBe("FAILED");
+
+    const beans = await createItem(db, own.actor, { name: "Biji Kopi", kind: "RAW_MATERIAL", unit: "g", unitCostIdr: 160, stock: 5_000 });
+    const menu = await createOffer(db, own.actor, { name: "Americano", isBundle: false, priceIdr: 20_000, components: [{ itemId: beans.itemId, qty: 18 }] });
+    Object.assign(models.calls, promo(menu.id, 18_000));
+    const done = await send(models.resolve, own, { conversationId: null, message: "Promo 50 Americano harga Rp18.000" });
+    expect(done).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("Stok bahan cukup") });
+  });
+
   it("turns a goal and a price choice into a draft in Persetujuan, across restarts", async () => {
     const owner = await demo();
     const offer = await offerId(owner, "Paket Wisuda");

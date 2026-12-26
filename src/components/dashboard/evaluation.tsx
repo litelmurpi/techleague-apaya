@@ -19,7 +19,7 @@ type Save = (plan: PromoPlan, units: number, source: Source) => Promise<void>;
 
 export function Evaluation() {
   const { ws } = useWorkspace();
-  return ws.presetKey === "custom" ? <SimulatedEvaluation /> : <ServerEvaluation key={ws.id} />;
+  return <ServerEvaluation key={ws.id} />;
 }
 
 /** Brings the plans, their till sales and their evaluations into the browser workspace, where this page reads them. */
