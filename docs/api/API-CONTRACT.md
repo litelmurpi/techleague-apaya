@@ -407,6 +407,26 @@ Status: **In review** ([PR #24](https://github.com/litelmurpi/techleague-apaya/p
 Needs Ilyas (asked in the [review of PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21#pullrequestreview-6513964887)): pass `plan` for a completed promo run.
 Not built: the poster is kept in the card only, there is no `promo_artifacts` row for it.
 
+### 2.20. Implemented by Sandy (26 Des 2026): `/api/chat` on the session and the database
+
+Status: **Local** on branch `feat/chat-api-session` (stacked on `feat/chat-plan-storage`, with [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21) at `14cb880` merged in). Code: `src/server/ai-chat.ts`. No migration.
+
+- **Routes:** `POST /api/chat`, `GET /api/chat/runs/{id}` and `GET /api/chat/conversations/{id}/messages` now use the session cookie, the run store (§2.16, §2.19), `loadMemory` (§2.15), the quota per user and address, and `getOpenPlan`. A finished promo run is a plan with drafts in Persetujuan.
+- **No state in the process:** each request gets its own handlers, so a restart or a second server changes nothing. The last three messages of the user in the thread come from the database.
+- **Off:** without a configured model for the role, or for an outlet that is not a demo, `POST` answers 503 `AI_UNAVAILABLE` before a run is reserved, so it costs no quota. The rule-based `/api/plans/chat` is unchanged and still serves the Chat HQ page.
+- **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
+- **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
+- **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+
+Changed in Ilyas's files, needs Ilyas's review: `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+
+Open, for Ilyas:
+- The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
+- `GET /api/chat/conversations/{id}/messages` returns `{conversationId, messages}`, while OpenAPI says `{items, nextCursor}`.
+- An open plan is not mentioned to the owner yet (review of PR #21).
+
+Not built: the Chat HQ page does not call `/api/chat` yet.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:

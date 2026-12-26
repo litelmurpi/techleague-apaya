@@ -250,8 +250,10 @@ async function shortageEpisodes(ex: Executor, outletId: string, workspaceId: str
   });
 }
 
+type ThreadActor = Omit<ActorScope, "isDemo">;
+
 /** One conversation, and only for the user who had it. */
-async function threadEntries(ex: Executor, actor: ActorScope, threadId: string): Promise<ThreadEntry[]> {
+async function threadEntries(ex: Executor, actor: ThreadActor, threadId: string): Promise<ThreadEntry[]> {
   const rows = await ex
     .select({ message: chatMessages, route: chatConversations.route })
     .from(chatMessages)
@@ -276,19 +278,34 @@ async function threadEntries(ex: Executor, actor: ActorScope, threadId: string):
   );
 }
 
+/** Units sold per closed day and menu, for the sales summary and the forecast. A menu without a sale on a recorded day sold 0. */
+async function salesHistory(ex: Executor, outletId: string, timezone: string, offerIds: string[], now: Date) {
+  const yesterday = addDays(localDate(now, timezone), -1);
+  const { rows, dates, isRecorded } = await loadPeriodSales(ex, outletId, timezone, addDays(yesterday, 1 - DEMAND_DAYS), yesterday);
+  const days = new Map(dates.filter(isRecorded).flatMap((date) => offerIds.map((offerId) => [`${date}:${offerId}`, { date, offerId, qtySold: 0, revenueIdr: 0, cogsIdr: 0, source: "synthetic" as const }])));
+  for (const r of rows) {
+    const day = days.get(`${r.hour.slice(0, 10)}:${r.offerId}`);
+    if (!day) return undefined; // a sale that fits no menu: no total is better than one that is too low
+    day.qtySold += r.units;
+    day.revenueIdr += r.revenueIdr;
+    day.cogsIdr += r.cogsIdr;
+  }
+  return days.size ? [...days.values()] : undefined;
+}
+
 export type OutletMemory = { store: MemoryStore; readFixture: () => unknown };
 
 /**
  * Everything the agents may know about one outlet, as it is committed now: the store for the past and `readFixture` for
- * the current cost, stock, quotes and policy. Load it for each run or job, never keep it: the next one has to see newer
+ * the current cost, stock, quotes and policy, and in a demo the sales of the last closed days. Load it for each run or job, never keep it: the next one has to see newer
  * facts. What a caller writes into the store is not kept; insights, evaluations and stock episodes have their own writers.
  *
  * The scope comes from the session or from the lease of the job. `thread` adds one conversation of that user.
  * The current context reader accepts synthetic data only, so for a real outlet it answers INVALID_FIXTURE.
  */
-export async function loadMemory(ex: Executor, scope: { workspaceId: string; outletId: string }, thread?: { actor: ActorScope; threadId: string }): Promise<OutletMemory | null> {
+export async function loadMemory(ex: Executor, scope: { workspaceId: string; outletId: string }, thread?: { actor: ThreadActor; threadId: string }, now = new Date()): Promise<OutletMemory | null> {
   const [found] = await ex
-    .select({ isDemo: workspaces.isDemo })
+    .select({ isDemo: workspaces.isDemo, timezone: outlets.timezone })
     .from(outlets)
     .innerJoin(workspaces, eq(workspaces.id, outlets.workspaceId))
     .where(and(eq(outlets.id, scope.outletId), eq(outlets.workspaceId, scope.workspaceId)));
@@ -305,6 +322,8 @@ export async function loadMemory(ex: Executor, scope: { workspaceId: string; out
   const { outletName, ...data } = await loadOutletData(ex, outletId);
   const prices = await ex.select({ id: catalogOffers.id, priceIdr: catalogOffers.priceIdr }).from(catalogOffers).where(eq(catalogOffers.outletId, outletId));
   const referencePricesIdr = Object.fromEntries(prices.flatMap((p) => (p.priceIdr ? [[p.id, p.priceIdr]] : [])));
-  const fixture = { synthetic: found.isDemo, referencePricesIdr, workspace: { ...data, id: workspaceId, name: outletName, outletName } };
+  // The reader knows synthetic history only, so a real outlet gets none.
+  const rows = found.isDemo ? await salesHistory(ex, outletId, found.timezone, data.offers.map((o) => o.id), now) : undefined;
+  const fixture = { synthetic: found.isDemo, referencePricesIdr, ...(rows ? { history: { workspaceId, rows } } : {}), workspace: { ...data, id: workspaceId, name: outletName, outletName } };
   return { store, readFixture: () => fixture };
 }
