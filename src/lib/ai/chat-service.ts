@@ -269,9 +269,15 @@ function projectResult(result: RawResult, role: Role) {
   }
 
   const totalIdr = stock?.data && typeof stock.data.totalIdr === "number" ? stock.data.totalIdr : null;
-  const text = result.pendingAction
-    ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
+  const held = [
+    ...new Set(((stock?.data?.drafts ?? []) as { blockReasons?: string[] }[]).flatMap(d => d.blockReasons ?? [])),
+    ...((stock?.data?.missingStock ?? []) as { name: string }[]).map(item => `Stok ${item.name} belum dicatat.`),
+  ];
+  const text = result.pendingAction && result.reason === "OPEN_PLAN_EXISTS"
+    ? `Harga ${formatRupiah(result.pendingAction.options[0])} lolos margin, tetapi rencana lain untuk menu ini masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`
+    : result.pendingAction ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
+    : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
       + (draft ? ` Draft PO v${draft.version} menunggu persetujuan owner.` : "") + (poster ? " Poster promo PNG siap ditinjau." : "")

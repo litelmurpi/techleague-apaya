@@ -132,7 +132,11 @@ export function createPromoSession(
         pendingAction: priceAction(plan) };
     }
 
-    if (!previous && replaces) return { status: "AWAITING_INPUT" as const, reason: "OPEN_PLAN_EXISTS", finance: result, trace };
+    if (!previous && replaces) {
+      // The owner decides: picking this price replaces the open plan, with the budget and version kept here.
+      pending = { ...plan, options: [input.priceIdr] };
+      return { status: "AWAITING_INPUT" as const, reason: "OPEN_PLAN_EXISTS", finance: result, trace, ...priorOutcomes, pendingAction: priceAction(pending) };
+    }
 
     const ops = resolve("OPS");
     if (ops.role !== "OPS") throw new Error("Ops model mismatch.");
