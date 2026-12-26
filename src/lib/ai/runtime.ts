@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import { createFixtureContext, marginInputSchema, parseScopedFixture, type MarginInput } from "./context";
+import { parsePrompt } from "../workspace-model";
 import { runFinanceCheck } from "./finance";
 import { canonicalId, type MemoryStore, type PromoOutcomeSummary } from "./memory";
 import { generatePromoPoster, prepareProcurementDraft, type PromoArtifactStore } from "./promo-tools";
@@ -21,7 +22,10 @@ export type PromoPlan = {
   sourceHash: string;
   input: MarginInput;
   options: number[];
+  budgetIdr?: number | null;
+  replaces?: OpenPromoPlan | null;
 };
+export type OpenPromoPlan = { planId: string; version: number };
 
 const selectPriceSchema = z.strictObject({
   type: z.literal("SELECT_PRICE"), planId: z.string().min(1),
@@ -31,11 +35,25 @@ const selectPriceSchema = z.strictObject({
 const priorText = (priors: PromoOutcomeSummary[]) =>
   priors.length ? `\nHasil promo menu ini sebelumnya (historis, advisory; bukan izin mengulang): ${JSON.stringify(priors)}` : "";
 
+export function validatePromoSelection(
+  fixture: unknown, scope: { workspaceId: string; outletId?: string }, plan: PromoPlan, priceIdr: number,
+  open?: OpenPromoPlan | null,
+) {
+  if (open !== undefined && (open?.planId !== plan.replaces?.planId || open?.version !== plan.replaces?.version)) return "PLAN_CHANGED";
+  const finance = createFixtureContext(fixture, { ...scope, actorRole: "OWNER", agent: "FINANCE" });
+  const margin = finance.evaluateMargin({ ...plan.input, priceIdr });
+  return margin.status === "ok" && margin.data.passes ? null : "STALE_ACTION";
+}
+
+const priceAction = (plan: PromoPlan) => ({
+  type: "SELECT_PRICE" as const, planId: plan.id, version: plan.version, options: plan.options,
+});
+
 export function createPromoSession(
   readFixture: () => unknown,
   workspaceId: string,
   resolve: ModelResolver,
-  options: { memoryStore?: MemoryStore; outletId?: string; artifactStore?: PromoArtifactStore; clock?: () => number } = {},
+  options: { memoryStore?: MemoryStore; outletId?: string; artifactStore?: PromoArtifactStore; clock?: () => number; getOpenPlan?: (offerId: string) => Promise<OpenPromoPlan | null> } = {},
 ) {
   let pending: PromoPlan | undefined;
   let busy = false;
@@ -78,7 +96,12 @@ export function createPromoSession(
     return { ...(poDraft ? { poDraft } : {}), poster };
   }
 
-  async function evaluatePlan(fixture: unknown, input: MarginInput, signal: AbortSignal, previous?: PromoPlan) {
+  async function evaluatePlan(fixture: unknown, input: MarginInput, signal: AbortSignal, previous?: PromoPlan, budgetIdr: number | null = previous?.budgetIdr ?? null) {
+    if (budgetIdr !== null) {
+      const fx = parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
+      const { policy } = fx.workspace;
+      fixture = { ...fx, workspace: { ...fx.workspace, policy: { ...policy, spendingLimitIdr: Math.min(policy.spendingLimitIdr ?? budgetIdr, budgetIdr) } } };
+    }
     const trace: Trace[] = [];
     const financePriors = priorsFor(fixture, "FINANCE", input.offerId);
     if (!financePriors.ok) return { status: "FAILED" as const, reason: financePriors.reason, trace };
@@ -98,13 +121,16 @@ export function createPromoSession(
       return { status: result.status, reason: "MARGIN_CHECK_INCOMPLETE", trace, finance: result, ...priorOutcomes };
     }
     const margin = result.result.data;
-    const plan = { id: previous?.id ?? randomUUID(), version: (previous?.version ?? 0) + 1,
-      sourceHash: context.sourceHash, input, options: margin.options.map(option => option.priceIdr) };
+    const replaces = previous ? previous.replaces ?? null : await options.getOpenPlan?.(input.offerId) ?? null;
+    const plan: PromoPlan = { id: previous?.id ?? randomUUID(), version: (previous?.version ?? 0) + 1,
+      sourceHash: context.sourceHash, input, budgetIdr, replaces, options: margin.options.map(option => option.priceIdr) };
     if (!margin.passes) {
       pending = plan;
       return { status: "AWAITING_INPUT" as const, finance: result, trace, ...priorOutcomes,
-        pendingAction: { type: "SELECT_PRICE" as const, planId: plan.id, version: plan.version, options: plan.options } };
+        pendingAction: priceAction(plan) };
     }
+
+    if (!previous && replaces) return { status: "AWAITING_INPUT" as const, reason: "OPEN_PLAN_EXISTS", finance: result, trace };
 
     const ops = resolve("OPS");
     if (ops.role !== "OPS") throw new Error("Ops model mismatch.");
@@ -200,7 +226,8 @@ export function createPromoSession(
             options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, clock: options.clock } : undefined);
           return { ...result, trace: [...trace, ...result.trace] };
         }
-        const result = await evaluatePlan(fixture, requests[0], signal);
+        const budget = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers).budgetIdr;
+        const result = await evaluatePlan(fixture, requests[0], signal, undefined, budget);
         return { ...result, trace: [...trace, ...result.trace] };
       } catch {
         return { status: "FAILED" as const, reason: "PROMO_RUN_FAILED", trace };
@@ -220,17 +247,21 @@ export function createPromoSession(
       busy = true;
       try {
         const fixture = readFixture();
-        if (contextFor(fixture, "HQ").sourceHash !== plan.sourceHash) {
+        const stale = validatePromoSelection(fixture, { workspaceId, outletId: options.outletId }, plan, selection.priceIdr);
+        if (stale) {
           pending = undefined;
-          return { status: "FAILED" as const, reason: "SOURCE_CHANGED_RESTART_REQUIRED", trace: [] };
+          return { status: "FAILED" as const, reason: stale, trace: [] };
         }
         pending = undefined;
         const result = await evaluatePlan(fixture, { ...plan.input, priceIdr: selection.priceIdr }, AbortSignal.timeout(45_000), plan);
-        if (result.status === "FAILED") pending = plan;
+        if (result.status === "FAILED") {
+          pending = plan;
+          return { ...result, status: "AWAITING_INPUT" as const, pendingAction: priceAction(plan) };
+        }
         return result;
       } catch {
         pending = plan;
-        return { status: "FAILED" as const, reason: "PROMO_RUN_FAILED", trace: [] };
+        return { status: "AWAITING_INPUT" as const, reason: "PROMO_RUN_FAILED", trace: [], pendingAction: priceAction(plan) };
       } finally {
         busy = false;
       }

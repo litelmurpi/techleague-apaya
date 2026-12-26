@@ -8,7 +8,7 @@ import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } 
 import { createModelResolver } from "./models";
 import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ForecastRunner, type ModelResolver, type SpecialistRole } from "./read-only";
-import { createPromoSession, type PromoPlan } from "./runtime";
+import { createPromoSession, validatePromoSelection, type OpenPromoPlan, type PromoPlan } from "./runtime";
 
 export type ActorAuth = { actorId: string; workspaceId: string; outletId: string; role: Role };
 /** Sandy's signed HTTP-only cookie session plugs in here. Returning null means unauthenticated; the body never carries authority. */
@@ -65,6 +65,7 @@ type BeginRunInput = {
   conversationId: string | null; clientMessageId: string; payload: MessageRequest | ActionRequest;
   text: string; now: Date; limit: number; windowMs: number;
   selection?: ActionRequest["action"];
+  buckets?: string[];
 };
 type BeginRunResult =
   | { isNew: boolean; run: StoredRun; resumePlan?: PromoPlan }
@@ -154,10 +155,14 @@ export function createChatStore(snapshot?: string) {
           !plan.options.includes(priceIdr)) return { status: "STALE_ACTION" };
         resumePlan = clone(plan);
       }
-      const quotaKey = `${scope.workspaceId}:${scope.actorId}`;
-      const recent = (state.rateLimit[quotaKey] ?? []).filter(at => Date.parse(at) > input.now.getTime() - input.windowMs);
-      if (recent.length >= input.limit) {
-        return { status: "RATE_LIMITED", retryAt: new Date(Date.parse(recent[0]) + input.windowMs).toISOString() };
+      const buckets = new Set(input.buckets ?? [`${scope.workspaceId}:${scope.actorId}`]);
+      const nowMs = input.now.getTime();
+      const recentByBucket = [...buckets].map(bucket => [bucket,
+        (state.rateLimit[bucket] ?? []).filter(at => Date.parse(at) > nowMs - input.windowMs)] as const);
+      const blockedUntil = recentByBucket.flatMap(([, recent]) => recent.length >= input.limit
+        ? [Date.parse(recent[recent.length - input.limit]) + input.windowMs] : []);
+      if (blockedUntil.length) {
+        return { status: "RATE_LIMITED", retryAt: new Date(Math.max(...blockedUntil)).toISOString() };
       }
       const createdAt = input.now.toISOString();
       const conversation = existing ?? { id: randomUUID(), scope: { ...scope }, createdAt, messages: [] };
@@ -172,7 +177,7 @@ export function createChatStore(snapshot?: string) {
       state.conversations[conversation.id] = conversation;
       state.runs[run.runId] = clone({ ...run, scope });
       state.idempotency[key] = { runId: run.runId, payloadHash };
-      state.rateLimit[quotaKey] = [...recent, createdAt];
+      for (const [bucket, recent] of recentByBucket) state.rateLimit[bucket] = [...recent, createdAt];
       return { isNew: true, run, resumePlan };
     },
     // Persist the terminal run and its reply together before exposing run.finished to the client.
@@ -264,7 +269,7 @@ function projectResult(result: RawResult, role: Role) {
 
   const totalIdr = stock?.data && typeof stock.data.totalIdr === "number" ? stock.data.totalIdr : null;
   const text = result.pendingAction
-    ? `Margin belum memenuhi kebijakan. Pilih harga: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
+    ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
@@ -274,7 +279,7 @@ function projectResult(result: RawResult, role: Role) {
 }
 
 type PromoChat = ReturnType<typeof createPromoSession>;
-type LiveSession = { promo?: PromoChat; promoBusy?: boolean; history: Map<SpecialistRole, string[]>; busy: boolean };
+type LiveSession = { promoBusy?: boolean; history: Map<SpecialistRole, string[]>; busy: boolean };
 
 type OutletMemory = { store: MemoryStore; readFixture: () => unknown };
 export type ChatMemoryLoader = (
@@ -293,6 +298,8 @@ export type ChatDeps = ChatSessionResolver & (
   forecastRunner?: ForecastRunner;
   clock?: () => Date;
   rateLimit?: { limit: number; windowMs: number };
+  runBuckets?: (actor: ActorAuth, request: Request) => string[];
+  getOpenPlan?: (actor: ActorAuth, offerId: string) => Promise<OpenPromoPlan | null>;
 };
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -335,6 +342,7 @@ export function createChatHandlers(deps: ChatDeps) {
   function promoFor(actor: ActorAuth, memory: OutletMemory) {
     return createPromoSession(memory.readFixture, actor.workspaceId, deps.modelResolver, {
       memoryStore: memory.store, outletId: actor.outletId, artifactStore, clock: clockMs,
+      getOpenPlan: deps.getOpenPlan ? offerId => deps.getOpenPlan!(actor, offerId) : undefined,
     });
   }
 
@@ -342,13 +350,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const key = JSON.stringify([actor.workspaceId, actor.outletId, actor.actorId, actor.role, conversationId]);
     const existing = sessions.get(key);
     if (existing) return existing;
-    const readFixture = deps.readFixture;
-    const created: LiveSession = {
-      promo: actor.role === "OWNER" && readFixture
-        ? promoFor(actor, { readFixture: () => readFixture(actor), store: memoryStore })
-        : undefined,
-      history: new Map(), busy: false,
-    };
+    const created: LiveSession = { history: new Map(), busy: false };
     sessions.set(key, created);
     return created;
   }
@@ -421,7 +423,7 @@ export function createChatHandlers(deps: ChatDeps) {
     const text = "action" in input ? `Pilih harga ${formatRupiah(input.action.priceIdr)}` : input.message;
     const started = await chatStore.beginRun(scope, {
       conversationId: input.conversationId ?? null, clientMessageId: input.clientMessageId, payload: input,
-      text, now: clock(), limit, windowMs, selection: "action" in input ? input.action : undefined,
+      text, now: clock(), limit, windowMs, buckets: deps.runBuckets?.(actor, request), selection: "action" in input ? input.action : undefined,
     });
     if ("status" in started) {
       switch (started.status) {
@@ -434,6 +436,8 @@ export function createChatHandlers(deps: ChatDeps) {
     const { run, resumePlan } = started;
     if (!started.isNew) {
       if (run.status === "RUNNING") return fail(409, requestId, "RUN_IN_PROGRESS", "Run is still in progress; reload it from /api/chat/runs.");
+      const refusal = run.events.find(event => event.type === "run.error" && (event.code === "PLAN_CHANGED" || event.code === "STALE_ACTION"));
+      if (refusal?.type === "run.error") return fail(409, requestId, refusal.code, refusal.message);
       return replay(run);
     }
     const { runId, conversationId: thread } = run;
@@ -452,18 +456,69 @@ export function createChatHandlers(deps: ChatDeps) {
       }
     };
     const emit = (body: EventBody) => send(record(body));
+    const agent: Agent = actor.role === "STAFF" ? "STAFF" : "HQ";
 
-    async function finish(status: Exclude<RunStatus, "RUNNING">, messageId: string, reply: StoredMessage | null, pendingPlan?: PromoPlan) {
-      run.status = status;
+    async function finish(reply: StoredMessage, pendingPlan?: PromoPlan, resultEvents: EventBody[] = []) {
+      const before = run.events.length;
+      for (const event of resultEvents) record(event);
+      run.status = reply.status;
       run.finishedAt = clock().toISOString();
-      const terminal = record({ type: "run.finished", status, messageId, resultRefs: run.resultRefs });
+      if (reply.status === "RUNNING") throw new Error("Expected a terminal reply.");
+      record({ type: "run.finished", status: reply.status, messageId: reply.id, resultRefs: run.resultRefs });
       try {
         await chatStore.finishRun(scope, run, reply, pendingPlan);
       } catch (error) {
-        run.events.pop();
+        run.events.length = before;
         throw error;
       }
-      send(terminal);
+      for (const event of run.events.slice(before)) send(event);
+    }
+
+    function failedReply(messageId: string, text: string): StoredMessage {
+      run.pendingAction = null;
+      run.cards = [];
+      run.resultRefs = [];
+      return { id: messageId, runId, agent, text, status: "FAILED", createdAt: clock().toISOString(), resultRefs: [], cards: [] };
+    }
+
+    async function loadRunMemory(): Promise<OutletMemory> {
+      if (deps.loadMemory) {
+        const loaded = await deps.loadMemory({ workspaceId: scope.workspaceId, outletId: scope.outletId }, { actor, threadId: thread });
+        if (!loaded) throw new Error("Outlet memory unavailable.");
+        const fixture = loaded.readFixture();
+        parseScopedFixture(fixture, scope);
+        return { store: loaded.store, readFixture: () => fixture };
+      }
+      const readFixture = deps.readFixture;
+      const fixture = readFixture(actor);
+      return { store: memoryStore, readFixture: () => fixture };
+    }
+
+    const memoryForRun = loadRunMemory();
+    let selectionCheckFailed = false;
+    if ("action" in input && resumePlan) {
+      let stale;
+      try {
+        const memory = await memoryForRun;
+        const open = deps.getOpenPlan && await deps.getOpenPlan(actor, resumePlan.input.offerId);
+        stale = validatePromoSelection(memory.readFixture(), scope, resumePlan, input.action.priceIdr, open);
+      } catch {
+        selectionCheckFailed = true;
+      }
+      if (stale) {
+        const message = "Pilihan harga sudah tidak berlaku. Muat ulang percakapan.";
+        const reply = failedReply(randomUUID(), message);
+        try {
+          await finish(reply, undefined, [
+            { type: "run.started", conversationId: thread, status: "RUNNING" },
+            { type: "message.delta", messageId: reply.id, agent, textDelta: message },
+            { type: "run.error", code: stale, message },
+          ]);
+        } catch {
+          return fail(503, requestId, "RUN_FAILED", "Gagal menyimpan status run.");
+        }
+        return fail(409, requestId, stale, message);
+      }
     }
 
     async function execute() {
@@ -474,23 +529,14 @@ export function createChatHandlers(deps: ChatDeps) {
         let result: RawResult;
         let promo: PromoChat | undefined;
         try {
-          let memory: OutletMemory;
-          if (deps.loadMemory) {
-            const loaded = await deps.loadMemory({ workspaceId: scope.workspaceId, outletId: scope.outletId }, { actor, threadId: thread });
-            if (!loaded) throw new Error("Outlet memory unavailable.");
-            const fixture = loaded.readFixture();
-            parseScopedFixture(fixture, scope);
-            memory = { store: loaded.store, readFixture: () => fixture };
-          } else {
-            const readFixture = deps.readFixture;
-            memory = { store: memoryStore, readFixture: () => readFixture(actor) };
-          }
+          const memory = await memoryForRun;
+          if (selectionCheckFailed) throw new Error("Price selection context unavailable.");
 
           if ("action" in input || (actor.role === "OWNER" && (input.target?.mode ?? "HQ") === "HQ")) {
             if (session.promoBusy) throw new Error("Promo session busy.");
             session.promoBusy = true;
             try {
-              promo = session.promo ?? promoFor(actor, memory);
+              promo = promoFor(actor, memory);
               result = "action" in input
                 ? await promo.selectPrice(input.action, resumePlan) as RawResult
                 : await promo.start(input.message) as RawResult;
@@ -518,25 +564,24 @@ export function createChatHandlers(deps: ChatDeps) {
         }
         const { cards, text } = projectResult(result, actor.role);
         const visibleCards = actor.role === "STAFF" ? cards.map(card => ({ ...card, typedPayload: sanitizeForStaff(card.typedPayload) as Record<string, unknown> })) : cards;
-        for (const card of visibleCards) emit({ type: "card.upsert", ...card });
-        const agent: Agent = actor.role === "STAFF" ? "STAFF" : "HQ";
-        emit({ type: "message.delta", messageId, agent, textDelta: text });
-        if (result.status === "FAILED") emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
+        const resultEvents: EventBody[] = visibleCards.map(card => ({ type: "card.upsert", ...card }));
+        resultEvents.push({ type: "message.delta", messageId, agent, textDelta: text });
+        if (result.status === "FAILED") resultEvents.push({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
         const pendingAction = result.status === "AWAITING_INPUT" && result.pendingAction ? result.pendingAction : null;
-        if (pendingAction) emit({ type: "run.updated", status: "AWAITING_INPUT", pendingAction });
+        if (pendingAction) resultEvents.push({ type: "run.updated", status: "AWAITING_INPUT", pendingAction });
         run.cards = visibleCards;
         run.pendingAction = pendingAction;
         run.resultRefs = [...new Map(visibleCards.flatMap(card => card.sourceRefs).map(ref => [`${ref.entityType}:${ref.id}`, ref])).values()];
-        await finish(result.status, messageId, {
+        await finish({
           id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(),
           resultRefs: run.resultRefs, cards: visibleCards,
-        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined);
+        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined, resultEvents);
       } catch {
-        run.pendingAction = null;
-        run.cards = [];
-        run.resultRefs = [];
-        emit({ type: "run.error", code: "RUN_FAILED", message: "Run failed before completion." });
-        await finish("FAILED", messageId, null);
+        const message = "Permintaan belum dapat disimpan. Silakan coba lagi.";
+        await finish(failedReply(messageId, message), undefined, [
+          { type: "message.delta", messageId, agent, textDelta: message },
+          { type: "run.error", code: "RUN_FAILED", message },
+        ]);
       }
     }
 
