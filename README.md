@@ -139,7 +139,7 @@ Per 27 Desember 2026:
 
 - **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, Audit Log, dan dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi).
 - **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan.
-- **Belum ada:** pendaftaran akun. Usaha buatan sendiri baru tersimpan di browser, belum di server. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
+- **Belum ada:** pendaftaran akun. Usaha buatan sendiri masih simulasi di browser dan hilang saat halaman dimuat ulang. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
 - **Di luar cakupan lomba:** pembayaran, pengiriman PO langsung ke supplier, dan sambungan ke POS lain.
 
 Perkembangan terbaru ada di [status proyek](docs/PROJECT-STATUS.md).
