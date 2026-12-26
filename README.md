@@ -83,9 +83,10 @@ Tanpa pengaturan apa pun, data disimpan di memori dan hilang saat server dimatik
 3. Pilih harga **Rp22.000**, lalu tinjau draf PO dan setujui.
 4. Buka **Audit Log** untuk melihat catatannya.
 5. Pilih **Kedai Kopi Pagi** di kiri atas untuk mencoba kedai kedua, lalu klik contoh **40 Americano Regular Rp18.000** di Chat HQ. Menu, resep, dan supplier-nya berbeda, tetapi mesin hitungnya sama.
-6. Ganti peran ke **Staf** di sidebar untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
+6. Atau pilih **Buat usaha sendiri** di daftar yang sama. Usahanya mulai kosong: isi komponen, produk, dan penawaran supplier di **Data Usaha**, lalu minta promo di Chat HQ.
+7. Ganti peran ke **Staf** di sidebar untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
 
-Semua data demo sintetis. Setiap sesi mendapat outlet sendiri, dan data tiap kedai tersimpan terpisah. **Reset demo** mengembalikan kedai yang sedang dibuka ke awal.
+Semua data demo sintetis. Setiap sesi mendapat outlet sendiri, dan data tiap kedai tersimpan terpisah. **Reset demo** mengembalikan kedai yang sedang dibuka ke awal. Usaha buatan sendiri tersimpan di server selama 24 jam, satu per pengunjung, dan **Reset demo** menghapusnya.
 
 ### Pengaturan
 
@@ -137,9 +138,9 @@ Tes memakai PGlite dan model tiruan, jadi tidak butuh database atau API key. Di 
 
 Per 27 Desember 2026:
 
-- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, Audit Log, dan dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi).
+- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, Audit Log, dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi), dan usaha buatan sendiri.
 - **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan.
-- **Belum ada:** pendaftaran akun. Usaha buatan sendiri masih simulasi di browser dan hilang saat halaman dimuat ulang. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
+- **Belum ada:** pendaftaran akun. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
 - **Di luar cakupan lomba:** pembayaran, pengiriman PO langsung ke supplier, dan sambungan ke POS lain.
 
 Perkembangan terbaru ada di [status proyek](docs/PROJECT-STATUS.md).

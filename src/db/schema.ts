@@ -19,7 +19,7 @@ export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
   isDemo: boolean("is_demo").notNull().default(false),
-  presetKey: text("preset_key"), // e.g., 'kedai-kopi-senja' | 'kedai-kopi-pagi' | 'toko-ritel-karya-lokal'
+  presetKey: text("preset_key"), // e.g., 'kedai-kopi-senja' | 'kedai-kopi-pagi' | 'toko-ritel-karya-lokal' | 'custom' (made by the visitor)
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });

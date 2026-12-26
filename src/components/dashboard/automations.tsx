@@ -254,7 +254,7 @@ function DeliveryToast({ run, close }: { run: AutomationRun; close: () => void }
 export function Automations() {
   const { ws, role } = useWorkspace();
   const simulation = <AutomationWorkspace key={ws.id + ws.createdAt} ws={ws} locked={role !== "OWNER"} />;
-  return ws.presetKey === "custom" ? simulation : <ReportSchedules key={ws.id} simulation={simulation} />;
+  return <ReportSchedules key={ws.id} simulation={simulation} />;
 }
 
 function AutomationWorkspace({ ws, locked }: { ws: ReturnType<typeof useWorkspace>["ws"]; locked: boolean }) {
