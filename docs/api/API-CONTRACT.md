@@ -105,8 +105,9 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 
 | Route | Behaviour as built |
 |---|---|
-| `POST /api/demo` | Body `{presetKey?}` (default `kedai-kopi-senja`). Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
-| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched. |
+| `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default), `kedai-kopi-pagi` or `toko-ritel-karya-lokal`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched, and so is the visitor's demo of another preset (§2.22). |
+| `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). |
 | `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
@@ -444,6 +445,18 @@ Changed in Ilyas's files, needs Ilyas's review: when a price passes but another 
 Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
 
 Not built: steps appear after the run, not during it, because the runtime sends them together at the end.
+
+### 2.22. Implemented by Sandy (27 Des 2026): Kedai Kopi Pagi and moving between the example businesses
+
+Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/pull/28)) on branch `feat/kedai-kopi-pagi` (stacked on §2.21). Code: `src/db/presets.ts`, `src/server/demo-history.ts`, `src/server/demo.ts`, `src/lib/demo-reset.ts`, `src/lib/session-role.ts`. No migration.
+
+- **Preset `kedai-kopi-pagi`** is preset B of PRD §8 (AT-15): own menu (7 items), recipes, stock, suppliers and five synthetic weeks of sales, with weekdays as the busy days. All data is fictional. 40 Americano Regular at Rp18.000: HPP Rp4.630, margin 74,28%, 420 g of beans short, one draft of Rp160.000. The retail preset stays as regression (AT-15R).
+- **`POST /api/demo/preset`** `{presetKey}`: returns the `Session` and a new cookie. The first visit creates that demo for the same two users; later visits find it again, so the business the visitor leaves keeps its plans, sales and orders. 400 for an unknown preset, 401 without a session, 403 outside a demo. Two clicks at once make one demo. Each demo has its own 24 hours.
+- **Reset** replaces only the business on screen.
+- **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
+- **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
+
+Not built: a business the visitor makes ("Buat usaha sendiri") still exists only in the browser.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

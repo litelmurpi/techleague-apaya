@@ -3,17 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, Store, UserRound, type LucideIcon } from "lucide-react";
-import { moveSession } from "@/lib/session-role";
+import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
+import { movePreset, moveSession } from "@/lib/session-role";
 import type { Role } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";
 import { Btn, Field, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-const QUICK: { label: string; detail: string; ws: string; role: Role; icon: LucideIcon; tag: string }[] = [
-  { label: "Masuk sebagai Pemilik", detail: "Kedai Kopi Senja · F&B", ws: "ws-kopi-senja", role: "OWNER", icon: ShieldCheck, tag: "OWNER" },
-  { label: "Masuk sebagai Staf", detail: "Kedai Kopi Senja · uji AT-09", ws: "ws-kopi-senja", role: "STAFF", icon: UserRound, tag: "STAFF" },
-  { label: "Coba demo ritel", detail: "Toko Ritel Karya Lokal", ws: "ws-karya-lokal", role: "OWNER", icon: Store, tag: "OWNER" },
+const QUICK: { label: string; detail: string; ws: string; preset: string; role: Role; icon: LucideIcon; tag: string }[] = [
+  { label: "Masuk sebagai Pemilik", detail: "Kedai Kopi Senja · F&B", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "OWNER", icon: ShieldCheck, tag: "OWNER" },
+  { label: "Masuk sebagai Staf", detail: "Kedai Kopi Senja · uji AT-09", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "STAFF", icon: UserRound, tag: "STAFF" },
+  { label: "Coba kedai kedua", detail: "Kedai Kopi Pagi · F&B", ws: "ws-kopi-pagi", preset: "kedai-kopi-pagi", role: "OWNER", icon: Coffee, tag: "OWNER" },
 ];
 
 export function LoginCard() {
@@ -21,11 +21,13 @@ export function LoginCard() {
   useThemeScope();
   const [error, setError] = useState<string | null>(null);
 
-  async function enter(ws: string, role: Role) {
+  async function enter({ ws, preset, role }: Pick<(typeof QUICK)[number], "ws" | "preset" | "role">) {
     try {
-      await moveSession(role); // a session from an earlier visit follows the choice made here
+      // A session from an earlier visit follows the choice made here.
+      await moveSession(role);
+      await movePreset(preset);
     } catch (e) {
-      return setError(e instanceof Error ? e.message : "Peran gagal diganti.");
+      return setError(e instanceof Error ? e.message : "Sesi gagal diganti.");
     }
     actions.enterDemo(ws, role);
     router.push(role === "STAFF" ? "/dashboard/pos" : "/dashboard");
@@ -38,7 +40,7 @@ export function LoginCard() {
     if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Masukkan alamat email yang valid.");
     if (String(f.get("password") ?? "").length < 6) return setError("Kata sandi minimal 6 karakter.");
     setError(null);
-    void enter("ws-kopi-senja", "OWNER");
+    void enter(QUICK[0]);
   }
 
   return (
@@ -108,7 +110,7 @@ export function LoginCard() {
                 <li key={q.label}>
                   <button
                     type="button"
-                    onClick={() => enter(q.ws, q.role)}
+                    onClick={() => enter(q)}
                     className="flex w-full items-center gap-3 rounded-[12px] border border-[#26292a] bg-[var(--d-rail-2)] p-3 text-left transition-colors hover:border-[#3a3e40] hover:bg-[#1d2021]"
                   >
                     <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[#262829]">

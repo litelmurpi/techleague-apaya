@@ -13,7 +13,7 @@ import {
 import type { Database } from "@/db/types";
 import { approveDraft, listAudit, listDrafts } from "./approvals";
 import { hashPassword, login, verifyPassword } from "./auth";
-import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole, DEMO_TTL_MS } from "./demo";
+import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, DEMO_TTL_MS } from "./demo";
 import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { createHandlers } from "./handlers";
@@ -127,6 +127,46 @@ describe("demo sessions (AT-12)", () => {
     const fresh = await resetDemo(db, s.actor, NOW);
     expect(await listDrafts(db, fresh.actor)).toHaveLength(0);
     expect((await listAudit(db, fresh.actor)).items).toHaveLength(0);
+  });
+
+  it("AT-15: moving to the other coffee shop keeps the first one, for the same person in the same role", async () => {
+    const senja = await createDemoSession(db, "kedai-kopi-senja", NOW);
+    const pagi = await switchDemoPreset(db, senja.actor, "kedai-kopi-pagi", NOW);
+    expect(pagi.created).toBe(true);
+    expect(pagi.actor).toMatchObject({ role: "OWNER", userId: senja.actor.userId });
+    expect(pagi.actor.outletId).not.toBe(senja.actor.outletId);
+
+    const back = await switchDemoPreset(db, pagi.actor, "kedai-kopi-senja", NOW);
+    expect(back).toMatchObject({ created: false, actor: senja.actor });
+    const staff = await switchDemoRole(db, back.actor, "STAFF");
+    const staffPagi = await switchDemoPreset(db, staff.actor, "kedai-kopi-pagi", NOW);
+    expect(staffPagi).toMatchObject({ created: false, actor: { role: "STAFF", outletId: pagi.actor.outletId } });
+    expect((await resolveActor(db, requestWith(staffPagi.token), NOW)).role).toBe("STAFF");
+
+    // Another visitor never lands in this demo.
+    const other = await switchDemoPreset(db, (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor, "kedai-kopi-pagi", NOW);
+    expect(other.created).toBe(true);
+    expect(other.actor.outletId).not.toBe(pagi.actor.outletId);
+    expect(await status(switchDemoPreset(db, { ...senja.actor, isDemo: false }, "kedai-kopi-pagi", NOW))).toBe(403);
+  });
+
+  it("two clicks at once make one demo, and an expired one is replaced", async () => {
+    const senja = await createDemoSession(db, "kedai-kopi-senja", NOW);
+    const [a, b] = await Promise.all([1, 2].map(() => switchDemoPreset(db, senja.actor, "kedai-kopi-pagi", NOW)));
+    expect(a.actor.outletId).toBe(b.actor.outletId);
+    await db.update(workspaces).set({ expiresAt: new Date(NOW.getTime() - 1) }).where(eq(workspaces.id, a.actor.workspaceId));
+    expect((await switchDemoPreset(db, senja.actor, "kedai-kopi-pagi", NOW)).actor.outletId).not.toBe(a.actor.outletId);
+  });
+
+  it("resetting one coffee shop leaves the other of the same visitor as it was", async () => {
+    const senja = await createDemoSession(db, "kedai-kopi-senja", NOW);
+    const pagi = await switchDemoPreset(db, senja.actor, "kedai-kopi-pagi", NOW);
+    const fresh = await resetDemo(db, pagi.actor, NOW);
+    expect(fresh.actor.userId).toBe(senja.actor.userId);
+    expect(fresh.actor.outletId).not.toBe(pagi.actor.outletId);
+    expect((await resolveActor(db, requestWith(senja.token), NOW)).outletId).toBe(senja.actor.outletId);
+    expect(await switchDemoPreset(db, fresh.actor, "kedai-kopi-senja", NOW)).toMatchObject({ created: false, actor: senja.actor });
+    expect((await switchDemoPreset(db, senja.actor, "kedai-kopi-pagi", NOW)).actor.outletId).toBe(fresh.actor.outletId);
   });
 
   it("role switching is demo-only and stays inside the workspace", async () => {

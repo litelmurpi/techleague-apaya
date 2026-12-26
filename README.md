@@ -82,9 +82,10 @@ Tanpa pengaturan apa pun, data disimpan di memori dan hilang saat server dimatik
 2. Buka **Chat HQ** dan klik contoh **50 Paket Wisuda Rp18.000**.
 3. Pilih harga **Rp22.000**, lalu tinjau draf PO dan setujui.
 4. Buka **Audit Log** untuk melihat catatannya.
-5. Ganti peran ke **Staf** di sidebar untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
+5. Pilih **Kedai Kopi Pagi** di kiri atas untuk mencoba kedai kedua, lalu klik contoh **40 Americano Regular Rp18.000** di Chat HQ. Menu, resep, dan supplier-nya berbeda, tetapi mesin hitungnya sama.
+6. Ganti peran ke **Staf** di sidebar untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
 
-Semua data demo sintetis. Setiap sesi mendapat outlet sendiri, dan **Reset demo** mengembalikannya ke awal.
+Semua data demo sintetis. Setiap sesi mendapat outlet sendiri, dan data tiap kedai tersimpan terpisah. **Reset demo** mengembalikan kedai yang sedang dibuka ke awal.
 
 ### Pengaturan
 
@@ -134,11 +135,11 @@ Tes memakai PGlite dan model tiruan, jadi tidak butuh database atau API key. Di 
 
 ## Status saat ini
 
-Per 26 Desember 2026:
+Per 27 Desember 2026:
 
-- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, dan Audit Log.
+- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, Audit Log, dan dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi).
 - **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan.
-- **Belum ada:** pendaftaran akun, profil Kedai Kopi Pagi, dan membuat usaha sendiri. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
+- **Belum ada:** pendaftaran akun. Usaha buatan sendiri baru tersimpan di browser, belum di server. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
 - **Di luar cakupan lomba:** pembayaran, pengiriman PO langsung ke supplier, dan sambungan ke POS lain.
 
 Perkembangan terbaru ada di [status proyek](docs/PROJECT-STATUS.md).

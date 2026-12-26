@@ -4,7 +4,7 @@ import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
 import { inventoryItems, inventorySnapshots, outlets, promoPlans, users } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { quickPrompts, presetKedaiKopiSenja, presetTokoRitelKaryaLokal, type Card } from "@/lib/workspace-model";
+import { quickPrompts, presetKedaiKopiPagi, presetKedaiKopiSenja, presetTokoRitelKaryaLokal, type Card } from "@/lib/workspace-model";
 import { approveDraft, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { runHqChat, type HqChatReply } from "./hq-chat";
@@ -219,6 +219,20 @@ describe("Chat HQ on the server", () => {
     expect(card(await say(other, "Berapa margin Paket Wisuda?"), "margin")).toBeUndefined();
   });
 
+  it("AT-15: Kedai Kopi Pagi runs on the same engine, from the prompt to one approved PO", async () => {
+    const actor = await owner("kedai-kopi-pagi");
+    const reply = await say(actor, "Siapkan 40 Americano Regular harga Rp18.000, cek stok bahan dan buat poster.");
+    expect(card(reply, "margin")!.margin).toMatchObject({ passes: true, hppIdr: 4_630, marginPct: expect.closeTo(74.28, 2) });
+    const { lines, drafts } = card(reply, "stock")!.stock;
+    expect(lines.filter((l) => l.shortage > 0)).toMatchObject([{ name: "Biji Kopi", need: 720, stock: 300, shortage: 420 }]);
+    expect(drafts).toMatchObject([{ supplierName: "Grosir Biji Nusa", totalIdr: 160_000, status: "PENDING", items: [{ packs: 1, buyQty: 1_000, excess: 580 }] }]);
+
+    const [draft] = await listDrafts(db, actor, {}, NOW);
+    await approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW);
+    expect(await listPurchaseOrders(db, actor)).toMatchObject([{ totalIdr: 160_000 }]);
+    expect((await listAudit(db, actor)).items.map((a) => a.action)).toContain("PO_APPROVED");
+  });
+
   it("every example prompt gives the expected kind of answer on the server catalog", async () => {
     const senja = await owner();
     const kinds = async (actor: ActorScope, prompts: { id: string; prompt: string }[]) => {
@@ -235,6 +249,12 @@ describe("Chat HQ on the server", () => {
     expect(await kinds(await owner("toko-ritel-karya-lokal"), quickPrompts(presetTokoRitelKaryaLokal(0)))).toEqual({
       "AT-15": ["margin", "stock", "approval", "poster"],
       "AT-03b": ["pricing"],
+      "AT-13": ["guardrail"],
+    });
+    expect(await kinds(await owner("kedai-kopi-pagi"), quickPrompts(presetKedaiKopiPagi(0)))).toEqual({
+      "AT-15": ["margin", "stock", "approval", "poster"],
+      "AT-03": ["pricing"],
+      "AT-01": ["margin", "stock", "poster"],
       "AT-13": ["guardrail"],
     });
     // "latte" fits several menus on the server, so HQ asks instead of picking one.

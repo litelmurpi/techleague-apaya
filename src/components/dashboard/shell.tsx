@@ -34,7 +34,7 @@ import {
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
-import { resetDemoSession } from "@/lib/demo-reset";
+import { resetDemoSession, switchBusiness } from "@/lib/demo-reset";
 import { refreshServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { refreshBadges, useInboxNews, useOpenTasks } from "@/lib/badges";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
@@ -193,8 +193,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                     key={w.id}
                     type="button"
                     onClick={() => {
-                      actions.setActive(w.id);
                       setSwitcher(false);
+                      if (w.id !== ws.id) void switchBusiness(w);
                     }}
                     aria-current={w.id === ws.id}
                     className={cx("flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13.5px] hover:bg-[#222526]", w.id === ws.id && "bg-[#222526]")}
@@ -374,7 +374,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster dan usaha buatan sendiri, juga kembali ke data awal.
+            Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log {ws.name} di server dihapus dan diganti data contoh baru. Usaha contoh lain di server tidak berubah. Simulasi di browser ini, termasuk chat, poster dan usaha buatan sendiri, juga kembali ke data awal.
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">

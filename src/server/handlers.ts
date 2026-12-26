@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
 import { eq } from "drizzle-orm";
-import { isPresetKey } from "@/db/presets";
+import { isPresetKey, type PresetKey } from "@/db/presets";
 import { getDb } from "@/db";
 import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
@@ -9,7 +9,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
-import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
@@ -27,6 +27,11 @@ type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
 
 /** List envelope from docs/api. Lists are short enough to return whole, so there is no next page yet. */
 const page = <T,>(items: T[]) => ({ items, nextCursor: null });
+
+function requirePreset(value: unknown): PresetKey {
+  if (isPresetKey(value)) return value;
+  throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
+}
 
 /** Public shape of "who am I". STAFF never receives margin or spending policy. */
 async function describeSession(db: Database, actor: ActorScope) {
@@ -102,11 +107,13 @@ export function createHandlers(
 
     demoCreate: route({ write: true }, async ({ request, db, rid }) => {
       const body = await readJson(request);
-      const presetKey = body.presetKey ?? "kedai-kopi-senja";
-      if (!isPresetKey(presetKey)) {
-        throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
-      }
-      return withDemo(db, await createDemoSession(db, presetKey), rid);
+      return withDemo(db, await createDemoSession(db, requirePreset(body.presetKey ?? "kedai-kopi-senja")), rid);
+    }),
+
+    demoPreset: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { presetKey } = await readJson(request);
+      const { created, ...issued } = await switchDemoPreset(db, actor, requirePreset(presetKey));
+      return (created ? withDemo : withSession)(db, issued, rid);
     }),
 
     demoReset: authed({ write: true }, async ({ db, rid, actor }) => withDemo(db, await resetDemo(db, actor), rid)),
