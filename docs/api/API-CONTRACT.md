@@ -448,7 +448,7 @@ Not built: steps appear after the run, not during it, because the runtime sends 
 
 ### 2.22. Implemented by Sandy (27 Des 2026): Kedai Kopi Pagi and moving between the example businesses
 
-Status: **Local ready** on branch `feat/kedai-kopi-pagi` (stacked on §2.21), not reviewed. Code: `src/db/presets.ts`, `src/server/demo-history.ts`, `src/server/demo.ts`, `src/lib/demo-reset.ts`, `src/lib/session-role.ts`. No migration.
+Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/pull/28)) on branch `feat/kedai-kopi-pagi` (stacked on §2.21). Code: `src/db/presets.ts`, `src/server/demo-history.ts`, `src/server/demo.ts`, `src/lib/demo-reset.ts`, `src/lib/session-role.ts`. No migration.
 
 - **Preset `kedai-kopi-pagi`** is preset B of PRD §8 (AT-15): own menu (7 items), recipes, stock, suppliers and five synthetic weeks of sales, with weekdays as the busy days. All data is fictional. 40 Americano Regular at Rp18.000: HPP Rp4.630, margin 74,28%, 420 g of beans short, one draft of Rp160.000. The retail preset stays as regression (AT-15R).
 - **`POST /api/demo/preset`** `{presetKey}`: returns the `Session` and a new cookie. The first visit creates that demo for the same two users; later visits find it again, so the business the visitor leaves keeps its plans, sales and orders. 400 for an unknown preset, 401 without a session, 403 outside a demo. Two clicks at once make one demo. Each demo has its own 24 hours.
