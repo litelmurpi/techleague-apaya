@@ -428,7 +428,7 @@ The Chat HQ page uses it since §2.21.
 
 ### 2.21. Implemented by Sandy (26 Des 2026): the Chat HQ page on `/api/chat`
 
-Status: **Local** on branch `feat/chat-page-ai` (stacked on §2.20, with Wasima's `feat/frontend-integration` at `02e29f9` merged in). Code: `src/server/ai-history.ts`, `src/lib/ai-chat-view.ts`, `src/lib/chat-client.ts`, `chat-workspace.tsx`. No migration.
+Status: **In review** ([PR #26](https://github.com/litelmurpi/techleague-apaya/pull/26)) on branch `feat/chat-page-ai` (stacked on §2.20, with Wasima's `feat/frontend-integration` at `02e29f9` merged in). Code: `src/server/ai-history.ts`, `src/lib/ai-chat-view.ts`, `src/lib/chat-client.ts`, `chat-workspace.tsx`. No migration.
 
 - **Which chat answers:** the server decides. `GET /api/plans/chat` now also returns `ai: boolean`: true when the session is a demo and the models of the role are configured. Then a message goes to `POST /api/chat`, otherwise to the rules as before. There is no `NEXT_PUBLIC_CHAT_API` flag.
 - **When the AI does not answer** (a failed run, or the hourly limit), nothing is stored and the owner can press "Jawab tanpa AI", which sends the same message to the rules. Such replies are labelled "Berbasis aturan, tanpa AI". A 503 `AI_UNAVAILABLE` goes to the rules at once.
