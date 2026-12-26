@@ -569,7 +569,7 @@
         "tags": [
           "Session"
         ],
-        "description": "Demo workspaces only (403 otherwise). Moves the session to the visitor's demo of another preset, in the same role (AT-15). The first visit creates it; the demo they leave keeps its data. Added by Sandy on 27 Des 2026.",
+        "description": "Demo workspaces only (403 otherwise). Moves the session to the visitor's demo of another preset, in the same role (AT-15). The first visit creates it; the demo they leave keeps its data. Added by Sandy on 27 Des 2026. `custom` returns to the business the visitor made (404 when there is none).",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",
@@ -607,6 +607,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
           }
         },
         "requestBody": {
@@ -621,7 +624,8 @@
                     "enum": [
                       "kedai-kopi-senja",
                       "kedai-kopi-pagi",
-                      "toko-ritel-karya-lokal"
+                      "toko-ritel-karya-lokal",
+                      "custom"
                     ]
                   }
                 },
@@ -632,6 +636,101 @@
             }
           }
         }
+      }
+    },
+    "/api/demo/business": {
+      "post": {
+        "operationId": "create_own_business",
+        "summary": "Create own business",
+        "tags": [
+          "Session"
+        ],
+        "description": "Makes the visitor's own empty business and moves the session to it as OWNER. Starts a demo session when there is none. One per visitor (409 BUSINESS_EXISTS), for 24 hours. 403 for STAFF and outside a demo. Added by Sandy on 27 Des 2026.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 60
+                  },
+                  "businessType": {
+                    "type": "string",
+                    "enum": [
+                      "FNB",
+                      "RETAIL",
+                      "BAKERY",
+                      "OTHER"
+                    ]
+                  },
+                  "marginMinPct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 99.99
+                  },
+                  "spendingLimitIdr": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "null = no limit"
+                  }
+                },
+                "required": [
+                  "name",
+                  "businessType",
+                  "marginMinPct",
+                  "spendingLimitIdr"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/api/catalog": {
@@ -6173,6 +6272,35 @@
           },
           "demo": {
             "type": "boolean"
+          },
+          "ownBusiness": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The business this visitor made, also while they look at another one.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "businessType": {
+                "type": "string",
+                "enum": [
+                  "FNB",
+                  "RETAIL",
+                  "BAKERY",
+                  "OTHER"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "businessType"
+            ]
           }
         },
         "required": [
@@ -6181,7 +6309,8 @@
           "workspaceId",
           "outlets",
           "activeOutlet",
-          "demo"
+          "demo",
+          "ownBusiness"
         ]
       },
       "RecipeComponent": {

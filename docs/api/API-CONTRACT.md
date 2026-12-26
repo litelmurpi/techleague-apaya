@@ -107,7 +107,8 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 |---|---|
 | `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default), `kedai-kopi-pagi` or `toko-ritel-karya-lokal`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
 | `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched, and so is the visitor's demo of another preset (§2.22). |
-| `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). |
+| `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). `custom` is the business they made (§2.23). |
+| `POST /api/demo/business` | Demo, or no session yet. Makes the visitor's own empty business and moves the session to it (§2.23). |
 | `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
@@ -456,7 +457,20 @@ Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/p
 - **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
 - **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
 
-Not built: a business the visitor makes ("Buat usaha sendiri") still exists only in the browser.
+A business the visitor makes is in §2.23.
+
+### 2.23. Implemented by Sandy (27 Des 2026): "Buat usaha sendiri" on the server
+
+Status: **Local ready** on branch `feat/own-business` (stacked on §2.22), not reviewed. Code: `src/server/demo.ts`, `src/server/business-data.ts` (`readNewBusiness`), `src/lib/session-role.ts`, `src/lib/demo-reset.ts`, `src/lib/workspace-store.tsx`. No migration: it is a demo workspace with `preset_key = 'custom'`. Before, this business existed only in the browser and was lost on a reload.
+
+- **`POST /api/demo/business`** `{name, businessType, marginMinPct, spendingLimitIdr}`: all required, only `spendingLimitIdr` may be null (no limit); same rules as `/api/policy`, name 3 to 60 characters. Returns the `Session` and a new cookie, as OWNER. 400 `INVALID_INPUT` with `fieldErrors`, 403 for STAFF and outside a demo, 409 `BUSINESS_EXISTS` when the visitor has one.
+- **With a demo session** the same two users own it, so the example shops stay. **Without a session** it starts one.
+- **It starts empty:** no menu, stock, suppliers, sales or synthetic history. The owner fills it with the routes of Data Usaha (§2.8). POS, Chat HQ, `/api/chat`, Persetujuan, Evaluasi, Otomasi, reports, tasks and the audit log then work on it like on every other outlet.
+- **One per visitor, for 24 hours** like every demo. **Reset** on it deletes it and returns to the visitor's Kedai Kopi Senja (a new one if there is none), after which a new business can be made. Reset on another shop leaves it alone.
+- **`GET /api/session`** gains `ownBusiness: {id, name, businessType} | null`, also while the visitor looks at another shop. The browser builds the list in the sidebar from it, so a reload keeps the business. `POST /api/demo/preset` accepts `custom` to return to it; 404 when there is none.
+- **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
+
+Open: PRD §4 also lists the outlet name. `outlets.name` is the business name on the till, the poster and in the AI context, so the business has one outlet, shown as "Outlet utama". A separate outlet name needs a schema change.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
