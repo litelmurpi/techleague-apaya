@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, Store, UserRound, type LucideIcon } from "lucide-react";
+import { moveSession } from "@/lib/session-role";
 import type { Role } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";
 import { Btn, Field, inputCls } from "./ui";
@@ -20,9 +21,14 @@ export function LoginCard() {
   useThemeScope();
   const [error, setError] = useState<string | null>(null);
 
-  function enter(ws: string, role: Role) {
+  async function enter(ws: string, role: Role) {
+    try {
+      await moveSession(role); // a session from an earlier visit follows the choice made here
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : "Peran gagal diganti.");
+    }
     actions.enterDemo(ws, role);
-    router.push("/dashboard");
+    router.push(role === "STAFF" ? "/dashboard/pos" : "/dashboard");
   }
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -32,7 +38,7 @@ export function LoginCard() {
     if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Masukkan alamat email yang valid.");
     if (String(f.get("password") ?? "").length < 6) return setError("Kata sandi minimal 6 karakter.");
     setError(null);
-    enter("ws-kopi-senja", "OWNER");
+    void enter("ws-kopi-senja", "OWNER");
   }
 
   return (
