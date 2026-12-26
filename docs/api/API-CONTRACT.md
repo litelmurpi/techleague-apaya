@@ -362,7 +362,7 @@ Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/p
 - **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The id counts per outlet and user.
 - **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Whether the price still holds against current costs is for the runtime to calculate.
 - **`finishRun(scope, run, reply, pendingPlan?)`:** stores the status, events, trace, refs, the reply and the open question together, or nothing. Call it before the client gets `run.finished`. It throws when the run already ended or its lease is over, and the first result stays. When it throws on a database error, the run is still `RUNNING` and may be finished again.
-- **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10; the runtime does not fill them yet.
+- **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10.
 - **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is `NOT_FOUND` or null, like one that does not exist.
 - **Lost server:** a run still `RUNNING` after its lease of two minutes ends as `FAILED` the next time somebody asks for it, with a reply in the thread and events to replay. It is not run again; the user sends a new message.
 - **Quota:** 15 runs in any 60 minutes, per user. A demo also counts per network address, because "Reset demo" makes a new user: pass `buckets: runBuckets(actor, request)` in the input. Without `buckets` only the user counts. The limit is fixed here, so `limit` and `windowMs` of the caller are not used. The address is kept only as a keyed hash; the table hangs on no outlet, so a reset does not clear it.
@@ -370,7 +370,7 @@ Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/p
 Proposed, needs Ilyas: `buckets` in `BeginRunInput`.
 Proposed, needs the team: visitors behind one address (a shared Wi-Fi) share the 15 runs of a demo, as PRD §7 says "per sesi/IP".
 
-Not built: `finishRun` does not store a promo plan or PO drafts, so a draft of the chat AI does not reach Persetujuan yet. That joins the same transaction once `replaces` and the moment a choice is stale are agreed ([PR #18](https://github.com/litelmurpi/techleague-apaya/pull/18#issuecomment-8065659433)).
+Storing the promo plan and PO drafts of a run: §2.19.
 
 ### 2.17. Implemented by Sandy (26 Des 2026): cleanup of expired demos
 
@@ -392,6 +392,20 @@ Status: **In review** ([PR #23](https://github.com/litelmurpi/techleague-apaya/p
 Proposed, needs Azfa: staff see the PO number and quantities, but not the supplier.
 
 Not built: closing an order that will never be complete. It stays in the list.
+
+### 2.19. Implemented by Sandy (26 Des 2026): the plan and PO drafts of an AI run
+
+Status: **Local** on branch `feat/chat-plan-storage` (stacked on `feat/receive-purchase-order`). Code: `src/server/agent-runs.ts`, `storeChatPlan` in `src/server/plans.ts`. No migration, and no public HTTP behaviour changed: `/api/chat` does not use this store yet.
+
+- **`getOpenPlan(actor, offerId)`** of `createRunStore(db)`: the newest plan of a menu the owner can still decide on, as `{planId, version, targetQty, priceIdr}`, or null. Pass it as `getOpenPlan` of the chat handlers in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21). Null for staff.
+- **`finishRun(scope, run, reply, pendingPlan?, plan?)`:** with `plan = {offerId, targetQty, priceIdr, budgetIdr, replaces}` a `COMPLETED` run of an owner also stores the promo plan and one PO draft per supplier, in the transaction that stores the reply and the run. The drafts wait in Persetujuan; nothing is approved.
+- **Calculated again:** margin, stock and totals come from the data of that moment, not from the snapshot the model worked on. A price below margin or an inactive menu is 409 `STALE_ACTION` or `OFFER_INACTIVE`. Over the budget or the spending limit the draft is stored as `BLOCKED`, like any other plan.
+- **Replacing:** `replaces` must be the plan that is open now, or null when none is, otherwise 409 `PLAN_CHANGED`. Only that plan is superseded, with its undecided drafts. The rule-based Chat HQ uses the same function.
+- **After a refusal** nothing is stored, `run` and `reply` are as the caller made them, and the run is still `RUNNING`, so the runtime can store its failure.
+- **What the client sees:** after the commit `run` and `reply` hold what was stored: one `PO_DRAFT` card per supplier with the id, version and total of the row, the figures of the `pricing` and `stock` cards, the plan id of the poster, `resultRefs` and the reply text. Send `run.events` only after `finishRun` returns. A replay and a reload give the same.
+
+Needs Ilyas (asked in the [review of PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21#pullrequestreview-6513964887)): pass `plan` for a completed promo run.
+Not built: the poster is kept in the card only, there is no `promo_artifacts` row for it.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

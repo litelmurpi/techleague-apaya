@@ -3,6 +3,10 @@ import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
+import { formatRupiah } from "@/lib/umkm-engine";
+import type { OpenPlan } from "@/lib/workspace-model";
+import { ApiError } from "./errors";
+import { findOpenPlan, storeChatPlan, type ChatPlan, type PlanOutcome } from "./plans";
 import { takeQuota, userBucket } from "./rate-limit";
 import type { Role } from "./session";
 import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
@@ -119,6 +123,71 @@ async function openQuestion(tx: Tx, scope: RunScope, conversationId: string): Pr
   return run?.status === "AWAITING_INPUT" ? (run.pending as PendingPlan | null) : null;
 }
 
+const stalePlan = () => new ApiError(409, "STALE_ACTION", "Data usaha berubah selama rencana ini dihitung. Kirim ulang tujuan promonya.");
+
+type StoredPlan = Extract<PlanOutcome, { status: "CREATED" }>;
+
+/** What the owner reads about a stored plan: only figures that are in the database. */
+function describePlan(plan: ChatPlan, stored: StoredPlan, hasPoster: boolean): string {
+  const { drafts } = stored.stock;
+  const held = drafts.filter((d) => d.status === "BLOCKED");
+  const waiting = drafts.filter((d) => d.status === "PENDING");
+  return [
+    `Rencana v${stored.version} tersimpan: ${plan.targetQty} ${stored.offerName} seharga ${formatRupiah(plan.priceIdr)}, lolos margin.`,
+    drafts.length === 0 && "Stok bahan cukup, jadi tidak ada draf PO.",
+    waiting.length > 0 && `${waiting.length} draf PO senilai ${formatRupiah(waiting.reduce((sum, d) => sum + d.totalIdr, 0))} menunggu persetujuan owner di halaman Persetujuan.`,
+    held.length > 0 && `${held.length} draf PO tertahan: ${[...new Set(held.flatMap((d) => d.blockReasons))].join(" ")}`,
+    hasPoster && "Poster promo siap ditinjau.",
+  ].filter(Boolean).join(" ");
+}
+
+/**
+ * The result with the plan as it was stored. The runtime calculated on a snapshot from before the model ran, with ids
+ * of its own, so the cards, the refs and the text get the ids and figures of the rows the owner will approve.
+ */
+function withStoredPlan(run: StoredRun, reply: StoredMessage, plan: ChatPlan, stored: StoredPlan): { run: StoredRun; reply: StoredMessage } {
+  const planRef = { entityType: "promo_plan", id: stored.planId };
+  const drafts = stored.stock.drafts.map((d, i): StoredRun["cards"][number] => ({
+    cardId: randomUUID(),
+    kind: "PO_DRAFT",
+    typedPayload: {
+      status: d.status === "BLOCKED" ? "blocked" : "ok",
+      draftId: stored.draftIds[i],
+      version: stored.version,
+      draftStatus: d.status === "BLOCKED" ? "BLOCKED" : "PENDING_OWNER_APPROVAL",
+      poApproved: false,
+      supplierName: d.supplierName,
+      totalIdr: d.totalIdr,
+      expiresAt: stored.expiresAt.toISOString(),
+      sourceRef: { kind: "PROMO_PLAN", planId: stored.planId, planVersion: stored.version },
+      items: d.items,
+      blockReasons: d.blockReasons,
+    },
+    sourceRefs: [{ entityType: "po_draft", id: stored.draftIds[i] }],
+  }));
+  const kept = run.cards.flatMap((c) => {
+    if (c.kind === "PO_DRAFT") return [];
+    if (c.kind === "pricing") return [{ ...c, typedPayload: { offerId: plan.offerId, targetQty: plan.targetQty, ...stored.margin } }];
+    if (c.kind === "stock") return [{ ...c, typedPayload: { status: stored.stock.drafts.some((d) => d.status === "BLOCKED") ? "blocked" : "ok", ...stored.stock, simulationOnly: true } }];
+    if (c.kind !== "PROMO_POSTER") return [c];
+    return [{ ...c, typedPayload: { ...c.typedPayload, planId: stored.planId, planVersion: stored.version }, sourceRefs: c.sourceRefs.map((r) => (r.entityType === "promo_plan" ? { ...r, id: stored.planId } : r)) }];
+  });
+  const poster = kept.filter((c) => c.kind === "PROMO_POSTER");
+  const cards = [...kept.filter((c) => c.kind !== "PROMO_POSTER"), ...drafts, ...poster];
+  const resultRefs = [...new Map([planRef, ...cards.flatMap((c) => c.sourceRefs)].map((r) => [`${r.entityType}:${r.id}`, r])).values()];
+  const text = describePlan(plan, stored, poster.length > 0);
+  const events = run.events
+    .filter((e) => e.type !== "card.upsert")
+    .flatMap((e): ChatEvent[] => {
+      if (e.type === "run.finished") return [{ ...e, resultRefs }];
+      if (e.type !== "message.delta") return [e];
+      const { runId, seq, createdAt } = e;
+      return [...cards.map((c): ChatEvent => ({ type: "card.upsert", ...c, runId, seq, createdAt })), { ...e, textDelta: text }];
+    })
+    .map((e, seq) => ({ ...e, seq }));
+  return { run: { ...run, cards, resultRefs, events }, reply: { ...reply, text, cards, resultRefs } };
+}
+
 /** The `ChatStore` of `/api/chat` on the database. */
 export function createRunStore(db: Database) {
   return {
@@ -203,37 +272,62 @@ export function createRunStore(db: Database) {
       });
     },
 
+    /** The plan of a menu the owner can still decide on, for `getOpenPlan` of the chat handlers. Owners only: it carries a price. */
+    async getOpenPlan(scope: { outletId: string; role: Role }, offerId: string): Promise<OpenPlan | null> {
+      return scope.role === "OWNER" && isUuid(offerId) ? findOpenPlan(db, scope.outletId, offerId) : null;
+    },
+
     /**
      * Stores the result of a run with its reply and the price question it ends on, all or nothing. Call it before the
-     * client gets `run.finished`. A run that already ended, also one that ran out of time, is refused and keeps its result.
-     * It does not store a plan or drafts yet: that joins this transaction once the rules for `replaces` are agreed.
+     * client gets any card, text or `run.finished`. A run that already ended, also one that ran out of time, is refused
+     * and keeps its result.
+     *
+     * With `plan` it also stores that promo plan and its PO drafts, calculated again from the data of this moment. The
+     * drafts wait for the owner in Persetujuan. Then `run` and `reply` are filled with what was stored, so send
+     * `run.events` only after this returns. It throws 409 when another plan is open than the one the owner chose to
+     * replace (PLAN_CHANGED), or when the plan no longer holds (STALE_ACTION); the run is still RUNNING after that.
      */
-    async finishRun(scope: RunScope, run: StoredRun, reply: StoredMessage | null, pendingPlan?: PendingPlan): Promise<void> {
+    async finishRun(scope: RunScope, run: StoredRun, reply: StoredMessage | null, pendingPlan?: PendingPlan, plan?: ChatPlan | null): Promise<void> {
       if (run.status === "RUNNING" || !run.finishedAt) throw new Error("A finished run needs a status and an end time.");
+      if (plan && (run.status !== "COMPLETED" || !reply)) throw new Error("Only a completed run with a reply stores a plan.");
       const finishedAt = new Date(run.finishedAt);
-      await db.transaction(async (tx) => {
+      const result = await db.transaction(async (tx) => {
         await lockOutlet(tx, scope);
         const [current] = await tx.select().from(agentRuns).where(ownRun(scope, run.runId));
         if (!current || current.status !== "RUNNING" || current.leaseUntil <= finishedAt) throw new Error("Run scope or state denied.");
-        if (reply) {
-          const { id, agent, text, status, cards, resultRefs } = reply;
-          await tx.insert(chatMessages).values({ id, conversationId: current.conversationId, runId: current.id, agent, text, status, contentJson: { cards, resultRefs }, createdAt: new Date(reply.createdAt) });
+        let shown = { run, reply };
+        let promoPlanId: string | null = null;
+        if (plan && reply) {
+          const actor = { userId: scope.actorId, outletId: scope.outletId, role: scope.actorRole };
+          if (!isUuid(plan.offerId)) throw stalePlan();
+          const stored = await storeChatPlan(tx, actor, plan, "Chat AI", finishedAt);
+          if (stored.status !== "CREATED") throw stalePlan();
+          promoPlanId = stored.planId;
+          shown = withStoredPlan(run, reply, plan, stored);
+        }
+        if (shown.reply) {
+          const { id, agent, text, status, cards, resultRefs, createdAt } = shown.reply;
+          await tx.insert(chatMessages).values({ id, conversationId: current.conversationId, runId: current.id, agent, text, status, contentJson: { cards, resultRefs }, createdAt: new Date(createdAt) });
         }
         await tx
           .update(agentRuns)
           .set({
             status: run.status,
             finishedAt,
-            eventsJson: run.events,
+            promoPlanId,
+            eventsJson: shown.run.events,
             traceJson: run.trace,
-            resultRefsJson: run.resultRefs,
+            resultRefsJson: shown.run.resultRefs,
             pendingJson: run.status === "AWAITING_INPUT" ? (pendingPlan ?? null) : null,
             modelId: run.trace[0]?.modelId ?? null,
             stepCount: run.trace.length,
             latencyMs: finishedAt.getTime() - current.createdAt.getTime(),
           })
           .where(eq(agentRuns.id, current.id));
+        return shown;
       });
+      Object.assign(run, result.run); // only now: a refused result must stay as the caller made it
+      if (reply) Object.assign(reply, result.reply);
     },
   };
 }

@@ -1,12 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { agentRuns, chatConversations, chatMessages, memberships, rateLimits, users } from "@/db/schema";
+import { agentRuns, auditEvents, catalogOffers, chatConversations, chatMessages, inventoryItems, memberships, poDrafts, promoPlans, rateLimits, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { StoredMessage, StoredRun } from "@/lib/ai/chat-service";
 import { createRunStore, RUN_LEASE_MS, type BeginRunInput, type PendingPlan, type RunScope } from "./agent-runs";
+import { approveDraft, listDrafts } from "./approvals";
 import { listChat } from "./chat-history";
 import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole } from "./demo";
+import type { ChatPlan } from "./plans";
 import { RUN_LIMIT, RUN_WINDOW_MS, runBuckets } from "./rate-limit";
 import type { ActorScope } from "./session";
 
@@ -191,6 +193,151 @@ describe("picking a price", () => {
     await store.finishRun(scopeOf(actor), ended(run, "FAILED"), replyTo(run, { status: "FAILED" }), PLAN);
     expect(await getRun(actor, run.runId, NOW)).toMatchObject({ status: "FAILED", pendingAction: null });
     expect(await tryBegin(actor, "p", "Pilih", { conversationId: run.conversationId, selection: pick })).toEqual({ status: "STALE_ACTION" });
+  });
+});
+
+describe("storing the plan of a run", () => {
+  const wisuda = async (actor: ActorScope) =>
+    (await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.name, "Paket Wisuda"))))[0].id;
+  const plansOf = (actor: ActorScope) => db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId)).orderBy(promoPlans.version);
+  /** A finished promo run as the runtime gives it: figures of an older snapshot, and ids that exist only in memory. */
+  async function result(actor: ActorScope, id: string) {
+    const { run } = await begin(actor, id, "Promo 50 Paket Wisuda harga 22000");
+    const stamp = { runId: run.runId, createdAt: NOW.toISOString() };
+    const old = [{ entityType: "po_draft", id: "po_memory" }, { entityType: "promo_plan", id: "plan-memory" }];
+    const cards: StoredRun["cards"] = [
+      { cardId: "a", kind: "pricing", typedPayload: { hppIdr: 1 }, sourceRefs: [] },
+      { cardId: "b", kind: "stock", typedPayload: { totalIdr: 1 }, sourceRefs: [] },
+      { cardId: "c", kind: "PO_DRAFT", typedPayload: { draftId: "po_memory", totalIdr: 1 }, sourceRefs: [old[0]] },
+      { cardId: "d", kind: "PROMO_POSTER", typedPayload: { posterId: "p", planId: "plan-memory", planVersion: 2 }, sourceRefs: [old[1]] },
+    ];
+    const reply = replyTo(run, { status: "COMPLETED", text: "Estimasi Rp1", cards, resultRefs: old });
+    const events: StoredRun["events"] = [
+      { type: "run.started", conversationId: run.conversationId, status: "RUNNING", ...stamp, seq: 0 },
+      ...cards.map((c, i) => ({ type: "card.upsert" as const, ...c, ...stamp, seq: i + 1 })),
+      { type: "message.delta", messageId: reply.id, agent: "HQ", textDelta: reply.text, ...stamp, seq: 5 },
+      { type: "run.finished", status: "COMPLETED", messageId: reply.id, resultRefs: old, ...stamp, seq: 6 },
+    ];
+    return { run: ended(run, "COMPLETED", { cards, resultRefs: old, events }), reply };
+  }
+  const plan = (offerId: string, more: Partial<ChatPlan> = {}): ChatPlan => ({ offerId, targetQty: 50, priceIdr: 22_000, budgetIdr: null, replaces: null, ...more });
+  const finish = (actor: ActorScope, r: Awaited<ReturnType<typeof result>>, p: ChatPlan) => store.finishRun(scopeOf(actor), r.run, r.reply, undefined, p);
+
+  it("stores plan, drafts and reply together, and shows the ids and figures of those rows", async () => {
+    const actor = await owner();
+    const r = await result(actor, "1");
+    await finish(actor, r, plan(await wisuda(actor)));
+    const [stored] = await plansOf(actor);
+    const [draft, ...none] = await listDrafts(db, actor, {}, NOW);
+    expect(none).toEqual([]);
+    expect(stored).toMatchObject({ version: 1, status: "DRAFT", targetQty: 50, proposedPriceIdr: 22_000 });
+    expect(draft).toMatchObject({ status: "PENDING", totalIdr: 240_000 });
+    expect((await runsOf(actor))[0]).toMatchObject({ status: "COMPLETED", promoPlanId: stored.id });
+
+    expect(r.run.cards.map((c) => c.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
+    expect(r.run.cards.map((c) => c.typedPayload)).toMatchObject([
+      { hppIdr: 12_500, priceIdr: 22_000, passes: true },
+      { status: "ok", totalIdr: 240_000, simulationOnly: true },
+      { draftId: draft.id, version: 1, totalIdr: 240_000, poApproved: false, sourceRef: { planId: stored.id, planVersion: 1 } },
+      { posterId: "p", planId: stored.id, planVersion: 1 },
+    ]);
+    expect(r.reply.text).toBe("Rencana v1 tersimpan: 50 Paket Wisuda seharga Rp22.000, lolos margin. 1 draf PO senilai Rp240.000 menunggu persetujuan owner di halaman Persetujuan. Poster promo siap ditinjau.");
+    expect(r.run.events.map((e) => e.seq)).toEqual(r.run.events.map((_, i) => i));
+    expect(JSON.stringify(r)).not.toMatch(/memory|Rp1"/);
+    // What the client gets now is what a replay, a reload and the thread give later.
+    expect((await begin(actor, "1", "Promo 50 Paket Wisuda harga 22000")).run).toEqual(r.run);
+    expect((await store.getConversation(scopeOf(actor), r.run.conversationId))!.messages.at(-1)).toEqual(r.reply);
+
+    const audit = await db.select().from(auditEvents).where(and(eq(auditEvents.outletId, actor.outletId), eq(auditEvents.action, "PLAN_CREATED")));
+    expect(audit).toMatchObject([{ entityId: stored.id, actorId: actor.userId, payloadJson: { source: "Chat AI", drafts: 1 } }]);
+    await expect(finish(actor, r, plan(stored.offerId!))).rejects.toThrow(); // a repeat stores nothing
+    expect(await plansOf(actor)).toHaveLength(1);
+  });
+
+  it("replaces only the open plan the owner chose, and stores nothing when another one is open", async () => {
+    const actor = await owner();
+    const offerId = await wisuda(actor);
+    expect(await store.getOpenPlan(actor, offerId)).toBeNull();
+    await finish(actor, await result(actor, "1"), plan(offerId));
+    const open = await store.getOpenPlan(actor, offerId);
+    expect(open).toMatchObject({ version: 1, targetQty: 50, priceIdr: 22_000 });
+
+    for (const replaces of [null, { ...open!, version: 9 }, { planId: crypto.randomUUID(), version: 1 }]) {
+      const r = await result(actor, `x-${JSON.stringify(replaces)}`.slice(0, 40));
+      const before = structuredClone(r);
+      await expect(finish(actor, r, plan(offerId, { targetQty: 40, replaces }))).rejects.toMatchObject({ status: 409, code: "PLAN_CHANGED" });
+      expect(r).toEqual(before); // so the runtime can still store its failure
+      expect(await getRun(actor, r.run.runId, NOW)).toMatchObject({ status: "RUNNING" });
+      await store.finishRun(scopeOf(actor), ended(r.run, "FAILED", { cards: [], events: [] }), replyTo(r.run, { status: "FAILED" }));
+    }
+    expect(await plansOf(actor)).toHaveLength(1);
+
+    await finish(actor, await result(actor, "2"), plan(offerId, { targetQty: 40, replaces: open }));
+    expect((await plansOf(actor)).map((p) => [p.version, p.status])).toEqual([[1, "SUPERSEDED"], [2, "DRAFT"]]);
+    const drafts = await db.select().from(poDrafts).where(eq(poDrafts.outletId, actor.outletId));
+    expect(drafts.map((d) => d.status).sort()).toEqual(["PENDING", "SUPERSEDED"]);
+
+    const pending = drafts.find((d) => d.status === "PENDING")!;
+    await approveDraft(db, actor, pending.id, { idempotencyKey: "approve-1", version: pending.planVersion }, NOW);
+    expect(await store.getOpenPlan(actor, offerId)).toBeNull(); // an ordered plan is not open
+    await finish(actor, await result(actor, "3"), plan(offerId));
+    expect((await plansOf(actor)).map((p) => [p.version, p.status])).toEqual([[1, "SUPERSEDED"], [2, "EXECUTED"], [3, "DRAFT"]]);
+  });
+
+  it("calculates again: a plan that no longer holds is refused, a budget holds the draft", async () => {
+    const actor = await owner();
+    const offerId = await wisuda(actor);
+    const oat = and(eq(inventoryItems.outletId, actor.outletId), eq(inventoryItems.name, "Susu Oat"));
+    const [{ unitCostIdr }] = await db.select().from(inventoryItems).where(oat);
+    await db.update(inventoryItems).set({ unitCostIdr: "900" }).where(oat);
+    await expect(finish(actor, await result(actor, "1"), plan(offerId))).rejects.toMatchObject({ status: 409, code: "STALE_ACTION" });
+    await db.update(inventoryItems).set({ unitCostIdr }).where(oat);
+    await db.update(catalogOffers).set({ isActive: false }).where(eq(catalogOffers.id, offerId));
+    await expect(finish(actor, await result(actor, "2"), plan(offerId))).rejects.toMatchObject({ status: 409 });
+    await db.update(catalogOffers).set({ isActive: true }).where(eq(catalogOffers.id, offerId));
+    expect(await plansOf(actor)).toEqual([]);
+
+    const r = await result(actor, "3");
+    await finish(actor, r, plan(offerId, { budgetIdr: 100_000 }));
+    expect(await listDrafts(db, actor, {}, NOW)).toMatchObject([{ status: "BLOCKED" }]);
+    expect(r.run.cards[2].typedPayload).toMatchObject({ status: "blocked", draftStatus: "BLOCKED" });
+    expect(r.reply.text).toContain("1 draf PO tertahan: Total belanja Rp240.000 melebihi batas Rp100.000.");
+  });
+
+  it("stores no draft when the stock is enough", async () => {
+    const actor = await owner();
+    const r = await result(actor, "1");
+    await finish(actor, r, plan(await wisuda(actor), { targetQty: 1 }));
+    expect(await plansOf(actor)).toMatchObject([{ status: "READY" }]);
+    expect(await listDrafts(db, actor, {}, NOW)).toEqual([]);
+    expect(r.run.cards.map((c) => c.kind)).toEqual(["pricing", "stock", "PROMO_POSTER"]);
+    expect(r.reply.text).toContain("tidak ada draf PO");
+  });
+
+  it("stores no plan when the reply cannot be stored", async () => {
+    const actor = await owner();
+    const r = await result(actor, "1");
+    const [turn] = await messagesOf(r.run.conversationId);
+    await expect(finish(actor, { ...r, reply: { ...r.reply, id: turn.id } }, plan(await wisuda(actor)))).rejects.toThrow(); // the id is taken
+    expect(await plansOf(actor)).toEqual([]);
+    expect(await listDrafts(db, actor, {}, NOW)).toEqual([]);
+    await finish(actor, r, plan(await wisuda(actor)));
+    expect(await plansOf(actor)).toHaveLength(1);
+  });
+
+  it("is for owners and for menus of their own outlet", async () => {
+    const actor = await owner();
+    const offerId = await wisuda(actor);
+    const foreign = await wisuda(await owner());
+    await expect(finish(actor, await result(actor, "1"), plan(foreign))).rejects.toMatchObject({ status: 404 });
+    await expect(finish(actor, await result(actor, "2"), plan("paket-wisuda"))).rejects.toMatchObject({ status: 409 });
+    await finish(actor, await result(actor, "3"), plan(offerId));
+    const staff = (await switchDemoRole(db, actor, "STAFF")).actor;
+    await expect(finish(staff, await result(staff, "4"), plan(offerId))).rejects.toThrow();
+    expect(await store.getOpenPlan(staff, offerId)).toBeNull();
+    expect(await store.getOpenPlan(await owner(), offerId)).toBeNull();
+    expect(await store.getOpenPlan(actor, "paket-wisuda")).toBeNull();
+    expect(await plansOf(actor)).toHaveLength(1);
   });
 });
 
