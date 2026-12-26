@@ -227,7 +227,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
       expect(viewed.staleDiff!.join(" "), diff).toContain(diff);
       await expect(approveDraft(db, actor, draft.id, { idempotencyKey: "k", version: 1 }, NOW), diff).rejects.toMatchObject(code("STALE", 409));
     }
-  });
+  }, 20_000); // five demos: over the default five seconds on a slow machine
 
   it("the policy guards the next plan, may have no spending limit, and never reaches 100% margin", async () => {
     const actor = await owner();
