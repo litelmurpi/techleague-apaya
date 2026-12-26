@@ -1,17 +1,19 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { agentRuns, catalogOffers, workspaces } from "@/db/schema";
+import { agentRuns, catalogOffers, chatMessages, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { ChatEvent } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import type { ModelResolver } from "@/lib/ai/read-only";
+import type { ChatMessage } from "@/lib/workspace-model";
 import { createAiChat } from "./ai-chat";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, listDrafts } from "./approvals";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { addDays, localDate } from "./local-time";
+import { runHqChat } from "./hq-chat";
 import { SESSION_COOKIE } from "./session";
 import { createTask, listTasks } from "./tasks";
 
@@ -51,6 +53,8 @@ const request = (session: IssuedSession | null, path: string, body?: unknown, he
     headers: { host: "localhost", ...(session ? { cookie: `${SESSION_COOKIE}=${session.token}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+const history = async (models: ModelResolver, session: IssuedSession) =>
+  ((await (await createAiChat(async () => db, models).history(request(session, "/api/plans/chat"))).json()) as { data: { items: ChatMessage[]; ai: boolean } }).data;
 const errorOf = async (response: Response) => [response.status, ((await response.json()) as { error: { code: string } }).error.code];
 
 let nextId = 0;
@@ -171,6 +175,88 @@ describe("POST /api/chat on the session and data of the server", () => {
     await ask("Kalau untuk besok?", conversationId);
     expect(seen.at(-1)!.prompt).toContain('Riwayat permintaan: [\\"Bahan Paket Wisuda?\\"]');
     expect(seen.at(-1)!.prompt).not.toContain("Pertanyaan lain");
+  });
+});
+
+describe("the conversation the Chat HQ page shows", () => {
+  it("asks the price once, then points to the stored drafts, and keeps rule-based and AI turns in order", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const models = mockModels(promo(offer, 18_000));
+    await runHqChat(db, owner.actor, { clientMessageId: "r", route: "HQ", message: "Berapa margin Paket Wisuda harga Rp22.000?" });
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp18.000 maksimal belanja Rp250.000" });
+    const before = await history(models.resolve, owner);
+    expect(before.ai).toBe(true);
+    expect(before.items.map((m) => [m.role, !!m.ai])).toEqual([["user", false], ["agent", false], ["user", true], ["agent", true]]);
+    const card = before.items[3].cards![0];
+    expect(card).toMatchObject({ type: "pricing", offerName: "Paket Wisuda", targetQty: 50, actionable: true, budgetIdr: 250_000, replaces: null, question: { conversationId: asked.conversationId } });
+    expect(before.items[3].steps!.map((s) => s.tool)).toEqual(["delegate_finance", "evaluate_margin"]);
+
+    const { conversationId, planId, version } = (card as { question: { conversationId: string; planId: string; version: number } }).question;
+    Object.assign(models.calls, promo(offer, 22_000));
+    await send(models.resolve, owner, { conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } });
+    const { items } = await history(models.resolve, owner);
+    const [draft] = await listDrafts(db, owner.actor);
+    expect(items[3].cards![0]).toMatchObject({ actionable: false, closed: true });
+    expect(items[3].cards![0]).not.toHaveProperty("question");
+    expect(items[5].cards).toMatchObject([{ type: "margin" }, { type: "stock", targetQty: 50, offerName: "Paket Wisuda" }, { type: "approval", draftIds: [draft.id] }, { type: "poster", posterId: `poster-${draft.planId}` }]);
+    expect(JSON.stringify(items)).not.toContain("pngBase64");
+  });
+
+  it("asks before it replaces an open plan, and replaces it with the budget the owner named", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const models = mockModels(promo(offer, 22_000));
+    await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000" });
+    const [first] = await listDrafts(db, owner.actor);
+    for (const c of Object.values(models.calls)) (c[1] as { targetQty: number }).targetQty = 40;
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 40 Paket Wisuda harga Rp22.000 maksimal belanja Rp200.000" });
+    expect(asked).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("masih terbuka") });
+    expect(await listDrafts(db, owner.actor)).toHaveLength(1);
+    const card = (await history(models.resolve, owner)).items.at(-1)!.cards![0];
+    expect(card).toMatchObject({ type: "replace", targetQty: 40, priceIdr: 22_000, budgetIdr: 200_000, replaces: { planId: first.planId, version: 1, targetQty: 50, priceIdr: 22_000 } });
+
+    const { question } = card as { question: { conversationId: string; planId: string; version: number } };
+    const action = { type: "SELECT_PRICE", planId: question.planId, version: question.version, priceIdr: 22_000 };
+    const done = await send(models.resolve, owner, { conversationId: question.conversationId, action });
+    expect(done.status).toBe("COMPLETED");
+    const drafts = await listDrafts(db, owner.actor);
+    expect(drafts.find((d) => d.id === first.id)).toMatchObject({ status: "SUPERSEDED" });
+    expect(drafts.find((d) => d.id !== first.id)).toMatchObject({ spendingLimitIdr: 200_000 });
+  });
+
+  it("says why a plan over the budget is not stored", async () => {
+    const owner = await demo();
+    const over = await send(mockModels(promo(await offerId(owner, "Paket Wisuda"), 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000 maksimal belanja Rp50.000" });
+    expect(over).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringMatching(/belum disimpan.*Rp50\.000/) });
+    expect(await listDrafts(db, owner.actor)).toEqual([]);
+  });
+
+  it("keeps one thread per agent, and shows staff only their own", async () => {
+    const owner = await demo();
+    const staff = await switchDemoRole(db, owner.actor, "STAFF");
+    const item = { offerId: await offerId(owner, "Paket Wisuda") };
+    const { resolve } = mockModels({ FINANCE: ["get_offer_cost", item], OPS: ["get_related_context", item], STAFF: ["get_menu_recipe", item], HQ: ["delegate_read", { agent: "OPS" }], CREATIVE: ["preview_promo", { ...item, priceIdr: 22_000 }] });
+    for (const agent of ["FINANCE", "OPS", "CREATIVE"]) await send(resolve, owner, { conversationId: null, message: `Halo ${agent}`, target: { mode: "PERSONAL", agents: [agent] } });
+    await send(resolve, staff, { conversationId: null, message: "Resep Paket Wisuda?" });
+    const mine = await history(resolve, owner);
+    expect(mine.items.map((m) => m.route)).toEqual(["FINANCE", "FINANCE", "OPS", "OPS", "CREATIVE", "CREATIVE"]);
+    expect(mine.items[1].cards![0]).toMatchObject({ type: "facts", title: "HPP per porsi", rows: expect.arrayContaining([{ label: "Total HPP", value: expect.stringContaining("Rp") }]) });
+    const theirs = await history(resolve, staff);
+    expect(theirs.items.map((m) => [m.route, m.text])).toEqual([["HQ", "Resep Paket Wisuda?"], ["HQ", "Selesai. Lihat kartu hasil."]]);
+    expect(JSON.stringify(theirs)).not.toMatch(/hpp|Rp|supplier|pemasok/i);
+    expect((await history(resolve, await demo())).items).toEqual([]);
+  });
+
+  it("answers for a run whose server is gone, and says when the AI is off", async () => {
+    const owner = await demo();
+    const { resolve } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const { runId } = await send(resolve, owner, { conversationId: null, message: "Halo", target: { mode: "PERSONAL", agents: ["OPS"] } });
+    await db.delete(chatMessages).where(and(eq(chatMessages.runId, runId), isNotNull(chatMessages.agent)));
+    await db.update(agentRuns).set({ status: "RUNNING", leaseUntil: new Date(0) }).where(eq(agentRuns.id, runId));
+    const { items, ai } = await history(createModelResolver({}), owner);
+    expect(ai).toBe(false);
+    expect(items).toMatchObject([{ role: "user" }, { role: "agent", status: "FAILED" }]);
   });
 });
 

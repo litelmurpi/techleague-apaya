@@ -3765,10 +3765,11 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only, and only the caller's own threads. The newest 200 messages, oldest first, as POST returned them.",
+        "description": "Only the caller's own threads in this role. The newest 200 rule-based and the newest 200 AI messages, oldest first. STAFF have AI threads only. ai tells whether the next message can go to POST /api/chat.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER"
+          "OWNER",
+          "STAFF"
         ],
         "x-priority": "P0",
         "responses": {
@@ -3784,15 +3785,23 @@
                       "properties": {
                         "items": {
                           "type": "array",
-                          "maxItems": 200,
                           "items": {
                             "type": "object"
                           },
-                          "description": "ChatMessage in src/lib/workspace-model.ts, oldest first."
+                          "description": "ChatMessage in src/lib/workspace-model.ts, oldest first. AI turns carry ai: {conversationId, runId}."
+                        },
+                        "nextCursor": {
+                          "type": "null"
+                        },
+                        "ai": {
+                          "type": "boolean",
+                          "description": "True when this session is a demo and the models of the role are configured."
                         }
                       },
                       "required": [
-                        "items"
+                        "items",
+                        "nextCursor",
+                        "ai"
                       ]
                     },
                     "requestId": {
@@ -3809,9 +3818,6 @@
           },
           "401": {
             "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
           },
           "503": {
             "$ref": "#/components/responses/Error503"

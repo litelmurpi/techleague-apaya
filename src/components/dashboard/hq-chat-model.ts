@@ -2,7 +2,7 @@
 // workspace chat (ws.chat). No business logic here; every number comes from workspace-model.
 import type { AgentKey, ChatMessage, PoDraft, Route, TraceStep, Workspace } from "@/lib/workspace-model";
 
-export const AGENT_NAME: Record<AgentKey, string> = { HQ: "HQ Orchestrator", FINANCE: "Finance", OPS: "Ops", CREATIVE: "Creative" };
+export const AGENT_NAME: Record<AgentKey | "STAFF", string> = { STAFF: "Asisten Staf", HQ: "HQ Orchestrator", FINANCE: "Finance", OPS: "Ops", CREATIVE: "Creative" };
 
 const WIB_DAY = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
 const WIB_TIME = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -14,7 +14,7 @@ export function dayStamp(at: number, now: number, short = false): string {
   return `${WIB_DAY.format(at)} ${time}`;
 }
 
-export type ThreadDef = { route: Route; agent: AgentKey; title: string; role: string };
+export type ThreadDef = { route: Route; agent: AgentKey | "STAFF"; title: string; role: string };
 
 export const THREADS: ThreadDef[] = [
   { route: "HQ", agent: "HQ", title: "HQ Orchestrator", role: "Koordinator" },
@@ -22,6 +22,9 @@ export const THREADS: ThreadDef[] = [
   { route: "OPS", agent: "OPS", title: "Ops", role: "Stok & PO" },
   { route: "CREATIVE", agent: "CREATIVE", title: "Creative", role: "Poster" },
 ];
+
+/** Staff talk to their own assistant only; the AI chat refuses them the owner's agents. */
+export const STAFF_THREADS: ThreadDef[] = [{ route: "HQ", agent: "STAFF", title: "Asisten Staf", role: "Tugas & stok" }];
 
 const TOOL_LABEL: Record<string, string> = {
   get_outlet_context: "Baca konteks outlet",
@@ -39,6 +42,17 @@ const TOOL_LABEL: Record<string, string> = {
   get_campaign_evaluation: "Evaluasi promo",
   delegate_finance: "Teruskan ke Finance",
   delegate_read: "Teruskan ke divisi terkait",
+  get_sales_summary: "Ringkas penjualan",
+  get_demand_forecast: "Prakirakan permintaan",
+  get_inventory_status: "Cek stok bahan",
+  get_operational_stock: "Cek stok bahan",
+  get_related_context: "Baca resep dan stok",
+  get_menu_recipe: "Baca resep",
+  preview_promo: "Tulis copy pratinjau",
+  get_active_promotions: "Lihat promo aktif",
+  get_my_tasks: "Lihat tugas",
+  get_staff_context: "Lihat menu outlet",
+  "model.generate": "Hubungi model AI",
 };
 
 /** Business label for a trace step; unknown tools fall back to readable words. */
@@ -73,9 +87,9 @@ export function threadNeedsAction(ws: ChatView, route: Route): boolean {
   );
 }
 
-export function searchThreads(ws: ChatView, query: string, onlyAction: boolean): ThreadDef[] {
+export function searchThreads(ws: ChatView, query: string, onlyAction: boolean, threads = THREADS): ThreadDef[] {
   const q = query.trim().toLowerCase();
-  return THREADS.filter((t) => {
+  return threads.filter((t) => {
     if (onlyAction && !threadNeedsAction(ws, t.route)) return false;
     if (!q) return true;
     return [t.title, t.role, ...threadMessages(ws, t.route).map((m) => m.text)].some((x) => x.toLowerCase().includes(q));

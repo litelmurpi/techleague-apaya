@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, ne } from "drizzle-orm";
 import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
@@ -85,15 +85,19 @@ const lockOutlet = (tx: Tx, scope: RunScope) => tx.select({ id: outlets.id }).fr
 
 /** Only runs and threads of this person in this role: anything else is the same as absent. */
 const ownRun = (scope: RunScope, id: string) => and(eq(agentRuns.id, id), eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.role, scope.actorRole));
-const threadOf = (scope: RunScope) => ({ outletId: scope.outletId, userId: scope.actorId, route: scope.actorRole === "STAFF" ? "STAFF" : "HQ", source: "AI" });
+/** The agent a new thread belongs to: the one the owner wrote to, else HQ. */
+function routeOf(scope: RunScope, payload: unknown): string {
+  if (scope.actorRole === "STAFF") return "STAFF";
+  const target = (payload as { target?: { mode?: string; agents?: string[] } } | null)?.target;
+  return target?.mode === "PERSONAL" && target.agents?.length === 1 ? target.agents[0] : "HQ";
+}
 
 async function hasThread(ex: Executor, scope: RunScope, id: string): Promise<boolean> {
   if (!isUuid(id)) return false;
-  const { outletId, userId, route, source } = threadOf(scope);
   const [found] = await ex
     .select({ id: chatConversations.id })
     .from(chatConversations)
-    .where(and(eq(chatConversations.id, id), eq(chatConversations.outletId, outletId), eq(chatConversations.userId, userId), eq(chatConversations.route, route), eq(chatConversations.source, source)));
+    .where(and(eq(chatConversations.id, id), eq(chatConversations.outletId, scope.outletId), eq(chatConversations.userId, scope.actorId), (scope.actorRole === "STAFF" ? eq : ne)(chatConversations.route, "STAFF"), eq(chatConversations.source, "AI")));
   return !!found;
 }
 
@@ -252,7 +256,7 @@ export function createRunStore(db: Database) {
         const retryAt = await takeQuota(tx, input.buckets ?? [userBucket(scope.actorId)], now);
         if (retryAt) return { status: "RATE_LIMITED", retryAt };
 
-        const thread = conversationId ?? (await tx.insert(chatConversations).values({ ...threadOf(scope), createdAt: now }).returning({ id: chatConversations.id }))[0].id;
+        const thread = conversationId ?? (await tx.insert(chatConversations).values({ outletId: scope.outletId, userId: scope.actorId, route: routeOf(scope, input.payload), source: "AI", createdAt: now }).returning({ id: chatConversations.id }))[0].id;
         const [run] = await tx
           .insert(agentRuns)
           .values({

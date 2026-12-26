@@ -317,14 +317,14 @@ For Ilyas: an `ops_finding` of a `STOCK_CRITICAL` job shows up here by itself on
 Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbox`). Code: `src/server/chat-history.ts`, `src/lib/chat-history.ts`, migration `0010_chat_history` (`chat_conversations`, `chat_messages`).
 
 - **What is stored:** the owner's message and the reply with its steps and cards, in the same transaction as the plan and drafts of that turn. A repeated `clientMessageId` stores nothing again.
-- **`GET /api/plans/chat`:** OWNER, staff get 403. `items`: the newest 200 messages over all threads, oldest first, in the same shape as `messages` of the `POST`.
+- **`GET /api/plans/chat`** (extended in §2.21)**:** OWNER, staff get 403. `items`: the newest 200 messages over all threads, oldest first, in the same shape as `messages` of the `POST`.
 - **Isolation:** one thread per agent for each user and outlet. Another owner of the same outlet does not see it, and gets no reply of it by sending the same `clientMessageId`: the id counts per person.
 - **After a lost answer:** the page keeps the id across a reload. If the repeated message turns out to be answered already, the page says so and stops; asking it again as a new message is a separate button. One click is one request.
 - **Figures in old cards** are those of that moment. The status of a draft is read live, and picking a price from an old card is calculated again.
 - **Deletion:** "Reset demo" and the removal of expired demos delete conversations with the outlet.
 - **Not stored:** the browser simulation of a custom business or another preset.
 
-**Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. They do not show up in `GET /api/plans/chat`.
+**Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. Since §2.21 they show up in `GET /api/plans/chat`.
 
 | `StoredMessage` in `chat-service.ts` | Column |
 | --- | --- |
@@ -423,9 +423,26 @@ Changed in Ilyas's files, needs Ilyas's review: `plan` of a completed promo run 
 Open, for Ilyas:
 - The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
 - `GET /api/chat/conversations/{id}/messages` returns `{conversationId, messages}`, while OpenAPI says `{items, nextCursor}`.
-- An open plan is not mentioned to the owner yet (review of PR #21).
 
-Not built: the Chat HQ page does not call `/api/chat` yet.
+The Chat HQ page uses it since §2.21.
+
+### 2.21. Implemented by Sandy (26 Des 2026): the Chat HQ page on `/api/chat`
+
+Status: **Local** on branch `feat/chat-page-ai` (stacked on §2.20, with Wasima's `feat/frontend-integration` at `02e29f9` merged in). Code: `src/server/ai-history.ts`, `src/lib/ai-chat-view.ts`, `src/lib/chat-client.ts`, `chat-workspace.tsx`. No migration.
+
+- **Which chat answers:** the server decides. `GET /api/plans/chat` now also returns `ai: boolean`: true when the session is a demo and the models of the role are configured. Then a message goes to `POST /api/chat`, otherwise to the rules as before. There is no `NEXT_PUBLIC_CHAT_API` flag.
+- **When the AI does not answer** (a failed run, or the hourly limit), nothing is stored and the owner can press "Jawab tanpa AI", which sends the same message to the rules. Such replies are labelled "Berbasis aturan, tanpa AI". A 503 `AI_UNAVAILABLE` goes to the rules at once.
+- **`GET /api/plans/chat`:** OWNER and STAFF, each only their own threads in that role. `items` holds the rule-based and the AI turns, oldest first, as `ChatMessage`; AI turns carry `ai: {conversationId, runId}`. STAFF only have AI turns. Before, STAFF got 403. This replaces the thread ids in `sessionStorage`, so a reload or another device shows the same conversation.
+- **Price question:** an open one has `question: {conversationId, planId, version}` on its card, for the `SELECT_PRICE` action. An answered one has `closed: true`.
+- **Threads:** a new conversation belongs to the agent of `target` (`HQ`, `FINANCE`, `OPS`, `CREATIVE`), to `HQ` for several agents, and to `STAFF` for staff.
+- **Results of a specialist** (sales, stock, recipe, tasks, forecast and so on) are shown as rows, because the runtime writes no sentence about them.
+- **Lost connection:** the page follows the run with `GET /api/chat/runs/{id}` until it ends.
+
+Changed in Ilyas's files, needs Ilyas's review: when a price passes but another plan of that menu is open, the run now ends with a `SELECT_PRICE` question for that one price and `replaces` in the pending plan (`runtime.ts`), and the reply says so. A plan held by the budget, a missing supplier or an unknown stock now names the reason (`chat-service.ts`).
+
+Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
+
+Not built: steps appear after the run, not during it, because the runtime sends them together at the end.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
