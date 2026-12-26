@@ -190,6 +190,15 @@ describe("quota, fallback and failure handling", () => {
     expect(calls).toEqual(["primary", "fallback", "primary", "fallback"]);
   });
 
+  it("retries a failed scope read before calling the model", async () => {
+    const { job: queued } = await store.enqueueJob(stockJob());
+    const resolve = vi.fn(noModel);
+    const result = await runner(resolve, { loadScope: async () => { throw new Error("DB offline"); } }).runOnce();
+    expect(result).toMatchObject({ state: "RETRY_DELAYED", reason: "SCOPE_LOAD_FAILED" });
+    expect(store.getJob(queued.jobId)).toMatchObject({ state: "RETRY_DELAYED" });
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
   it("delays with bounded backoff when all providers are unavailable, then fails after the retry budget", async () => {
     const resolve = (role: AgentRole, selection?: "primary" | "fallback") => selection === "fallback"
       ? model(role, "fallback", "d-fallback", { status: 503 }) : model(role, "primary", "d-primary", { status: 429 });

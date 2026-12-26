@@ -1,4 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createModelResolver } from "@/lib/ai/models";
+import { createReportWorker } from "./report-worker";
+import { createStockWorker } from "./stock-worker";
 import { after } from "next/server";
 import { eq } from "drizzle-orm";
 import { isPresetKey } from "@/db/presets";
@@ -66,7 +69,9 @@ function assertScheduler(request: Request): void {
 export function createHandlers(
   getDatabase: () => Promise<Database> = getDb,
   /** Runs work after the response is sent. Tests leave it out and dispatch themselves. */
-  afterResponse: (task: () => Promise<unknown>) => void = () => {}
+  afterResponse: (task: () => Promise<unknown>) => void = () => {},
+  reportResolver = process.env.AI_REPORT_WORKER_ENABLED === "true" ? createModelResolver() : undefined,
+  stockResolver = process.env.AI_STOCK_WORKER_ENABLED === "true" ? createModelResolver() : undefined
 ) {
   const route =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
@@ -291,6 +296,14 @@ export function createHandlers(
       assertScheduler(request);
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
+      const drain = (worker: ReturnType<typeof createStockWorker>) => afterResponse(async () => {
+        for (let i = 0; i < 3; i++) {
+          const result = await worker.runOnce();
+          if (result.state === "IDLE" || result.state === "BUSY" || result.state === "RETRY_DELAYED") break;
+        }
+      });
+      if (reportResolver) drain(createReportWorker(db, reportResolver));
+      if (stockResolver) drain(createStockWorker(db, stockResolver));
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
       return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),

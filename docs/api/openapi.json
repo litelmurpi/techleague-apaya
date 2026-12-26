@@ -5782,7 +5782,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. When enabled, the stock and Finance workers drain jobs after the response; queue counts are a snapshot before they finish. Both workers default off. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",

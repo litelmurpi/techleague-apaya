@@ -73,7 +73,7 @@ export async function enqueueJob(ex: Executor, input: EnqueueInput, now: Date): 
  * The durable queue behind the AI job runner. A worker owns a job only while its lease token is current:
  * after the lease ends another worker may claim the job, and the late worker is answered "stale".
  */
-export function createJobStore(db: Database, clock: () => number = Date.now, leaseMs = LEASE_MS): JobStore {
+export function createJobStore(db: Database, clock: () => number = Date.now, leaseMs = LEASE_MS, jobTypes?: JobType[]): JobStore {
   const owned = (claim: ClaimedJob, now: Date) =>
     and(
       eq(jobs.id, claim.jobId),
@@ -91,12 +91,11 @@ export function createJobStore(db: Database, clock: () => number = Date.now, lea
       const [job] = await tx
         .select()
         .from(jobs)
-        .where(
+        .where(and(jobTypes ? inArray(jobs.jobType, jobTypes) : undefined,
           or(
             and(inArray(jobs.state, ["QUEUED", "RETRY_DELAYED"]), lte(jobs.nextAttemptAt, now)),
             and(eq(jobs.state, "RUNNING"), lte(jobs.leaseUntil, now)) // its worker stopped
-          )
-        )
+          )))
         .orderBy(asc(jobs.nextAttemptAt), asc(jobs.createdAt))
         .limit(1)
         .for("update", { skipLocked: true });
