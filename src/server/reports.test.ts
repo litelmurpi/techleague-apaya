@@ -321,7 +321,63 @@ it("leaves reports queued without Finance, drains across outlets past a retry an
   await tick();
   expect((await reportsInQueue()).every(job => job.state === "COMPLETED")).toBe(true);
   expect(calls).toBe(7);
-});
+}, 30_000);
+
+it("waits for a short Finance cooldown and leaves other jobs unclaimed during a long one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let index = 0; index < 5; index++) await scenario(database);
+
+  let calls = 0;
+  let shortCooldownUntil = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+      if (calls <= 2) {
+        if (calls === 2) {
+          shortCooldownUntil = Date.now() + 1_000;
+          setTimeout(() => vi.setSystemTime(shortCooldownUntil), 100);
+        }
+        throw new APICallError({
+          message: "Rate limited", url: "https://example.invalid", requestBodyValues: {}, statusCode: 429,
+          responseHeaders: { "retry-after": calls === 1 ? "90" : "1" },
+        });
+      }
+      expect(Date.now()).toBeGreaterThanOrEqual(shortCooldownUntil);
+      return {
+        content: [{ type: "text", text: "Ringkasan" }], finishReason: { unified: "stop", raw: undefined }, warnings: [],
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      };
+    },
+  });
+  const pending: (() => Promise<unknown>)[] = [];
+  const h = createHandlers(async () => database, task => { pending.push(task); }, (role, selection) => {
+    if (selection === "fallback") throw new Error("No fallback");
+    return { role, provider: "mock", modelId: "mock", quotaDomain: "mock", model };
+  });
+  const tick = async () => {
+    const response = await h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+      headers: { authorization: "Bearer rahasia-uji" },
+    }));
+    expect(response.status).toBe(200);
+    await pending.shift()!();
+    return (await database.select().from(jobs)).filter(job => job.jobType === "DAILY_REPORT");
+  };
+  const during = await tick();
+  expect(calls).toBe(1);
+  expect(during.filter(job => job.state === "QUEUED" && job.attempt === 0)).toHaveLength(4);
+  expect(during.filter(job => job.state === "RETRY_DELAYED" && job.attempt === 1)).toHaveLength(1);
+  expect(await tick()).toEqual(during);
+  expect(calls).toBe(1);
+
+  vi.setSystemTime(Date.now() + 90_001);
+  const completed = await tick();
+  expect(completed).toHaveLength(5);
+  expect(completed.every(job => job.state === "COMPLETED")).toBe(true);
+  expect(completed.map(job => job.attempt).sort()).toEqual([1, 1, 1, 2, 2]);
+  expect(calls).toBe(7);
+}, 30_000);
 
 it("AT-20: the scheduler writes the report while nobody has the page open, and reading writes nothing", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });

@@ -5782,7 +5782,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. When enabled, the stock and Finance workers drain eligible jobs after the response until idle or the invocation reaches its claim cutoff. Unclaimed jobs remain queued for the next scheduler call. Finance leaves jobs queued if its model cannot be resolved. Queue counts are a snapshot before the workers finish. Both workers default off. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. When enabled, the stock and Finance workers drain eligible jobs after the response until idle or the invocation reaches its claim cutoff. Unclaimed jobs remain queued for the next scheduler call. Finance leaves jobs queued if its model cannot be resolved. After a 429, Finance pauses claims while all configured model domains are cooling down, without consuming attempts on other reports. Queue counts are a snapshot before the workers finish. Both workers default off. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",

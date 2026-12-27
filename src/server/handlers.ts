@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createQuotaLimiter } from "@/lib/ai/jobs";
 import { createModelResolver } from "@/lib/ai/models";
 import { createReportWorker } from "./report-worker";
 import { createStockWorker } from "./stock-worker";
@@ -73,6 +74,7 @@ export function createHandlers(
   reportResolver = process.env.AI_REPORT_WORKER_ENABLED === "true" ? createModelResolver() : undefined,
   stockResolver = process.env.AI_STOCK_WORKER_ENABLED === "true" ? createModelResolver() : undefined
 ) {
+  const reportLimiter = createQuotaLimiter();
   const route =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
     async (request, ctx) => {
@@ -298,14 +300,20 @@ export function createHandlers(
       const startJobsUntil = performance.now() + 40_000;
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
-      const drain = (worker: ReturnType<typeof createStockWorker>) => afterResponse(async () => {
+      const drain = (worker: ReturnType<typeof createStockWorker>, cooldownUntil?: () => number) => afterResponse(async () => {
         while (performance.now() < startJobsUntil) {
+          const wait = (cooldownUntil?.() ?? 0) - Date.now();
+          if (wait > 0) {
+            if (wait >= startJobsUntil - performance.now()) break;
+            await new Promise<void>(resolve => setTimeout(resolve, wait));
+            continue;
+          }
           const result = await worker.runOnce();
           if (result.state === "IDLE" || result.state === "BUSY") break;
         }
       });
-      const reportWorker = reportResolver && createReportWorker(db, reportResolver);
-      if (reportWorker) drain(reportWorker);
+      const reportWorker = reportResolver && createReportWorker(db, reportResolver, reportLimiter);
+      if (reportWorker) drain(reportWorker, reportWorker.cooldownUntil);
       if (stockResolver) drain(createStockWorker(db, stockResolver));
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
       return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
