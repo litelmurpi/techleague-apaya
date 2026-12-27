@@ -44,6 +44,7 @@ const TOOL_LABEL: Record<string, string> = {
   delegate_read: "Teruskan ke divisi terkait",
   get_sales_summary: "Ringkas penjualan",
   get_demand_forecast: "Prakirakan permintaan",
+  get_demand_pattern: "Baca pola penjualan",
   get_inventory_status: "Cek stok bahan",
   get_operational_stock: "Cek stok bahan",
   get_related_context: "Baca resep dan stok",

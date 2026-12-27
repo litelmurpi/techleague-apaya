@@ -4,6 +4,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { agentRuns, catalogOffers, chatMessages, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
+import openapi from "../../docs/api/openapi.json";
 import type { ChatEvent } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import type { ModelResolver } from "@/lib/ai/read-only";
@@ -14,6 +15,7 @@ import { approveDraft, listDrafts } from "./approvals";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { addDays, localDate } from "./local-time";
 import { runHqChat } from "./hq-chat";
+import { startDemoSchedules } from "./reports";
 import { SESSION_COOKIE } from "./session";
 import { createTask, listTasks } from "./tasks";
 
@@ -24,7 +26,7 @@ beforeAll(async () => {
 
 type Call = [tool: string, input: unknown];
 /** Models that make one fixed tool call per role, and what they were given. No provider is called. */
-function mockModels(calls: Record<string, Call>) {
+function mockModels(calls: Record<string, Call>, gate?: Promise<void>) {
   const seen: { role: string; tools: string[]; prompt: string }[] = [];
   const resolve = ((role: string) => ({
     role,
@@ -33,6 +35,7 @@ function mockModels(calls: Record<string, Call>) {
     quotaDomain: "mock",
     model: new MockLanguageModelV4({
       doGenerate: async ({ tools, prompt }) => {
+        await gate;
         seen.push({ role, tools: (tools ?? []).map((t) => t.name), prompt: JSON.stringify(prompt) });
         const [toolName, input] = calls[role];
         return {
@@ -82,6 +85,21 @@ const promo = (offer: string, priceIdr: number) => {
   return { HQ: ["delegate_finance", input], FINANCE: ["evaluate_margin", input], OPS: ["check_stock", input] } satisfies Record<string, Call>;
 };
 
+type Schema = { $ref?: string; type?: string; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
+/** The body of a 200 has exactly the fields OpenAPI gives it, also in each item of a list. */
+function expectSchema(data: unknown, path: keyof typeof openapi.paths) {
+  const { schema } = (openapi.paths[path] as { get: { responses: { 200: { content: { "application/json": { schema: Schema } } } } } }).get.responses[200].content["application/json"];
+  const check = (value: unknown, given: Schema | undefined) => {
+    const wanted = given?.$ref ? (openapi.components.schemas as Record<string, unknown>)[given.$ref.split("/").at(-1)!] as Schema : given;
+    if (Array.isArray(value)) return value.forEach((v) => check(v, wanted?.items));
+    if (!wanted?.properties || !value || typeof value !== "object") return;
+    expect(Object.keys(wanted.properties)).toEqual(expect.arrayContaining(Object.keys(value)));
+    expect(Object.keys(value)).toEqual(expect.arrayContaining(wanted.required ?? []));
+    for (const [key, v] of Object.entries(value)) check(v, wanted.properties[key]);
+  };
+  check(data, schema.properties?.data);
+}
+
 describe("POST /api/chat on the session and data of the server", () => {
   it("turns a goal and a price choice into a draft in Persetujuan, across restarts", async () => {
     const owner = await demo();
@@ -107,8 +125,9 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(await listDrafts(db, owner.actor)).toHaveLength(1);
 
     const chat = createAiChat(async () => db, models.resolve);
-    const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { messages: { text: string }[] } };
-    expect(thread.data.messages.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
+    const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { items: { text: string }[]; nextCursor: null } };
+    expectSchema(thread.data, "/api/chat/conversations/{id}/messages");
+    expect(thread.data.items.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
     expect((await chat.run(request(owner, "/"), done.runId)).status).toBe(200);
     // Nobody else reads it: no session, the staff of this outlet, another demo.
     expect((await chat.run(request(null, "/"), done.runId)).status).toBe(401);
@@ -131,6 +150,26 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(week.cards[0].typedPayload).toMatchObject({ status: "ok", data: { units: actual.units, revenueIdr: actual.revenueIdr, cogsIdr: actual.cogsIdr, grossProfitIdr: actual.grossProfitIdr } });
     calls.FINANCE = ["get_sales_summary", { start, endExclusive: addDays(yesterday, 2) }];
     expect((await ask()).status).toBe("AWAITING_INPUT");
+  });
+
+  it("answers from the stored demand pattern on a new server, asked of Finance or through HQ", async () => {
+    const owner = await demo();
+    await startDemoSchedules(db, owner.actor.outletId);
+    const [shown] = (await getSalesAnalytics(db, owner.actor, {})).insights;
+    if (shown.value?.kind !== "WEEKDAY_WEEKEND_DEMAND") throw new Error("No pattern in Ringkasan.");
+    const { weekendUnits, weekdayUnits, relativeLiftPct } = shown.value;
+    const models = mockModels({ HQ: ["delegate_read", { agent: "FINANCE" }], FINANCE: ["get_demand_pattern", {}] });
+    for (const target of [{ mode: "PERSONAL", agents: ["FINANCE"] }, { mode: "HQ" }]) {
+      const answer = await send(models.resolve, owner, { conversationId: null, message: "Akhir pekan lebih ramai?", target });
+      expect(answer.status).toBe("COMPLETED");
+      expect(answer.cards[0].typedPayload).toMatchObject({ tool: "get_demand_pattern", status: "ok", data: { id: shown.id, value: { weekendUnits, weekdayUnits, relativeLiftPct }, sampleCount: shown.sampleCount, revision: shown.revision } });
+    }
+    const staff = mockModels({ STAFF: ["get_my_tasks", {}] });
+    await send(staff.resolve, await switchDemoRole(db, owner.actor, "STAFF"), { conversationId: null, message: "Akhir pekan lebih ramai?" });
+    expect(staff.seen[0].tools).not.toContain("get_demand_pattern");
+
+    const other = await demo(); // no schedule ran here yet, and the pattern of another outlet does not leak in
+    expect(await send(models.resolve, other, { conversationId: null, message: "Akhir pekan lebih ramai?", target: { mode: "PERSONAL", agents: ["FINANCE"] } })).toMatchObject({ status: "AWAITING_INPUT" });
   });
 
   it("answers staff from the real tasks and promos, without costs, and offers no tool that stores nothing", async () => {
@@ -201,6 +240,28 @@ describe("the conversation the Chat HQ page shows", () => {
     expect(items[3].cards![0]).not.toHaveProperty("question");
     expect(items[5].cards).toMatchObject([{ type: "margin" }, { type: "stock", targetQty: 50, offerName: "Paket Wisuda" }, { type: "approval", draftIds: [draft.id] }, { type: "poster", posterId: `poster-${draft.planId}` }]);
     expect(JSON.stringify(items)).not.toContain("pngBase64");
+  });
+
+  it("asks the price of the turn that was sent last, also when an older one is answered after it", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const { conversationId } = await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Berapa margin?" });
+    let release = () => {};
+    const slow = send(mockModels(promo(offer, 18_000), new Promise<void>((resolve) => { release = resolve; })).resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    await vi.waitFor(async () => expect(await runsOf(owner)).toHaveLength(2));
+    const quick = mockModels(promo(offer, 17_000));
+    const newer = await send(quick.resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp17.000" });
+    release();
+    const older = await slow;
+    expect([older.status, newer.status]).toEqual(["AWAITING_INPUT", "AWAITING_INPUT"]);
+
+    const cardOf = async (runId: string) => (await history(quick.resolve, owner)).items.find((m) => m.role === "agent" && m.ai?.runId === runId)!.cards![0];
+    expect(await cardOf(older.runId)).toMatchObject({ actionable: false, closed: true });
+    const card = await cardOf(newer.runId);
+    expect(card).toMatchObject({ actionable: true, priceIdr: 17_000 });
+    const { planId, version } = (card as { question: { planId: string; version: number } }).question;
+    Object.assign(quick.calls, promo(offer, 22_000));
+    expect((await send(quick.resolve, owner, { conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } })).status).not.toBe(409);
   });
 
   it("asks before it replaces an open plan, and replaces it with the budget the owner named", async () => {

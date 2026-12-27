@@ -5,6 +5,7 @@ import { createFixtureContext, marginInputSchema, parseScopedFixture, type Margi
 import { parsePrompt } from "../workspace-model";
 import { runFinanceCheck } from "./finance";
 import { canonicalId, type MemoryStore, type PromoOutcomeSummary } from "./memory";
+import { noProgress, type Progress } from "./progress";
 import { generatePromoPoster, prepareProcurementDraft, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ModelResolver } from "./read-only";
 
@@ -55,8 +56,9 @@ export function createPromoSession(
   readFixture: () => unknown,
   workspaceId: string,
   resolve: ModelResolver,
-  options: { memoryStore?: MemoryStore; outletId?: string; artifactStore?: PromoArtifactStore; clock?: () => number; getOpenPlan?: (offerId: string) => Promise<OpenPromoPlan | null> } = {},
+  options: { memoryStore?: MemoryStore; outletId?: string; artifactStore?: PromoArtifactStore; clock?: () => number; getOpenPlan?: (offerId: string) => Promise<OpenPromoPlan | null>; progress?: Progress } = {},
 ) {
+  const progress = options.progress ?? noProgress;
   let pending: PromoPlan | undefined;
   let busy = false;
 
@@ -80,8 +82,11 @@ export function createPromoSession(
     const scope = (agentRole: "OPS" | "CREATIVE") => ({ workspaceId, outletId, actorRole: "OWNER" as const, agentRole });
     const step = <T extends { status: string }>(agent: "OPS" | "CREATIVE", name: "prepare_po_draft" | "generate_promo_poster", run: () => T) => {
       const started = Date.now();
+      const ended = progress.tool({ agent, modelId: "promo-tools", tool: name });
       const result = run();
-      trace.push({ agent, provider: "deterministic", modelId: "promo-tools", tool: name, status: result.status, durationMs: Date.now() - started });
+      const durationMs = Date.now() - started;
+      trace.push({ agent, provider: "deterministic", modelId: "promo-tools", tool: name, status: result.status, durationMs });
+      ended(result.status, durationMs);
       return result;
     };
     const { offerId, priceIdr, targetQty } = plan.input;
@@ -117,7 +122,7 @@ export function createPromoSession(
     const financeContext = financePriors.priors.length
       ? { ...context, getOutletContext: () => ({ ...context.getOutletContext(), priorPromoOutcomes: financePriors.priors }) }
       : context;
-    const result = await runFinanceCheck(finance, financeContext, `Periksa margin sesuai input terverifikasi: ${JSON.stringify(input)}`, input, signal);
+    const result = await runFinanceCheck(finance, financeContext, `Periksa margin sesuai input terverifikasi: ${JSON.stringify(input)}`, input, signal, progress);
     trace.push(...result.trace);
     if (!("result" in result) || result.result?.status !== "ok") {
       return { status: result.status, reason: "MARGIN_CHECK_INCOMPLETE", trace, finance: result, ...priorOutcomes };
@@ -140,6 +145,7 @@ export function createPromoSession(
 
     const ops = resolve("OPS");
     if (ops.role !== "OPS") throw new Error("Ops model mismatch.");
+    progress.agent("OPS", ops.modelId);
     const opsContext = contextFor(fixture, "OPS");
     const stockResults: ReturnType<typeof opsContext.checkStock>[] = [];
     try {
@@ -156,9 +162,12 @@ export function createPromoSession(
                 throw new Error("Ops delegation input mismatch.");
               }
               const started = Date.now();
+              const ended = progress.tool({ agent: "OPS", modelId: ops.modelId, tool: "check_stock" });
               const stock = opsContext.checkStock(input);
+              const durationMs = Date.now() - started;
               stockResults.push(stock);
-              trace.push({ agent: "OPS", provider: ops.provider, modelId: ops.modelId, tool: "check_stock", status: stock.status, durationMs: Date.now() - started });
+              trace.push({ agent: "OPS", provider: ops.provider, modelId: ops.modelId, tool: "check_stock", status: stock.status, durationMs });
+              ended(stock.status, durationMs);
               return stock;
             },
           }),
@@ -192,6 +201,12 @@ export function createPromoSession(
         const hqContext = contextFor(fixture, "HQ");
         const hq = resolve("HQ");
         if (hq.role !== "HQ") throw new Error("HQ model mismatch.");
+        progress.agent("HQ", hq.modelId);
+        const delegated = (name: "delegate_finance" | "delegate_read", started: number) => {
+          const durationMs = Date.now() - started;
+          trace.push({ agent: "HQ", provider: hq.provider, modelId: hq.modelId, tool: name, status: "ok", durationMs });
+          progress.tool({ agent: "HQ", modelId: hq.modelId, tool: name })("ok", durationMs);
+        };
         const signal = AbortSignal.timeout(45_000);
         const requests: MarginInput[] = [];
         const readRequests: ("FINANCE" | "OPS" | "CREATIVE")[] = [];
@@ -211,7 +226,7 @@ export function createPromoSession(
               execute: async input => {
                 const started = Date.now();
                 requests.push(input);
-                trace.push({ agent: "HQ", provider: hq.provider, modelId: hq.modelId, tool: "delegate_finance", status: "ok", durationMs: Date.now() - started });
+                delegated("delegate_finance", started);
                 return { status: "accepted_for_validation" };
               },
             }),
@@ -221,7 +236,7 @@ export function createPromoSession(
               execute: async ({ agent }) => {
                 const started = Date.now();
                 readRequests.push(agent);
-                trace.push({ agent: "HQ", provider: hq.provider, modelId: hq.modelId, tool: "delegate_read", status: "ok", durationMs: Date.now() - started });
+                delegated("delegate_read", started);
                 return { status: "accepted_for_validation" };
               },
             }),
@@ -231,7 +246,7 @@ export function createPromoSession(
         if (readRequests.length === 1) {
           const role = readRequests[0];
           const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent: role }), resolve, message, signal, [],
-            options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, clock: options.clock } : undefined);
+            options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, memoryStore: options.memoryStore, clock: options.clock } : undefined, progress);
           return { ...result, trace: [...trace, ...result.trace] };
         }
         const budget = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers).budgetIdr;
