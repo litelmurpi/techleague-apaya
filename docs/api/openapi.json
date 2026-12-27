@@ -485,6 +485,77 @@
         ]
       }
     },
+    "/api/demo/role": {
+      "post": {
+        "operationId": "switch_demo_role",
+        "summary": "Switch demo role",
+        "tags": [
+          "Session"
+        ],
+        "description": "Demo workspaces only (403 otherwise). Re-issues the session cookie as the workspace's OWNER or STAFF user so server-side role enforcement can be shown (AT-09). Added by Sandy on 24 Des 2026.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "OWNER",
+                      "STAFF"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/catalog": {
       "get": {
         "operationId": "list_catalog",
@@ -3370,7 +3441,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Allowed revision fields to be agreed with Azfa and Sandy; supersedes previous version.",
+        "description": "Implemented 24 Des 2026 (Sandy). Revisable fields: priceIdr, targetQty, supplierOverrides; an empty body recalculates against current data (used to recover a STALE draft). Open drafts of the plan become SUPERSEDED, a new plan version with fresh drafts is created in the same transaction, and the old poster becomes OUTDATED when the price changes. 422 MARGIN_FAIL / MISSING_DATA leave everything unchanged. Response data: planId, version, draftIds, planStatus.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3452,22 +3523,24 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "version": {
-                    "$ref": "#/components/schemas/Version"
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "New selling price in whole Rupiah. Omit to keep the current price."
                   },
-                  "quoteIds": {
-                    "type": "array",
-                    "items": {
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "New target units. Omit to keep the current target."
+                  },
+                  "supplierOverrides": {
+                    "type": "object",
+                    "description": "itemId -> supplier quote id chosen by the owner. The quote must be active, for that item and in the same outlet, otherwise 400 INVALID_INPUT and nothing changes. Previous choices are kept for omitted items.",
+                    "additionalProperties": {
                       "$ref": "#/components/schemas/Id"
                     }
-                  },
-                  "reason": {
-                    "type": "string"
                   }
-                },
-                "required": [
-                  "version"
-                ]
+                }
               }
             }
           }

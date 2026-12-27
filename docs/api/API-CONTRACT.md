@@ -98,6 +98,34 @@ Common conventions:
 
 For simplicity, grouped route rows can be separate endpoints or a minimal existing service method. Concrete route names and data schema to be approved tomorrow. Do not build endpoints outside MVP solely because named here; P1 actions need stable P0. Include owner onboarding/edit custom coffee shop data and staff navigation on same app; membership management scope for MVP remains agreed with Sandy. Model configuration server-only and not part of owner settings UI.
 
+### 2.2. Implemented by Sandy (24 Des 2026): session, demo workspace, PO approval, evaluation
+
+Status: **Local ready** on branch `feat/neon-session-approval` (service tests plus HTTP-handler tests on embedded Postgres; live Neon and UI wiring pending). Code: `src/server/` (services and HTTP adapters), `src/app/api/**/route.ts` (thin routes), `src/db/` (schema, migrations in `drizzle/`, presets).
+
+| Route | Behaviour as built |
+|---|---|
+| `POST /api/demo` | Body `{presetKey?}` (default `kedai-kopi-senja`). Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched. |
+| `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
+| `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
+| `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
+| `GET /api/drafts`, `/api/purchase-orders`, `/api/audit` | OWNER only (STAFF 403), scoped to the session outlet. |
+| `POST /api/drafts/{id}/approve` | Body `{version}`: the `planVersion` of the draft on screen. Missing is 400; any other version is 409 `VERSION_CONFLICT` with `currentVersion`, also after the PO exists. One transaction: lock outlet row, lock draft row, check the version, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft (also when this draft has a PO), return the existing PO if there is one, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) from `expiresAt` on (`now >= expiresAt`) or on any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
+| `POST /api/drafts/{id}/reject` | Body `{version, reason}` (reason min 3 chars, version as above). Allowed from `PENDING`, `BLOCKED` or `STALE`. |
+| `POST /api/drafts/{id}/revise` | Body `{priceIdr?, targetQty?, supplierOverrides?}`; an empty body recalculates. Every chosen quote must be active, for that item and in the same outlet, otherwise 400 `INVALID_INPUT`. See OpenAPI. 400 and 422 `MARGIN_FAIL` / `MISSING_DATA` change nothing. |
+| `POST /api/plans/{id}/evaluation` | Body `{actualUnitsSold, notes?}`. Plan must be `EXECUTED`, `READY` or `COMPLETED`. All figures come from `evaluateCampaign`; `isSynthetic` is true in demo workspaces. Response `data` includes `replayed`. |
+
+Decisions taken while building (please object if you disagree):
+- **Idempotency key:** the `Idempotency-Key` header wins; an `idempotencyKey` body field is accepted as a fallback. Keys are scoped per outlet. Reusing a key for a different draft is 409; replaying the same draft returns the original PO.
+- **Success status:** every route above returns 200 as documented; replays are flagged with `data.replayed` instead of a different status.
+- **Outlet row lock:** approvals, revisions and evaluations take `SELECT ... FOR UPDATE` on the outlet row first, so they run one at a time per outlet and PO numbers cannot collide. Any future endpoint that edits catalog, stock, quotes or policy (Data Usaha, POS) must take the same lock so approval staleness checks cannot race with edits.
+- **Denied attempts** (STAFF approve/reject/revise/evaluate) are written to the audit log as `*_DENIED`; they change no draft or PO.
+- **Cross-outlet access** returns 404, never 403, so ids of other outlets are not confirmed.
+- **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
+- **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
+- **Plan creation** has no public route. `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
+- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, POS, stock movements, event/job tables, memory/insight persistence, `/api/plans` reads.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:

@@ -8,6 +8,7 @@ import {
   timestamp,
   jsonb,
   uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 
 export const workspaces = pgTable("workspaces", {
@@ -43,20 +44,24 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const memberships = pgTable("memberships", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  userId: uuid("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  workspaceId: uuid("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  outletId: uuid("outlet_id")
-    .notNull()
-    .references(() => outlets.id, { onDelete: "cascade" }),
-  role: text("role").notNull().default("OWNER"), // OWNER | STAFF
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("OWNER"), // OWNER | STAFF
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("memberships_user_outlet_unique").on(table.userId, table.outletId)]
+);
 
 export const inventoryItems = pgTable("inventory_items", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -102,14 +107,18 @@ export const offerComponents = pgTable("offer_components", {
   qtyBaseUnit: numeric("qty_base_unit", { precision: 12, scale: 4 }).notNull(),
 });
 
-export const inventorySnapshots = pgTable("inventory_snapshots", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  inventoryItemId: uuid("inventory_item_id")
-    .notNull()
-    .references(() => inventoryItems.id, { onDelete: "cascade" }),
-  stockBaseUnit: numeric("stock_base_unit", { precision: 12, scale: 4 }), // nullable if unknown
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const inventorySnapshots = pgTable(
+  "inventory_snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    inventoryItemId: uuid("inventory_item_id")
+      .notNull()
+      .references(() => inventoryItems.id, { onDelete: "cascade" }),
+    stockBaseUnit: numeric("stock_base_unit", { precision: 12, scale: 4 }), // nullable if unknown
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("inventory_snapshots_item_unique").on(table.inventoryItemId)]
+);
 
 export const supplierQuotes = pgTable("supplier_quotes", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -142,7 +151,8 @@ export const promoPlans = pgTable("promo_plans", {
   proposedPriceIdr: integer("proposed_price_idr").notNull(),
   hppIdr: integer("hpp_idr").notNull(),
   marginPct: numeric("margin_pct", { precision: 5, scale: 2 }).notNull(),
-  status: text("status").notNull().default("DRAFT"), // DRAFT | READY | EXECUTED | COMPLETED
+  status: text("status").notNull().default("DRAFT"), // DRAFT | READY | EXECUTED | COMPLETED | SUPERSEDED | REJECTED | STALE
+  supersedesPlanId: uuid("supersedes_plan_id"), // previous version in the revision lineage
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -187,35 +197,46 @@ export const agentToolTraces = pgTable("agent_tool_traces", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const poDrafts = pgTable("po_drafts", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  outletId: uuid("outlet_id")
-    .notNull()
-    .references(() => outlets.id, { onDelete: "cascade" }),
-  promoPlanId: uuid("promo_plan_id")
-    .notNull()
-    .references(() => promoPlans.id, { onDelete: "cascade" }),
-  planVersion: integer("plan_version").notNull(),
-  supplierName: text("supplier_name").notNull(),
-  itemsJson: jsonb("items_json").notNull(),
-  totalIdr: integer("total_idr").notNull(),
-  status: text("status").notNull().default("PENDING"), // BLOCKED | PENDING | REJECTED | SUPERSEDED | STALE | EXECUTED
-  sourceDataHash: text("source_data_hash").notNull(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const poDrafts = pgTable(
+  "po_drafts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    promoPlanId: uuid("promo_plan_id")
+      .notNull()
+      .references(() => promoPlans.id, { onDelete: "cascade" }),
+    planVersion: integer("plan_version").notNull(),
+    supplierName: text("supplier_name").notNull(),
+    itemsJson: jsonb("items_json").notNull(),
+    totalIdr: integer("total_idr").notNull(),
+    status: text("status").notNull().default("PENDING"), // BLOCKED | PENDING | REJECTED | SUPERSEDED | STALE | EXECUTED
+    blockReasonsJson: jsonb("block_reasons_json"), // string[] while BLOCKED
+    sourceDataHash: text("source_data_hash").notNull(),
+    sourceSnapshotJson: jsonb("source_snapshot_json").notNull(), // SourceSnapshot, used to explain a STALE diff
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decidedBy: uuid("decided_by"),
+    reason: text("reason"), // rejection reason
+    staleDiffJson: jsonb("stale_diff_json"), // string[] once STALE
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("po_drafts_outlet_status_idx").on(table.outletId, table.status)]
+);
 
 export const purchaseOrders = pgTable(
   "purchase_orders",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    poNumber: text("po_number").notNull().unique(),
+    poNumber: text("po_number").notNull(),
     outletId: uuid("outlet_id")
       .notNull()
       .references(() => outlets.id, { onDelete: "cascade" }),
+    // NO ACTION rather than RESTRICT, so deleting an outlet can cascade to its drafts and POs together.
     draftId: uuid("draft_id")
       .notNull()
-      .references(() => poDrafts.id, { onDelete: "restrict" }),
+      .references(() => poDrafts.id),
     idempotencyKey: text("idempotency_key").notNull(),
     approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
     totalIdr: integer("total_idr").notNull(),
@@ -223,25 +244,32 @@ export const purchaseOrders = pgTable(
   },
   (table) => [
     uniqueIndex("purchase_orders_draft_id_unique").on(table.draftId),
-    uniqueIndex("purchase_orders_idempotency_key_unique").on(table.idempotencyKey),
+    uniqueIndex("purchase_orders_outlet_idempotency_unique").on(table.outletId, table.idempotencyKey),
+    uniqueIndex("purchase_orders_outlet_po_number_unique").on(table.outletId, table.poNumber),
   ]
 );
 
-export const campaignEvaluations = pgTable("campaign_evaluations", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  promoPlanId: uuid("promo_plan_id")
-    .notNull()
-    .references(() => promoPlans.id, { onDelete: "cascade" }),
-  planVersion: integer("plan_version").notNull(),
-  actualUnitsSold: integer("actual_units_sold").notNull(),
-  actualRevenueIdr: integer("actual_revenue_idr").notNull(),
-  actualCogsIdr: integer("actual_cogs_idr").notNull(),
-  actualGrossProfitIdr: integer("actual_gross_profit_idr").notNull(),
-  revenueVarianceIdr: integer("revenue_variance_idr").notNull(),
-  notes: text("notes"),
-  isSynthetic: boolean("is_synthetic").notNull().default(true),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const campaignEvaluations = pgTable(
+  "campaign_evaluations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    promoPlanId: uuid("promo_plan_id")
+      .notNull()
+      .references(() => promoPlans.id, { onDelete: "cascade" }),
+    planVersion: integer("plan_version").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    actualUnitsSold: integer("actual_units_sold").notNull(),
+    actualRevenueIdr: integer("actual_revenue_idr").notNull(),
+    actualCogsIdr: integer("actual_cogs_idr").notNull(),
+    actualGrossProfitIdr: integer("actual_gross_profit_idr").notNull(),
+    revenueVarianceIdr: integer("revenue_variance_idr").notNull(),
+    notes: text("notes"),
+    isSynthetic: boolean("is_synthetic").notNull().default(true),
+    recordedBy: uuid("recorded_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("campaign_evaluations_plan_key_unique").on(table.promoPlanId, table.idempotencyKey)]
+);
 
 export const auditEvents = pgTable("audit_events", {
   id: uuid("id").defaultRandom().primaryKey(),
