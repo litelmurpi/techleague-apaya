@@ -44,6 +44,9 @@ const ACTION_LABEL: Record<string, string> = {
   AUTOMATION_UPDATE_DENIED: "Ubah otomasi ditolak",
   AUTOMATION_RUN_DENIED: "Jalankan otomasi ditolak",
   REPORT_CREATED: "Laporan dibuat",
+  TASK_CREATED: "Tugas staf dibuat",
+  TASK_CREATE_DENIED: "Buat tugas ditolak",
+  TASK_COMPLETED: "Tugas staf selesai",
   SALE_COMMITTED: "Penjualan",
   SALE_VOIDED: "Penjualan dibatalkan",
   SALE_VOID_DENIED: "Pembatalan ditolak",
@@ -63,6 +66,7 @@ const ENTITY_LABEL: Record<string, string> = {
   campaign_evaluation: "Evaluasi",
   automation: "Otomasi",
   report: "Laporan",
+  staff_task: "Tugas staf",
   outlet: "Outlet",
 };
 /** Payload fields worth reading, in display order. Ids and flags are left out on purpose. */
@@ -84,6 +88,8 @@ const FIELD_LABEL: Record<string, string> = {
   status: "status draf",
   diff: "",
   reason: "alasan:",
+  counted: "hasil hitung",
+  note: "catatan:",
 };
 
 /** Unknown actions (from another builder) still show, by their code. */

@@ -525,6 +525,36 @@ export const stockEpisodes = pgTable(
   ]
 );
 
+/** Work for the staff of an outlet, from the stock watch or from the owner. Completing one never changes stock. */
+export const staffTasks = pgTable(
+  "staff_tasks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    inventoryItemId: uuid("inventory_item_id").references(() => inventoryItems.id, { onDelete: "cascade" }), // the item to check
+    episodeId: uuid("episode_id").references(() => stockEpisodes.id, { onDelete: "set null" }), // set when the stock watch made it
+    createdBy: uuid("created_by"), // null = the stock watch
+    status: text("status").notNull().default("OPEN"), // OPEN | DONE
+    version: integer("version").notNull().default(1),
+    note: text("note"),
+    observedBaseUnit: numeric("observed_base_unit", { precision: 14, scale: 4 }), // counted by the staff member
+    recordedBaseUnit: numeric("recorded_base_unit", { precision: 14, scale: 4 }), // on record at that moment
+    completedBy: uuid("completed_by"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("staff_tasks_outlet_idx").on(table.outletId, table.status, table.createdAt),
+    // While a check is open, a new shortage of the same item adds no second one.
+    uniqueIndex("staff_tasks_open_check_unique")
+      .on(table.inventoryItemId)
+      .where(sql`${table.status} = 'OPEN' and ${table.createdBy} is null`),
+  ]
+);
+
 /** The report schedules of an outlet, one per kind. */
 export const automations = pgTable(
   "automations",

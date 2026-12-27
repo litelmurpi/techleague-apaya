@@ -1,5 +1,5 @@
 import { and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
-import { businessEvents, jobs, outlets, stockEpisodes, stockMovements } from "@/db/schema";
+import { businessEvents, jobs, outlets, staffTasks, stockEpisodes, stockMovements } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
 import { loadStockInputs, RESTOCK_BUFFER_DAYS, stockOutlook } from "./analytics";
@@ -36,10 +36,13 @@ async function balancesAfter(tx: Tx, events: StockEvent[]) {
 }
 
 /**
- * Opens an episode, with one job, when an item becomes low and closes it when the stock is healthy again.
+ * Opens an episode, with one job and one task for the staff to count the item, when an item becomes low and closes it when the stock is healthy again.
  * While it is open, further sales of that item create no new job. The events are read in the order they were
  * committed, so a recovery between two shortages counts even when one run has to catch up with all of it. A shortage
  * that began and ended before this run gets no job: there is nothing left to buy.
+ *
+ * An item whose stock was never recorded gets a task only, once: without a balance there is no shortage to report. No
+ * item gets a task while another one about it is open, also when the owner wrote that one.
  */
 async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Date): Promise<number> {
   const { items, quotes, usage } = await loadStockInputs(tx, outlet.id, outlet.timezone, now);
@@ -51,16 +54,26 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
     .innerJoin(jobs, eq(jobs.id, stockEpisodes.jobId))
     .where(and(eq(stockEpisodes.outletId, outlet.id), eq(stockEpisodes.status, "OPEN")));
   const policyVersion = policyVersionRef(outlet.policyVersion);
+  const tasks = await tx
+    .select({ itemId: staffTasks.inventoryItemId, status: staffTasks.status, createdBy: staffTasks.createdBy, episodeId: staffTasks.episodeId })
+    .from(staffTasks)
+    .where(eq(staffTasks.outletId, outlet.id));
+  const addCheck = async (item: StockOutlook, episodeId: string | null) => {
+    if (tasks.some((t) => t.itemId === item.itemId && t.status === "OPEN")) return;
+    await tx.insert(staffTasks).values({ outletId: outlet.id, title: `Periksa stok ${item.name}`, inventoryItemId: item.itemId, episodeId, createdAt: now });
+  };
   let created = 0;
 
   for (const item of stockOutlook(items, quotes, usage)) {
-    if (item.leadTimeDays === null) continue; // no active supplier: neither a shortage nor its end can be told
     const source = items.find((i) => i.id === item.itemId)!;
     const history = (balances.get(item.itemId) ?? []).map(({ event, balance }) => ({
       event,
       at: event.occurredAt,
       isOk: stockOutlook([{ ...source, stock: balance }], quotes, usage)[0].status === "OK",
     }));
+    // Once: after the count it is up to the owner to record it, and asking again after every sale would not help.
+    if (item.status === "UNKNOWN" && !tasks.some((t) => t.itemId === item.itemId && !t.createdBy && !t.episodeId)) await addCheck(item, null);
+    if (item.leadTimeDays === null) continue; // no active supplier: neither a shortage nor its end can be told
     let current = open.find((o) => o.episode.inventoryItemId === item.itemId);
     const recovery = history.find((h) => h.isOk) ?? (item.status === "OK" ? latest : undefined);
     if (current && recovery) {
@@ -104,6 +117,7 @@ async function checkStock(tx: Tx, outlet: Outlet, events: StockEvent[], now: Dat
         openedAt: start.at,
         openedByEventId: start.event.id,
       });
+      await addCheck(item, episodeId); // a calculation too, so it does not wait for the job
     }
   }
   return created;
