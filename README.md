@@ -138,8 +138,9 @@ Tes memakai PGlite dan model tiruan, jadi tidak butuh database atau API key. Di 
 
 Per 27 Desember 2026:
 
-- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal, tugas staf, Inbox, Data Usaha, Audit Log, dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi), dan usaha buatan sendiri.
-- **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan.
+- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal berbasis aturan, tugas staf, Inbox, Data Usaha, Audit Log, dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi), dan usaha buatan sendiri.
+- **Masih dikerjakan:** pekerja AI yang menjalankan job otomatis di latar belakang ([PR #30](https://github.com/litelmurpi/techleague-apaya/pull/30), masih draf). Laporan terjadwal saat ini ditulis server dengan aturan tetap, tanpa model AI.
+- **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan, dan belum ada hasil dari staging.
 - **Belum ada:** pendaftaran akun. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.
 - **Di luar cakupan lomba:** pembayaran, pengiriman PO langsung ke supplier, dan sambungan ke POS lain.
 
