@@ -278,6 +278,8 @@ function projectResult(result: RawResult, role: Role) {
     : result.pendingAction ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`
+    : result.reason === "NO_PROMO_MENU" ? "Tambahkan menu di Data Usaha sebelum membuat promo."
+    : result.reason === "PROMO_MENU_UNKNOWN" ? "Menu promo belum ditemukan. Sebutkan nama menu aktif yang ingin dipromosikan."
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
       + (draft ? ` Draft PO v${draft.version} menunggu persetujuan owner.` : "") + (poster ? " Poster promo PNG siap ditinjau." : "")

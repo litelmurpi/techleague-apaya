@@ -184,8 +184,9 @@ export function createPromoSession(
       const trace: Trace[] = [];
       try {
         const fixture = readFixture();
+        let activeOffers;
         try {
-          parseScopedFixture(fixture, { workspaceId, outletId: options.outletId });
+          activeOffers = parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers.filter(offer => offer.isActive !== false);
         } catch {
           return { status: "FAILED" as const, reason: "FIXTURE_SCOPE_DENIED", trace };
         }
@@ -195,7 +196,9 @@ export function createPromoSession(
         const signal = AbortSignal.timeout(45_000);
         const requests: MarginInput[] = [];
         const readRequests: ("FINANCE" | "OPS" | "CREATIVE")[] = [];
-        const outlet = hqContext.getOutletContext();
+        const context = hqContext.getOutletContext();
+        const activeIds = new Set(activeOffers.map(offer => offer.id));
+        const outlet = { ...context, offers: context.offers.filter(offer => activeIds.has(offer.id)) };
         // Prior outcomes reach HQ only when the request names exactly one catalog offer.
         const text = message.toLowerCase();
         const inPlay = outlet.offers.filter(offer => text.includes(offer.name.toLowerCase()) || text.includes(offer.id.toLowerCase()));
@@ -234,7 +237,9 @@ export function createPromoSession(
             options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, clock: options.clock } : undefined);
           return { ...result, trace: [...trace, ...result.trace] };
         }
-        const budget = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers).budgetIdr;
+        if (!activeIds.size) return { status: "AWAITING_INPUT" as const, reason: "NO_PROMO_MENU", trace };
+        if (!activeIds.has(requests[0].offerId)) return { status: "AWAITING_INPUT" as const, reason: "PROMO_MENU_UNKNOWN", trace };
+        const budget = parsePrompt(message, activeOffers).budgetIdr;
         const result = await evaluatePlan(fixture, requests[0], signal, undefined, budget);
         return { ...result, trace: [...trace, ...result.trace] };
       } catch {
