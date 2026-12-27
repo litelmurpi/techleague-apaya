@@ -45,6 +45,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
+import { resetDemoSession } from "@/lib/demo-reset";
 import { DraftCard } from "./draft-card";
 import { PosterSvg } from "./poster";
 import { NoticeBar } from "./shell";
@@ -448,7 +449,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Semua rencana, draf PO, PO, poster, evaluasi dan percakapan di browser ini kembali ke data awal.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana, poster dan evaluasi di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO dan audit log di server juga diganti outlet contoh baru.</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -461,7 +462,7 @@ export function ChatWorkspace() {
                 setRun(null);
                 setStopped([]);
                 setTexts({});
-                actions.reset();
+                void resetDemoSession();
               }}
             >
               Reset sesi

@@ -12,7 +12,7 @@ export function setOpenDrafts(drafts: { status: string }[]) {
 
 /** Best effort: signed out or STAFF simply means no badge. */
 export function loadOpenDrafts() {
-  api<{ status: string }[]>("/api/drafts").then(setOpenDrafts, () => setOpenDrafts([]));
+  api<{ items: { status: string }[] }>("/api/drafts").then((d) => setOpenDrafts(d.items), () => setOpenDrafts([]));
 }
 
 function subscribe(listener: () => void) {

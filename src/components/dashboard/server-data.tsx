@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlert, Store } from "lucide-react";
+import { CircleAlert, Lock, Store } from "lucide-react";
 import { ApiFailure } from "@/lib/api";
+import { onDemoReset } from "@/lib/demo-reset";
 import { createWriter } from "@/lib/pending-writes";
 import { currentSession, startDemoSession, type Session } from "@/lib/session-role";
 import { Btn, Empty, Panel, useWorkspace } from "./ui";
@@ -38,6 +39,16 @@ export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
   useEffect(() => {
     void refresh();
   }, [refresh, role]);
+
+  // Going through "loading" remounts the page, so no cart, form or message from the old demo survives a reset.
+  useEffect(
+    () =>
+      onDemoReset(() => {
+        setLoad({ state: "loading" });
+        void refresh();
+      }),
+    [refresh]
+  );
 
   async function startDemo() {
     setLoad({ state: "loading" });
@@ -76,6 +87,14 @@ export function ServerGate<T>({
       ) : (
         <Empty icon={CircleAlert} title={load.message} action={<Btn onClick={refresh}>Muat ulang</Btn>} />
       )}
+    </Panel>
+  );
+}
+
+export function OwnerOnly({ children }: { children: string }) {
+  return (
+    <Panel className="mx-auto max-w-[640px]">
+      <Empty icon={Lock} title={children} />
     </Panel>
   );
 }
