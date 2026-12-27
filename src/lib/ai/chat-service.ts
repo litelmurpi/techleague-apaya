@@ -281,6 +281,7 @@ function projectResult(result: RawResult, role: Role) {
     : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`
     : result.reason === "NO_PROMO_MENU" ? "Tambahkan menu di Data Usaha sebelum membuat promo."
     : result.reason === "PROMO_MENU_UNKNOWN" ? "Menu promo belum ditemukan. Sebutkan nama menu aktif yang ingin dipromosikan."
+    : result.reason === "PROMO_INPUT_UNCLEAR" ? "Sebutkan nama menu, jumlah, dan harga jual per porsi untuk promo ini."
     : result.reason === "ONE_MENU_PER_PLAN" ? "Satu rencana promo hanya untuk satu menu. Sebut satu menu dengan satu jumlah, lalu kirim menu lain di permintaan terpisah."
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
