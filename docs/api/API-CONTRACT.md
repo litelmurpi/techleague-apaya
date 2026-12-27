@@ -348,7 +348,7 @@ Status: **In review** on branch `feat/memory-insights` (stacked on `feat/chat-hi
 
 Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `posUnits` and `posCogsIdr`, because till sales keep their own HPP (§2.10), and a closed episode may carry `thresholdAtClose`, because the low-stock line moves with the recent use. All three are optional, existing input stays valid.
 
-Proposed, needs Azfa: at most the last 56 days count (`DEMAND_DAYS`), and the pattern covers the whole outlet, not each menu item.
+Agreed with Azfa's review of PR #19 (27 Dec): at most the last 56 closed days count (`DEMAND_DAYS`), and the pattern covers the whole outlet. A pattern per menu item needs its own sample and comes later. Because the subject is the workspace, `buildClosedLoopPromoContext` in `src/lib/ai/learning.ts` now asks for the insights of the menu item and of the outlet; before, it never found the pattern.
 
 Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox. `agent_runs` is still unused.
 
