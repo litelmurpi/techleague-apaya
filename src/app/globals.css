@@ -165,6 +165,11 @@ details > summary::marker {
   --d-warn-line: #f0dcb4;
   --d-danger-line: #f1c9c4;
   --d-danger-ink: #8a1c13;
+  --d-chart-1: #3f73c4;
+  --d-chart-2: #1f9c8c;
+  --d-chart-3: #8a5fd6;
+  --d-chart-4: #7c8500;
+  --d-chart-context: #8b8d89;
 }
 
 /* Dark theme for the dashboard and login (data-theme is set before paint by THEME_SCRIPT).
@@ -203,6 +208,11 @@ details > summary::marker {
   --d-warn-line: rgba(243, 196, 110, 0.3);
   --d-danger-line: rgba(255, 158, 149, 0.32);
   --d-danger-ink: #ffc3bc;
+  --d-chart-1: #6390e2;
+  --d-chart-2: #35b09a;
+  --d-chart-3: #a583ec;
+  --d-chart-4: #929800;
+  --d-chart-context: #62645f;
 }
 
 .d-app {
