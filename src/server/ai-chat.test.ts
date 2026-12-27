@@ -26,7 +26,7 @@ beforeAll(async () => {
 
 type Call = [tool: string, input: unknown];
 /** Models that make one fixed tool call per role, and what they were given. No provider is called. */
-function mockModels(calls: Record<string, Call>) {
+function mockModels(calls: Record<string, Call>, gate?: Promise<void>) {
   const seen: { role: string; tools: string[]; prompt: string }[] = [];
   const resolve = ((role: string) => ({
     role,
@@ -35,6 +35,7 @@ function mockModels(calls: Record<string, Call>) {
     quotaDomain: "mock",
     model: new MockLanguageModelV4({
       doGenerate: async ({ tools, prompt }) => {
+        await gate;
         seen.push({ role, tools: (tools ?? []).map((t) => t.name), prompt: JSON.stringify(prompt) });
         const [toolName, input] = calls[role];
         return {
@@ -239,6 +240,28 @@ describe("the conversation the Chat HQ page shows", () => {
     expect(items[3].cards![0]).not.toHaveProperty("question");
     expect(items[5].cards).toMatchObject([{ type: "margin" }, { type: "stock", targetQty: 50, offerName: "Paket Wisuda" }, { type: "approval", draftIds: [draft.id] }, { type: "poster", posterId: `poster-${draft.planId}` }]);
     expect(JSON.stringify(items)).not.toContain("pngBase64");
+  });
+
+  it("asks the price of the turn that was sent last, also when an older one is answered after it", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const { conversationId } = await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Berapa margin?" });
+    let release = () => {};
+    const slow = send(mockModels(promo(offer, 18_000), new Promise<void>((resolve) => { release = resolve; })).resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    await vi.waitFor(async () => expect(await runsOf(owner)).toHaveLength(2));
+    const quick = mockModels(promo(offer, 17_000));
+    const newer = await send(quick.resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp17.000" });
+    release();
+    const older = await slow;
+    expect([older.status, newer.status]).toEqual(["AWAITING_INPUT", "AWAITING_INPUT"]);
+
+    const cardOf = async (runId: string) => (await history(quick.resolve, owner)).items.find((m) => m.role === "agent" && m.ai?.runId === runId)!.cards![0];
+    expect(await cardOf(older.runId)).toMatchObject({ actionable: false, closed: true });
+    const card = await cardOf(newer.runId);
+    expect(card).toMatchObject({ actionable: true, priceIdr: 17_000 });
+    const { planId, version } = (card as { question: { planId: string; version: number } }).question;
+    Object.assign(quick.calls, promo(offer, 22_000));
+    expect((await send(quick.resolve, owner, { conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } })).status).not.toBe(409);
   });
 
   it("asks before it replaces an open plan, and replaces it with the budget the owner named", async () => {

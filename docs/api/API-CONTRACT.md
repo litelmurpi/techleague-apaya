@@ -444,7 +444,10 @@ Changed in Ilyas's files, needs Ilyas's review: when a price passes but another 
 
 Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
 
-Not built: steps appear after the run, not during it, because the runtime sends them together at the end.
+- **Live steps** (review of Azfa, 27 Dec): `agent.started` goes out when the model of an agent is asked, `tool.started` and `tool.completed` around each tool, all while the run is going on. Cards, text, `run.updated` and `run.finished` still wait for the commit. The page shows them as they arrive. A replay gives the same events in the same order.
+- **Two runs in one thread:** the price question belongs to the turn that was sent last, on the page as in the run store (§2.16). The card of an older run that is answered later has `closed: true`.
+
+For this, `src/lib/ai/progress.ts` is new, and `runtime.ts`, `finance.ts`, `read-only.ts` and `chat-service.ts` report to it. Needs Ilyas's review.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

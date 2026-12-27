@@ -54,7 +54,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
-import { errorText } from "@/lib/ai-chat-view";
+import { errorText, followRun, type LiveRun } from "@/lib/ai-chat-view";
 import { sendChat, type ChatRequest } from "@/lib/chat-client";
 import { loadChatHistory, readChatHistory } from "@/lib/chat-history";
 import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
@@ -83,9 +83,10 @@ function Avatar({ agent, size = 36 }: { agent: AgentKey | "STAFF"; size?: number
   );
 }
 
-/** A reply being revealed step by step; it reaches the chat when it finishes. `commit` is null while the server
+/** A reply being revealed step by step; it reaches the chat when it finishes. The AI reports its steps itself (`live`),
+ *  so its reply is not revealed again. `commit` is null while the server
  *  still computes it. Only a simulated run can be stopped: the server may already have stored its drafts. */
-type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: (() => void) | null; restore: string | null; onServer?: true };
+type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: (() => void) | null; restore: string | null; onServer?: true; live?: LiveRun };
 /** One turn for the rules on the server (`body`), for the AI (`ai`), and as a pure transition for the simulation. */
 type Turn = { route: Route; userText: string; body: Record<string, unknown>; ai?: ChatRequest; compute: Compute; restore: string | null };
 /** A turn the AI did not answer. `text` says why when nothing of it is in the conversation. */
@@ -172,13 +173,15 @@ export function ChatWorkspace() {
   const staffOff = staff && !aiOn && history === "ready";
   const busy = running || staffOff || history === "loading"; // a turn sent before the history arrived could show twice
   const runningHere = run?.route === route;
-  const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
+  const replySteps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
+  const steps = run?.live ? [...run.live.ended, ...run.live.now.map(({ agent, tool }) => ({ agent, tool, status: "ok" as const, summary: "", ms: 0 }))] : replySteps;
+  const shownSteps = run?.live ? run.live.ended.length : (run?.shown ?? 0);
 
   // Reveal the run's steps, then commit it to the store (reduced motion: at once).
   useEffect(() => {
     if (!run?.commit) return;
     const { commit } = run;
-    const done = run.shown > steps.length;
+    const done = !!run.live || run.shown > steps.length;
     const t = window.setTimeout(
       () => {
         if (done || reduced) {
@@ -286,7 +289,11 @@ export function ChatWorkspace() {
     const clientMessageId = await openWrite("/api/chat", turn.ai);
     let sent: Awaited<ReturnType<typeof sendChat>>;
     try {
-      sent = await sendChat({ ...turn.ai!, clientMessageId });
+      sent = await sendChat({ ...turn.ai!, clientMessageId }, (event) => {
+        if (!isCurrent()) return;
+        if (event.type === "agent.started") setAnnounce(`${AGENT_NAME[event.agent]} sedang bekerja.`);
+        setRun((r) => (r ? { ...r, live: followRun(r.live ?? { ended: [], now: [] }, event) } : r));
+      });
     } catch (e) {
       if (!(e instanceof ApiFailure) || e.status === 401) throw e;
       if (isRefusal(e) && e.code !== "RUN_IN_PROGRESS") closeWrite(clientMessageId);
@@ -397,7 +404,7 @@ export function ChatWorkspace() {
   ].sort((a, b) => itemAt(a) - itemAt(b));
   if (runningHere) items.push({ kind: "run" });
 
-  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${repeated ? 1 : 0}:${unanswered ? 1 : 0}`;
+  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${run?.live ? steps.length + shownSteps : 0}:${repeated ? 1 : 0}:${unanswered ? 1 : 0}`;
   const lastRoute = useRef(route);
   const lastHistory = useRef(history);
   useLayoutEffect(() => {
@@ -617,7 +624,7 @@ export function ChatWorkspace() {
                         <OwnerBubble key={m.id} text={m.text} live />
                       ))}
                       <div className="hqc-msg is-agent is-live">
-                        {steps.length ? <Steps id="run" steps={steps} shown={run!.shown} running open={openSteps} toggle={toggleStep} /> : null}
+                        {steps.length ? <Steps id="run" steps={steps} shown={shownSteps} running open={openSteps} toggle={toggleStep} /> : null}
                         <p className="hqc-typing" aria-hidden="true">
                           <i />
                           <i />
