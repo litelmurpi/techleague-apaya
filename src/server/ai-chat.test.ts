@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { agentRuns, catalogOffers, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
+import openapi from "../../docs/api/openapi.json";
 import type { ChatEvent } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import type { ModelResolver } from "@/lib/ai/read-only";
@@ -12,6 +13,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, listDrafts } from "./approvals";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { addDays, localDate } from "./local-time";
+import { startDemoSchedules } from "./reports";
 import { SESSION_COOKIE } from "./session";
 import { createTask, listTasks } from "./tasks";
 
@@ -78,6 +80,21 @@ const promo = (offer: string, priceIdr: number) => {
   return { HQ: ["delegate_finance", input], FINANCE: ["evaluate_margin", input], OPS: ["check_stock", input] } satisfies Record<string, Call>;
 };
 
+type Schema = { $ref?: string; type?: string; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
+/** The body of a 200 has exactly the fields OpenAPI gives it, also in each item of a list. */
+function expectSchema(data: unknown, path: keyof typeof openapi.paths) {
+  const { schema } = (openapi.paths[path] as { get: { responses: { 200: { content: { "application/json": { schema: Schema } } } } } }).get.responses[200].content["application/json"];
+  const check = (value: unknown, given: Schema | undefined) => {
+    const wanted = given?.$ref ? (openapi.components.schemas as Record<string, unknown>)[given.$ref.split("/").at(-1)!] as Schema : given;
+    if (Array.isArray(value)) return value.forEach((v) => check(v, wanted?.items));
+    if (!wanted?.properties || !value || typeof value !== "object") return;
+    expect(Object.keys(wanted.properties)).toEqual(expect.arrayContaining(Object.keys(value)));
+    expect(Object.keys(value)).toEqual(expect.arrayContaining(wanted.required ?? []));
+    for (const [key, v] of Object.entries(value)) check(v, wanted.properties[key]);
+  };
+  check(data, schema.properties?.data);
+}
+
 describe("POST /api/chat on the session and data of the server", () => {
   it("turns a goal and a price choice into a draft in Persetujuan, across restarts", async () => {
     const owner = await demo();
@@ -103,8 +120,9 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(await listDrafts(db, owner.actor)).toHaveLength(1);
 
     const chat = createAiChat(async () => db, models.resolve);
-    const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { messages: { text: string }[] } };
-    expect(thread.data.messages.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
+    const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { items: { text: string }[]; nextCursor: null } };
+    expectSchema(thread.data, "/api/chat/conversations/{id}/messages");
+    expect(thread.data.items.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
     expect((await chat.run(request(owner, "/"), done.runId)).status).toBe(200);
     // Nobody else reads it: no session, the staff of this outlet, another demo.
     expect((await chat.run(request(null, "/"), done.runId)).status).toBe(401);
@@ -127,6 +145,26 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(week.cards[0].typedPayload).toMatchObject({ status: "ok", data: { units: actual.units, revenueIdr: actual.revenueIdr, cogsIdr: actual.cogsIdr, grossProfitIdr: actual.grossProfitIdr } });
     calls.FINANCE = ["get_sales_summary", { start, endExclusive: addDays(yesterday, 2) }];
     expect((await ask()).status).toBe("AWAITING_INPUT");
+  });
+
+  it("answers from the stored demand pattern on a new server, asked of Finance or through HQ", async () => {
+    const owner = await demo();
+    await startDemoSchedules(db, owner.actor.outletId);
+    const [shown] = (await getSalesAnalytics(db, owner.actor, {})).insights;
+    if (shown.value?.kind !== "WEEKDAY_WEEKEND_DEMAND") throw new Error("No pattern in Ringkasan.");
+    const { weekendUnits, weekdayUnits, relativeLiftPct } = shown.value;
+    const models = mockModels({ HQ: ["delegate_read", { agent: "FINANCE" }], FINANCE: ["get_demand_pattern", {}] });
+    for (const target of [{ mode: "PERSONAL", agents: ["FINANCE"] }, { mode: "HQ" }]) {
+      const answer = await send(models.resolve, owner, { conversationId: null, message: "Akhir pekan lebih ramai?", target });
+      expect(answer.status).toBe("COMPLETED");
+      expect(answer.cards[0].typedPayload).toMatchObject({ tool: "get_demand_pattern", status: "ok", data: { id: shown.id, value: { weekendUnits, weekdayUnits, relativeLiftPct }, sampleCount: shown.sampleCount, revision: shown.revision } });
+    }
+    const staff = mockModels({ STAFF: ["get_my_tasks", {}] });
+    await send(staff.resolve, await switchDemoRole(db, owner.actor, "STAFF"), { conversationId: null, message: "Akhir pekan lebih ramai?" });
+    expect(staff.seen[0].tools).not.toContain("get_demand_pattern");
+
+    const other = await demo(); // no schedule ran here yet, and the pattern of another outlet does not leak in
+    expect(await send(models.resolve, other, { conversationId: null, message: "Akhir pekan lebih ramai?", target: { mode: "PERSONAL", agents: ["FINANCE"] } })).toMatchObject({ status: "AWAITING_INPUT" });
   });
 
   it("answers staff from the real tasks and promos, without costs, and offers no tool that stores nothing", async () => {

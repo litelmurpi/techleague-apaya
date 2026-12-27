@@ -417,12 +417,13 @@ Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/p
 - **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
 - **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
 - **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
 
-Changed in Ilyas's files, needs Ilyas's review: `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
 
 Open, for Ilyas:
 - The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
-- `GET /api/chat/conversations/{id}/messages` returns `{conversationId, messages}`, while OpenAPI says `{items, nextCursor}`.
 - An open plan is not mentioned to the owner yet (review of PR #21).
 
 Not built: the Chat HQ page does not call `/api/chat` yet.

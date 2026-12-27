@@ -227,7 +227,7 @@ export function createPromoSession(
         if (readRequests.length === 1) {
           const role = readRequests[0];
           const result = await runReadOnlyAgent(role, createFixtureContext(fixture, { workspaceId, outletId: options.outletId, actorRole: "OWNER", agent: role }), resolve, message, signal, [],
-            options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, clock: options.clock } : undefined);
+            options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, memoryStore: options.memoryStore, clock: options.clock } : undefined);
           return { ...result, trace: [...trace, ...result.trace] };
         }
         const budget = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers).budgetIdr;

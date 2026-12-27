@@ -612,7 +612,7 @@ export function createChatHandlers(deps: ChatDeps) {
     if (!canonicalId.safeParse(conversationId).success) return fail(400, requestId, "INVALID_INPUT", "Invalid conversation id.");
     const conversation = await chatStore.getConversation(auth.scope, conversationId);
     if (!conversation) return fail(404, requestId, "NOT_FOUND", "Conversation not found.");
-    return json(200, { data: { conversationId, messages: conversation.messages }, requestId });
+    return json(200, { data: { items: conversation.messages, nextCursor: null }, requestId });
   }
 
   async function getRun(request: Request, runId: string): Promise<Response> {

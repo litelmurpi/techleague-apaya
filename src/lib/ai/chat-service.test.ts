@@ -133,9 +133,9 @@ describe("POST /api/chat owner HQ promo stream", () => {
     const messages = await handlers.getConversationMessages(get(owner), conversationId);
     expect(messages.status).toBe(200);
     const { data } = await messages.json();
-    expect(data.conversationId).toBe(conversationId);
-    expect(data.messages.map((message: { status: string; agent: string | null }) => [message.agent, message.status])).toEqual([[null, "COMPLETED"], ["HQ", "AWAITING_INPUT"], [null, "COMPLETED"], ["HQ", "COMPLETED"]]);
-    expect(data.messages[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
+    expect(data.nextCursor).toBeNull();
+    expect(data.items.map((message: { status: string; agent: string | null }) => [message.agent, message.status])).toEqual([[null, "COMPLETED"], ["HQ", "AWAITING_INPUT"], [null, "COMPLETED"], ["HQ", "COMPLETED"]]);
+    expect(data.items[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
 
     const runResponse = await handlers.getRun(get(owner), second[0].runId);
     const run = (await runResponse.json()).data;
@@ -382,7 +382,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     expect(replay).toContainEqual(expect.objectContaining({ type: "card.upsert", kind: "PO_DRAFT" }));
     expect(artifactStore.state.poDrafts).toMatchObject([{ status: "PENDING_OWNER_APPROVAL" }]);
     const { data } = await (await after.handlers.getConversationMessages(get(owner), conversationId)).json();
-    expect(data.messages).toHaveLength(2);
+    expect(data.items).toHaveLength(2);
     expect((await post(after.handlers, owner, { ...body, clientMessageId: "second" })).status).toBe(429);
     expect(after.state.calls).toEqual([]);
   });
@@ -400,7 +400,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const conflict = await post(after.handlers, staff, { ...body, conversationId });
     expect(conflict.status).toBe(409);
     expect((await errorOf(conflict)).error.code).toBe("IDEMPOTENCY_CONFLICT");
-    expect((await (await after.handlers.getConversationMessages(get(staff), conversationId)).json()).data.messages).toHaveLength(2);
+    expect((await (await after.handlers.getConversationMessages(get(staff), conversationId)).json()).data.items).toHaveLength(2);
     expect(after.state.calls).toEqual([]);
     expect((await post(after.handlers, staff, { ...body, clientMessageId: "one-slot-left" })).status).toBe(200);
   });
@@ -426,7 +426,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     expect(failed.events).toContainEqual(expect.objectContaining({ type: "run.error", code: "RUN_TIMEOUT" }));
     expect(await events(await post(after.handlers, staff, body))).toEqual(failed.events);
     await expect(after.chatStore.finishRun(scope, { ...run, status: "COMPLETED", finishedAt: now.toISOString() }, null)).rejects.toThrow();
-    expect((await (await after.handlers.getConversationMessages(get(staff), run.conversationId)).json()).data.messages).toHaveLength(2);
+    expect((await (await after.handlers.getConversationMessages(get(staff), run.conversationId)).json()).data.items).toHaveLength(2);
     expect(after.state.calls).toEqual([]);
   });
 
@@ -522,7 +522,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const run = (await (await handlers.getRun(get(owner), stream[0].runId)).json()).data;
     expect(run).toMatchObject({ status: "FAILED", events: stream, cards: [], resultRefs: [] });
     const conversation = (await (await handlers.getConversationMessages(get(owner), run.conversationId)).json()).data;
-    expect(conversation.messages.at(-1)).toMatchObject({ status: "FAILED", text: expect.stringContaining("belum dapat disimpan") });
+    expect(conversation.items.at(-1)).toMatchObject({ status: "FAILED", text: expect.stringContaining("belum dapat disimpan") });
   });
 
   it("shares the demo IP bucket across a demo reset and does not charge replays", async () => {
