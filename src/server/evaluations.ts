@@ -5,8 +5,7 @@ import { evaluateCampaign, formatRupiah, type CampaignEvaluation } from "@/lib/u
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import type { ActorScope } from "./session";
-
-const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+import { isUuid } from "./validate";
 
 export type EvaluationView = CampaignEvaluation & {
   id: string;

@@ -2,6 +2,7 @@ import { and, eq, inArray, lte } from "drizzle-orm";
 import { insertPreset, type PresetKey } from "@/db/presets";
 import { memberships, users, workspaces } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
+import { seedDemoHistory } from "./demo-history";
 import { forbidden, notFound } from "./errors";
 import { signSession, type ActorScope, type Role } from "./session";
 
@@ -28,7 +29,9 @@ async function insertDemoWorkspace(ex: Executor, presetKey: PresetKey, now: Date
     { userId: owner.id, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "OWNER" },
     { userId: staff.id, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "STAFF" },
   ]);
-  return { workspaceId: preset.workspaceId, outletId: preset.outletId, ownerId: owner.id, staffId: staff.id };
+  const demo = { workspaceId: preset.workspaceId, outletId: preset.outletId, ownerId: owner.id, staffId: staff.id };
+  await seedDemoHistory(ex, demo, presetKey, now);
+  return demo;
 }
 
 async function issue(demo: DemoWorkspace, role: Role): Promise<IssuedSession> {

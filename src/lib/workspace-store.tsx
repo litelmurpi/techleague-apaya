@@ -116,6 +116,13 @@ export const actions = {
       return { ws: next, result: { ...result, run } };
     }, { showNotice: false });
   },
+  /** Shows the role of the server session, without a message: the visitor did not do anything. */
+  adoptRole(role: Role) {
+    commit({ ...load(), role });
+  },
+  notifyError(text: string) {
+    commit({ ...load(), notice: { kind: "error", text, at: Date.now() } });
+  },
   setRole(role: Role) {
     commit({ ...load(), role, notice: { kind: "ok", text: role === "OWNER" ? "Masuk sebagai Pemilik." : "Masuk sebagai Staf. Persetujuan PO dan kebijakan terkunci.", at: Date.now() } });
   },
