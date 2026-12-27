@@ -459,7 +459,7 @@ Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/p
 - **Reset** replaces only the business on screen.
 - **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
 - **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
-- **One menu per plan** (review of Azfa, 27 Dec): a message that names several menus or several quantities ("Siapkan 10 Latte dan 20 Kopi Susu") gets a question and stores nothing, in the rule-based chat, in automations and in the AI chat (`runtime.ts`, reason `ONE_MENU_PER_PLAN`; needs Ilyas's review). The quantity always belongs to the menu that is planned.
+- **One menu per plan** (review of Azfa, 27 Dec): a message that names several menus or several quantities ("Siapkan 10 Latte dan 20 Kopi Susu") gets a question and stores nothing, in the rule-based chat, in automations and in the AI chat (`runtime.ts`, reason `ONE_MENU_PER_PLAN`; needs Ilyas's review). The quantity always belongs to the menu that is planned. AI validation for #28: HQ must match the parsed menu, quantity and price before delegating to Finance. Missing or conflicting inputs and ambiguous amounts return AWAITING_INPUT with a clarification, without a draft. The parser accepts “untuk 60 orang” as a quantity and “39.000 per porsi” as a unit price.
 
 Not built: a business the visitor makes ("Buat usaha sendiri") still exists only in the browser.
 
