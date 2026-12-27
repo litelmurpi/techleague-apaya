@@ -99,7 +99,7 @@ async function loadWorkspace(ex: Executor, actor: ActorScope, data: OutletData, 
       : []
   );
   const base = createCustomWorkspace({ name: data.outletName, businessType: outlet.businessType as BusinessType, ...data.policy }, actor.outletId, now.getTime());
-  return { ...base, outletName: data.outletName, items: data.items, offers: data.offers, quotes: data.quotes, policy: data.policy, plans, audit: [] };
+  return { ...base, outletName: data.outletName, items: data.items, offers: data.offers.filter((o) => o.isActive), quotes: data.quotes, policy: data.policy, plans, audit: [] };
 }
 
 /** The newest plan of this menu that the owner can still decide on. */
@@ -117,16 +117,6 @@ function askToReplace(message: ChatMessage, proposed: PromoPlan, open: OpenPlan,
     text: `${targetQty} ${offerName} seharga ${formatRupiah(priceIdr)} lolos margin, tetapi belum saya simpan karena rencana v${open.version} (${open.targetQty} paket, ${formatRupiah(open.priceIdr)}) masih ${isReady ? "berjalan. Gantikan rencana itu kalau memang mau diubah." : "terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan."}`,
     steps: message.steps?.filter((s) => !["prepare_po_draft", "generate_promo_poster"].includes(s.tool)),
     cards: [...(message.cards ?? []).filter((c) => c.type !== "approval" && c.type !== "poster"), { type: "replace", offerId, offerName, targetQty, priceIdr, budgetIdr: budgetIdr ?? null, replaces: open }],
-  };
-}
-
-/** Data Usaha still edits the browser simulation, so sending the owner there would not unblock a server answer. */
-function withoutSimulationLinks(message: ChatMessage): ChatMessage {
-  if (!message.cards?.some((c) => c.type === "clarify" && c.href)) return message;
-  return {
-    ...message,
-    text: `${message.text} Catatan: isian di Data Usaha masih simulasi dan belum mengubah data server.`,
-    cards: message.cards.map((c) => (c.type === "clarify" ? { type: "clarify", missing: c.missing } : c)),
   };
 }
 
@@ -189,7 +179,7 @@ export async function runHqChat(
         if (c.type === "approval") return { ...c, draftIds: plan.draftIds };
         return c.type === "poster" ? { ...c, posterId: plan.posterId! } : c;
       });
-      return withoutSimulationLinks({ ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) });
+      return { ...m, id: `msg-${randomUUID()}`, ...(cards ? { cards } : {}) };
     });
     const reply: HqChatReply = { messages, plan };
     await saveReplay(tx, actor.outletId, request, reply, now);

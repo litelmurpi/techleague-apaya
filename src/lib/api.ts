@@ -11,12 +11,12 @@ export class ApiFailure extends Error {
 }
 
 /** Calls an API route and unwraps the `{data}` / `{error}` envelope from docs/api. */
-export async function api<T>(path: string, init: { body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: "POST" | "PATCH"; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const write = init.body !== undefined;
   let res: Response;
   try {
     res = await fetch(path, {
-      method: write ? "POST" : "GET",
+      method: init.method ?? (write ? "POST" : "GET"),
       headers: {
         ...(write ? { "content-type": "application/json" } : {}),
         ...(init.idempotencyKey ? { "idempotency-key": init.idempotencyKey } : {}),

@@ -17,7 +17,8 @@ export type OutletData = {
   policy: Policy;
   items: InventoryItem[];
   quotes: SupplierQuote[];
-  offers: CatalogOffer[];
+  /** Inactive offers are included: open drafts and history still refer to them. */
+  offers: (CatalogOffer & { isActive: boolean })[];
 };
 
 const toNumber = (value: string | null): number | null => (value === null ? null : Number(value));
@@ -74,10 +75,11 @@ export async function loadOutletData(ex: Executor, outletId: string): Promise<Ou
               offerRows.map((o) => o.id)
             )
           );
-  const offers: CatalogOffer[] = offerRows.map((o) => ({
+  const offers: OutletData["offers"] = offerRows.map((o) => ({
     id: o.id,
     name: o.name,
     isBundle: o.isBundle,
+    isActive: o.isActive,
     components: componentRows
       .filter((c) => c.offerId === o.id)
       .map((c) => ({ itemId: c.inventoryItemId, qty: Number(c.qtyBaseUnit) })),
