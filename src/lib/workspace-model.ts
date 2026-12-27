@@ -1348,7 +1348,9 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
   const money = /(?<![\w.,+-])(?:(anggaran(?:\s+belanja)?|budget(?:\s+belanja)?|batas(?:\s+belanja)?|belanja|po|maks(?:imal)?\.?)|(harga(?:\s+jual)?))?(?:\s+(?:maks(?:imal)?\.?|limit|sebesar|hingga|sampai))?\s*[:=]?\s*(rp\.?\s*)?([+-]?\d+(?:[.,]\d+)*)\s*(ribu|rb|juta|jt|k)?\b(?![.,]\d)/g;
   for (const match of text.matchAll(money)) {
     const [, budget, price, rupiah, amount, scale] = match;
-    if (!budget && !price && !rupiah && !scale) continue;
+    const suffix = text.slice((match.index ?? 0) + match[0].length);
+    const perPortion = /^\s*per\s+porsi\b/.test(suffix);
+    if (!budget && !price && !rupiah && !scale && !perPortion) continue;
     // "maks 50 paket" is a quantity, not money.
     if (!rupiah && !scale && /^\s*(?:paket|pcs|cup|porsi|gelas|buah|l|liter|ml|kg|gr|gram)\b/.test(text.slice((match.index ?? 0) + match[0].length))) continue;
     const value = parseIdr(amount, scale);
@@ -1356,7 +1358,7 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
       ambiguousMoney = true;
     } else if (budget) {
       budgets.add(value);
-    } else if (price) {
+    } else if (price || perPortion) {
       prices.add(value);
     } else {
       unlabelled.push(value);
@@ -1381,6 +1383,7 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
     return counts;
   };
   for (const m of text.matchAll(/(?<![\w.,+-])(\d+)\s*(?:paket|pcs|cup|porsi|bundling|bundle|gelas|buah)\b/g)) addQuantity(m[1]);
+  for (const m of text.matchAll(/\buntuk\s+(\d+)\s+orang\b/g)) addQuantity(m[1]);
   const menu = findMenu(text, offers, addQuantity);
   const ambiguousMenu = menu.several || quantities.size > 1;
 
