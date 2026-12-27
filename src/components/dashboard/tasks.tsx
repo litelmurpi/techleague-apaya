@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleCheck, ClipboardList, History, Plus } from "lucide-react";
 import { api } from "@/lib/api";
 import type { StaffTask } from "@/lib/staff-task-view";
-import { refreshOpenTasks, useOpenTasks } from "@/lib/staff-tasks";
+import { refreshOpenTasks, useOpenTasks } from "@/lib/badges";
 import { formatQty, formatWib, type BaseUnit } from "@/lib/umkm-engine";
 import { ErrorText, ServerGate, messageOf, useIdempotentWrite, useServerData, type Session } from "./server-data";
 import { Btn, Empty, Field, Panel, PanelHead, cx, inputCls } from "./ui";

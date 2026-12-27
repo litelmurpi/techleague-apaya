@@ -191,8 +191,13 @@ const toAutomation = (row: AutomationRow, timezone: string): Automation => ({
   lastResult: row.lastResult as Automation["lastResult"],
 });
 
-const toReport = (row: ReportRow, content: unknown = null): Report => {
+/** The summary in what a job wrote, or null when no model wrote one. */
+export function summaryOf(content: unknown): string | null {
   const summary = (content as { aiSummary?: unknown } | null)?.aiSummary;
+  return typeof summary === "string" ? summary : null;
+}
+
+const toReport = (row: ReportRow, content: unknown = null): Report => {
   return {
     id: row.id,
     jobType: row.jobType as ReportType,
@@ -200,7 +205,7 @@ const toReport = (row: ReportRow, content: unknown = null): Report => {
     revision: row.revision,
     trigger: row.trigger as Report["trigger"],
     metrics: row.metricsJson as ReportMetrics,
-    aiSummary: typeof summary === "string" ? summary : null,
+    aiSummary: summaryOf(content),
     createdAt: row.createdAt.toISOString(),
   };
 };
@@ -297,8 +302,11 @@ export async function triggerAutomation(db: Database, actor: ActorScope, id: str
   });
 }
 
-/** OWNER only: the current revision of each report, newest period first. */
-export async function listReports(db: Database, actor: ActorScope, limit = MAX_REPORTS): Promise<Report[]> {
+/**
+ * OWNER only: the current revision of each report, newest period first. `published` puts the latest written first: a correction of an old
+ * period is news, although its period is not.
+ */
+export async function listReports(db: Database, actor: ActorScope, limit = MAX_REPORTS, order: "period" | "published" = "period"): Promise<Report[]> {
   if (actor.role !== "OWNER") throw forbidden();
   const rows = await db
     .select({ report: reports, content: jobArtifacts.contentJson })
@@ -311,7 +319,7 @@ export async function listReports(db: Database, actor: ActorScope, limit = MAX_R
         sql`not exists (select 1 from ${reports} newer where newer.outlet_id = ${reports.outletId} and newer.job_type = ${reports.jobType} and newer.period_start = ${reports.periodStart} and newer.revision > ${reports.revision})`
       )
     )
-    .orderBy(desc(reports.periodEndExclusive), asc(reports.jobType))
+    .orderBy(...(order === "published" ? [desc(reports.createdAt), desc(reports.id)] : [desc(reports.periodEndExclusive), asc(reports.jobType)]))
     .limit(Math.min(Math.max(Math.trunc(limit) || MAX_REPORTS, 1), MAX_REPORTS));
   return rows.map((r) => toReport(r.report, r.content));
 }

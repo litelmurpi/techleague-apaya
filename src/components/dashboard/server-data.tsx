@@ -6,7 +6,7 @@ import { ApiFailure } from "@/lib/api";
 import { onDemoReset } from "@/lib/demo-reset";
 import { createWriter } from "@/lib/pending-writes";
 import { refreshServerDrafts } from "@/lib/server-drafts";
-import { refreshOpenTasks } from "@/lib/staff-tasks";
+import { refreshBadges } from "@/lib/badges";
 import { currentSession, startDemoSession, type Session } from "@/lib/session-role";
 import { Btn, Empty, Panel, useWorkspace } from "./ui";
 
@@ -60,7 +60,7 @@ export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
       return setLoad({ state: "error", message: messageOf(e) });
     }
     void refreshServerDrafts();
-    void refreshOpenTasks();
+    void refreshBadges();
     await refresh();
   }
 

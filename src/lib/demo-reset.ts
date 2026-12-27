@@ -1,6 +1,6 @@
 import { ApiFailure, api } from "./api";
 import { refreshServerDrafts } from "./server-drafts";
-import { refreshOpenTasks } from "./staff-tasks";
+import { refreshBadges } from "./badges";
 import { actions } from "./workspace-store";
 
 const listeners = new Set<() => void>();
@@ -30,6 +30,6 @@ export async function resetDemoSession() {
   }
   actions.reset();
   void refreshServerDrafts();
-  void refreshOpenTasks();
+  void refreshBadges();
   listeners.forEach((l) => l());
 }

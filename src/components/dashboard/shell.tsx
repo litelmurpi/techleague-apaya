@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Coffee,
   Database,
+  Inbox,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -35,18 +36,19 @@ import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
 import { refreshServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
-import { refreshOpenTasks, useOpenTasks } from "@/lib/staff-tasks";
+import { refreshBadges, useInboxNews, useOpenTasks } from "@/lib/badges";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks"; badgeLabel?: string; forStaff?: boolean };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks" | "inbox"; badgeLabel?: string; forStaff?: boolean };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Kerja",
     items: [
       { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
+      { href: "/dashboard/inbox", label: "Inbox", icon: Inbox, badge: "inbox", badgeLabel: "kabar belum dibaca" },
       { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket, forStaff: true },
       { href: "/dashboard/tasks", label: "Tugas", icon: ClipboardList, badge: "tasks", badgeLabel: "tugas terbuka", forStaff: true },
       { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
@@ -72,8 +74,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const TASK_POLL_MS = 30_000;
-const ROLE_SIMULATION = "Peran demo. POS, Tugas, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const BADGE_POLL_MS = 30_000;
+const ROLE_SIMULATION = "Peran demo. Inbox, POS, Tugas, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -99,7 +101,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const { linked, known } = useServerDrafts(state ? activeWorkspace(state).presetKey : "");
   useAutomationScheduler(linked || !known);
   useThemeScope();
-  const badges = { drafts: useOpenDrafts(), tasks: useOpenTasks().length };
+  const badges = { drafts: useOpenDrafts(), tasks: useOpenTasks().length, inbox: useInboxNews().length };
   const role = state?.role;
   // Every page starts from the role of the session, which this reads along with its drafts; without one the simulated role stays.
   useEffect(() => {
@@ -113,10 +115,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   }, [role, pathname, router]);
   useEffect(() => {
     if (!role) return;
-    void refreshOpenTasks();
+    void refreshBadges();
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refreshOpenTasks();
-    }, TASK_POLL_MS);
+      if (document.visibilityState === "visible") void refreshBadges();
+    }, BADGE_POLL_MS);
     return () => clearInterval(timer);
   }, [role, pathname]);
   const [drawer, setDrawer] = useState(false);
