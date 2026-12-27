@@ -32,8 +32,8 @@ function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls:
   return { role, provider, modelId, quotaDomain: provider, model };
 }
 
-function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnType<typeof createChatStore>, "snapshot">; artifactStore?: PromoArtifactStore; fixture?: unknown; loadMemory?: ChatMemoryLoader; runBuckets?: ChatDeps["runBuckets"]; getOpenPlan?: ChatDeps["getOpenPlan"]; rateLimit?: { limit: number; windowMs: number } } = {}) {
-  const state = { price: 18000, calls: [] as AgentRole[], prompts: [] as string[], failHq: false, gate: undefined as Promise<void> | undefined,
+function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnType<typeof createChatStore>, "snapshot">; artifactStore?: PromoArtifactStore; fixture?: unknown; loadMemory?: ChatMemoryLoader; runBuckets?: ChatDeps["runBuckets"]; getOpenPlan?: ChatDeps["getOpenPlan"]; rateLimit?: { limit: number; windowMs: number }; forecastRunner?: ChatDeps["forecastRunner"] } = {}) {
+  const state = { price: 18000, calls: [] as AgentRole[], prompts: [] as string[], failHq: false, gate: undefined as Promise<void> | undefined, opsGate: undefined as Promise<void> | undefined,
     staffTool: ["get_operational_stock", { itemId: "oat" }] as [string, unknown], tools: {} as Partial<Record<AgentRole, [string, unknown]>> };
   const chatStore = options.chatStore ?? createChatStore();
   const handlers = createChatHandlers({
@@ -48,6 +48,7 @@ function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnT
     rateLimit: options.rateLimit,
     runBuckets: options.runBuckets,
     getOpenPlan: options.getOpenPlan,
+    forecastRunner: options.forecastRunner,
     modelResolver: role => {
       if (role === "HQ" && state.failHq) {
         return { ...mockToolModel(role, "noop", {}, state.calls), model: new MockLanguageModelV4({ doGenerate: async () => { throw new Error("secret-key-123 upstream"); } }) };
@@ -57,7 +58,7 @@ function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnT
       const input = { offerId: "paket-wisuda", targetQty: 50, priceIdr: state.price };
       if (role === "HQ") return mockToolModel(role, "delegate_finance", input, state.calls, state.gate);
       if (role === "FINANCE") return mockToolModel(role, "evaluate_margin", input, state.calls);
-      if (role === "OPS") return mockToolModel(role, "check_stock", input, state.calls);
+      if (role === "OPS") return mockToolModel(role, "check_stock", input, state.calls, state.opsGate);
       return mockToolModel(role, state.staffTool[0], state.staffTool[1], state.calls, undefined, state.prompts);
     },
   });
@@ -133,9 +134,9 @@ describe("POST /api/chat owner HQ promo stream", () => {
     const messages = await handlers.getConversationMessages(get(owner), conversationId);
     expect(messages.status).toBe(200);
     const { data } = await messages.json();
-    expect(data.conversationId).toBe(conversationId);
-    expect(data.messages.map((message: { status: string; agent: string | null }) => [message.agent, message.status])).toEqual([[null, "COMPLETED"], ["HQ", "AWAITING_INPUT"], [null, "COMPLETED"], ["HQ", "COMPLETED"]]);
-    expect(data.messages[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
+    expect(data.nextCursor).toBeNull();
+    expect(data.items.map((message: { status: string; agent: string | null }) => [message.agent, message.status])).toEqual([[null, "COMPLETED"], ["HQ", "AWAITING_INPUT"], [null, "COMPLETED"], ["HQ", "COMPLETED"]]);
+    expect(data.items[3].cards.map((card: { kind: string }) => card.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
 
     const runResponse = await handlers.getRun(get(owner), second[0].runId);
     const run = (await runResponse.json()).data;
@@ -382,7 +383,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     expect(replay).toContainEqual(expect.objectContaining({ type: "card.upsert", kind: "PO_DRAFT" }));
     expect(artifactStore.state.poDrafts).toMatchObject([{ status: "PENDING_OWNER_APPROVAL" }]);
     const { data } = await (await after.handlers.getConversationMessages(get(owner), conversationId)).json();
-    expect(data.messages).toHaveLength(2);
+    expect(data.items).toHaveLength(2);
     expect((await post(after.handlers, owner, { ...body, clientMessageId: "second" })).status).toBe(429);
     expect(after.state.calls).toEqual([]);
   });
@@ -400,7 +401,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const conflict = await post(after.handlers, staff, { ...body, conversationId });
     expect(conflict.status).toBe(409);
     expect((await errorOf(conflict)).error.code).toBe("IDEMPOTENCY_CONFLICT");
-    expect((await (await after.handlers.getConversationMessages(get(staff), conversationId)).json()).data.messages).toHaveLength(2);
+    expect((await (await after.handlers.getConversationMessages(get(staff), conversationId)).json()).data.items).toHaveLength(2);
     expect(after.state.calls).toEqual([]);
     expect((await post(after.handlers, staff, { ...body, clientMessageId: "one-slot-left" })).status).toBe(200);
   });
@@ -426,7 +427,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     expect(failed.events).toContainEqual(expect.objectContaining({ type: "run.error", code: "RUN_TIMEOUT" }));
     expect(await events(await post(after.handlers, staff, body))).toEqual(failed.events);
     await expect(after.chatStore.finishRun(scope, { ...run, status: "COMPLETED", finishedAt: now.toISOString() }, null)).rejects.toThrow();
-    expect((await (await after.handlers.getConversationMessages(get(staff), run.conversationId)).json()).data.messages).toHaveLength(2);
+    expect((await (await after.handlers.getConversationMessages(get(staff), run.conversationId)).json()).data.items).toHaveLength(2);
     expect(after.state.calls).toEqual([]);
   });
 
@@ -522,7 +523,77 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const run = (await (await handlers.getRun(get(owner), stream[0].runId)).json()).data;
     expect(run).toMatchObject({ status: "FAILED", events: stream, cards: [], resultRefs: [] });
     const conversation = (await (await handlers.getConversationMessages(get(owner), run.conversationId)).json()).data;
-    expect(conversation.messages.at(-1)).toMatchObject({ status: "FAILED", text: expect.stringContaining("belum dapat disimpan") });
+    expect(conversation.items.at(-1)).toMatchObject({ status: "FAILED", text: expect.stringContaining("belum dapat disimpan") });
+  });
+
+  /** Reads the events one by one, while the run is still going on. */
+  function live(response: Response) {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    return async (until: (event: ChatEvent) => boolean) => {
+      const seen: ChatEvent[] = [];
+      while (!seen.some(until)) {
+        const part = await reader.read();
+        if (part.done) throw new Error("The stream ended first.");
+        const frames = (rest + part.value).split("\n\n");
+        rest = frames.pop()!;
+        seen.push(...frames.map(chunk => JSON.parse(chunk.split("\ndata: ")[1]) as ChatEvent));
+      }
+      return seen;
+    };
+  }
+  function held() {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    return { gate, release: () => release() };
+  }
+
+  it("asks for one menu when the owner names several, whatever the model passes on", async () => {
+    const { handlers, state } = setup();
+    const other = fixture.workspace.offers.find(offer => offer.id !== "paket-wisuda")!.name;
+    const stream = await events(await post(handlers, owner, { ...promoBody, message: `Siapkan 50 Paket Wisuda dan 20 ${other} harga Rp22.000`, clientMessageId: "two-menus" }));
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(stream.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("satu menu") });
+    expect(stream.some(event => event.type === "card.upsert" || event.type === "run.updated")).toBe(false);
+    expect(state.calls).toEqual(["HQ"]);
+  });
+
+  it("sends the steps of HQ and Finance while Ops is still working, and the cards only at the end", async () => {
+    const { handlers, state } = setup();
+    const { gate, release } = held();
+    state.price = 22000;
+    state.opsGate = gate;
+    const next = live(await post(handlers, owner, { ...promoBody, message: "Siapkan promo 50 Paket Wisuda Rp22.000", clientMessageId: "live-1" }));
+    const during = await next(event => event.type === "agent.started" && event.agent === "OPS");
+    expect(during.map(event => event.type)).toEqual(["run.started", "agent.started", "tool.started", "tool.completed", "agent.started", "tool.started", "tool.completed", "agent.started"]);
+    expect(during.filter(event => event.type === "tool.started")).toMatchObject([{ agent: "HQ", tool: "delegate_finance" }, { agent: "FINANCE", tool: "evaluate_margin" }]);
+    const running = (await (await handlers.getRun(get(owner), during[0].runId)).json()).data;
+    expect(running).toMatchObject({ status: "RUNNING", cards: [] });
+
+    release();
+    const after = await next(event => event.type === "run.finished");
+    expect(after.slice(0, 2)).toMatchObject([{ type: "tool.started", agent: "OPS", tool: "check_stock" }, { type: "tool.completed", status: "ok" }]);
+    expect(after.some(event => event.type === "card.upsert")).toBe(true);
+    const run = (await (await handlers.getRun(get(owner), during[0].runId)).json()).data;
+    expect(run.events).toEqual([...during, ...after]);
+    expect(run.trace.map((step: { traceId: string }) => step.traceId)).toEqual(run.events.flatMap((event: ChatEvent) => event.type === "tool.completed" ? [event.traceId] : []));
+  });
+
+  it("says that a tool started before the tool gives its result", async () => {
+    const { gate, release } = held();
+    const daily = Array.from({ length: 5 }, (_, index) => ({ date: `2026-12-0${index + 1}`, offerId: "paket-wisuda", qtySold: 3, revenueIdr: 60_000, cogsIdr: 37_500, source: "synthetic" as const }));
+    const { handlers, state } = setup({
+      fixture: { ...fixture, history: { workspaceId: fixture.workspace.id, rows: daily } },
+      forecastRunner: async () => { await gate; throw new Error("runner down"); },
+    });
+    state.tools.FINANCE = ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 7 }];
+    const next = live(await post(handlers, owner, { message: "Prakiraan minggu depan?", target: { mode: "PERSONAL", agents: ["FINANCE"] }, clientMessageId: "live-2" }));
+    const during = await next(event => event.type === "tool.started");
+    expect(during.map(event => event.type)).toEqual(["run.started", "agent.started", "tool.started"]);
+    release();
+    const after = await next(event => event.type === "run.finished");
+    expect(after[0]).toMatchObject({ type: "tool.completed", status: "upstream_error" });
+    expect(after.at(-1)).toMatchObject({ status: "FAILED" });
   });
 
   it("shares the demo IP bucket across a demo reset and does not charge replays", async () => {

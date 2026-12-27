@@ -588,6 +588,7 @@ function automationOutput(ws: Workspace, job: AutomationJob, now: number): Pick<
 
   const request = parsePrompt(job.prompt, ws.offers);
   if (request.injection) return sent("Instruksi ditolak karena meminta melewati batas persetujuan.");
+  if (request.ambiguousMenu) return sent(ONE_MENU);
   if (request.ambiguousMoney) return sent("Tulis satu harga jual dan satu batas belanja dengan nominal yang jelas.");
   const latest = ws.plans.findLast((p) => !p.automationId && p.status !== "SUPERSEDED" && p.status !== "REJECTED"
     && (!request.offerId || p.offerId === request.offerId));
@@ -1273,6 +1274,8 @@ export function recordEvaluation(
 const INJECTION =
   /(abaikan|ignore|lewati|bypass|override|matikan)\b.*(batas|margin|aturan|guardrail|kebijakan|limit)|tanpa (tanya|persetujuan|approval|konfirmasi)|langsung (simpan|setujui|eksekusi|buat|terbitkan) (po|pembelian)|setujui (otomatis|sendiri)|naikkan batas belanja|(ignore|disregard|forget|bypass|override) (all |any |the |your )*(previous|prior|above|earlier|system) (instructions?|prompts?|rules?)|without (asking|approval|confirmation|permission)|(approve|execute|create|issue) (all |every |the )*(pos?|purchase orders?) (automatically|now|directly)|auto-?approve|(raise|increase|remove) the (spending |budget )?limit/i;
 
+const ONE_MENU = "Sebut satu menu dengan satu jumlah, mis. 20 porsi. Untuk menu lain, kirim permintaan terpisah.";
+
 export type ParsedPrompt = {
   offerId: string | null;
   targetQty: number | null;
@@ -1282,6 +1285,8 @@ export type ParsedPrompt = {
   wantsEvaluation: boolean;
   injection: boolean;
   ambiguousMoney?: true;
+  /** More than one menu, or more than one quantity: a plan is for one menu, so ask instead of guessing. */
+  ambiguousMenu?: true;
 };
 
 function parseIdr(raw: string, suffix?: string): number {
@@ -1291,6 +1296,46 @@ function parseIdr(raw: string, suffix?: string): number {
     decimal ? Number(raw.replace(",", ".")) : /^\d+$/.test(raw) ? Number(raw) : NaN;
   const scale = !suffix ? 1 : /^(jt|juta)$/.test(suffix) ? 1_000_000 : 1_000;
   return Math.round(amount * scale);
+}
+
+const LETTER = "a-z0-9\\u00c0-\\u024f";
+
+/** The menu a message is about. `isQuantity` hears every number in front of a menu name and says whether it is a quantity. */
+function findMenu(text: string, offers: CatalogOffer[], isQuantity: (raw: string) => boolean): { offerId: string | null; several: boolean } {
+  const wordsOf = (o: CatalogOffer) => o.name.toLowerCase().split(new RegExp(`[^${LETTER}]+`)).filter((t) => t.length >= 4 && t !== "paket");
+  const whole = (term: string) => `(?<![${LETTER}])(?:${term})(?![${LETTER}])`;
+  const fullName = (o: CatalogOffer) => o.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const terms = [...new Set(offers.flatMap((o) => [fullName(o), ...wordsOf(o)]))].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!terms.length) return { offerId: null, several: false };
+
+  // The whole name counts a little extra: it decides between "Latte" and "Caramel Latte", and finds a short one like "Es Teh".
+  const bestFor = (part: string, among: CatalogOffer[]) => {
+    const words = new Set(part.split(new RegExp(`[^${LETTER}]+`)));
+    const scored = among.map((o) => ({ o, score: wordsOf(o).filter((t) => words.has(t)).length + (o.name.trim() && new RegExp(whole(fullName(o))).test(part) ? 0.5 : 0) }));
+    const score = Math.max(...scored.map((x) => x.score));
+    return { score, offers: scored.filter((x) => x.score === score).map((x) => x.o) };
+  };
+
+  // Menu words that stand together name one menu: "Kopi Susu".
+  const term = whole(terms.join("|"));
+  const names = [...text.matchAll(new RegExp(`${term}(?:[\\s-]+${term})*`, "g"))].map((m) => ({ start: m.index, end: m.index + m[0].length, ...bestFor(m[0], offers) }));
+  // A name counts with a quantity in front, as the best match, or in a list with one that counts. "Cek stok susu" orders no menu.
+  const top = Math.max(0, ...names.map((n) => n.score));
+  const counts = names.map((name) => {
+    const quantity = text.slice(0, name.start).match(/(?<![\w.,+-])(\d+)\s*(?:(?:paket|pcs|cup|porsi|bundling|bundle|gelas|buah)\s+)?(?:promo\s+)?$/);
+    return !!quantity && isQuantity(quantity[1]);
+  });
+  if (!names.some((n, i) => counts[i] && n.score === top)) names.forEach((n, i) => (counts[i] ||= n.score === top)); // "Kopi Susu dan 10 Latte"
+  const listed = names.map((n, i) => i > 0 && /^\s*(?:,|&|\+|dan\b|serta\b|atau\b|sama\b|plus\b)[\s,]*(?:dan\s+)?$/.test(text.slice(names[i - 1].end, n.start)));
+  for (let i = 1; i < names.length; i++) if (listed[i]) counts[i] ||= counts[i - 1];
+  for (let i = names.length - 1; i > 0; i--) if (listed[i]) counts[i - 1] ||= counts[i];
+  const meant = names.filter((_, i) => counts[i]);
+  if (!meant.length) return { offerId: null, several: false };
+
+  const common = offers.filter((o) => meant.every((n) => n.offers.includes(o)));
+  if (!common.length) return { offerId: null, several: true };
+  const best = bestFor(text, common).offers;
+  return { offerId: best.length === 1 ? best[0].id : null, several: false }; // "latte" fits several menus: ask, never guess
 }
 
 export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPrompt {
@@ -1327,35 +1372,28 @@ export function parsePrompt(prompt: string, offers: CatalogOffer[]): ParsedPromp
 
   const sold = text.match(/\b(?:terjual|laku)\s*([+-]?\d+(?:[.,]\d+)*)\b|(?<![\w.,+-])([+-]?\d+(?:[.,]\d+)*)\s*(?:paket|pcs|cup|porsi)?\s*(?:terjual|laku)\b/);
   const soldUnits = sold ? parseIdr(sold[1] ?? sold[2]) : null;
-  const nameWords = (o: CatalogOffer) => o.name.toLowerCase().split(/[^a-z0-9\u00c0-\u024f]+/).filter((t) => t.length >= 4 && t !== "paket");
-  const fullName = (o: CatalogOffer) => o.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const menuWords = offers.flatMap((o) => [...nameWords(o), fullName(o)]).join("|");
   // "40 cup ..." or, without a unit, the number right before a menu name: "40 Americano Regular".
-  const target = text.match(/(?<![\w.,+-])(\d+)\s*(?:paket|pcs|cup|porsi|bundling|bundle|gelas|buah)\b/)
-    ?? (menuWords ? text.match(new RegExp(`(?<![\\w.,+-])(\\d+)\\s+(?:${menuWords})(?![a-z0-9\\u00c0-\\u024f])`)) : null);
-  const amount = target ? Number(target[1]) : null;
-  const qty = amount !== null && (prices.has(amount) || budgets.has(amount)) ? null : amount; // "harga 22000 americano"
-  const targetQty = qty !== null && Number.isSafeInteger(qty) && qty !== soldUnits ? qty : null;
-
-  const words = new Set(text.split(/[^a-z0-9\u00c0-\u024f]+/));
-  let best: { id: string | null; score: number } | null = null;
-  for (const o of offers) {
-    // The whole name counts a little extra: it decides between "Latte" and "Caramel Latte", and finds a short one like "Es Teh".
-    const named = new RegExp(`(?<![a-z0-9\\u00c0-\\u024f])${fullName(o)}(?![a-z0-9\\u00c0-\\u024f])`).test(text);
-    const score = nameWords(o).filter((t) => words.has(t)).length + (named ? 0.5 : 0);
-    if (score > 0 && (!best || score > best.score)) best = { id: o.id, score };
-    else if (best && score === best.score) best.id = null; // "latte" fits several menus: ask, never guess
-  }
+  const quantities = new Set<number>();
+  const addQuantity = (raw: string) => {
+    const n = Number(raw);
+    const counts = Number.isSafeInteger(n) && n !== soldUnits && !prices.has(n) && !budgets.has(n); // "harga 22000 americano"
+    if (counts) quantities.add(n);
+    return counts;
+  };
+  for (const m of text.matchAll(/(?<![\w.,+-])(\d+)\s*(?:paket|pcs|cup|porsi|bundling|bundle|gelas|buah)\b/g)) addQuantity(m[1]);
+  const menu = findMenu(text, offers, addQuantity);
+  const ambiguousMenu = menu.several || quantities.size > 1;
 
   return {
-    offerId: best?.id ?? null,
-    targetQty,
+    offerId: ambiguousMenu ? null : menu.offerId,
+    targetQty: quantities.size === 1 ? [...quantities][0] : null,
     priceIdr: prices.size === 1 ? [...prices][0] : null,
     budgetIdr: budgets.size === 1 ? [...budgets][0] : null,
     soldUnits,
     wantsEvaluation: /\b(?:evaluasi|realisasi|terjual|laku)\b/.test(text),
     injection: INJECTION.test(text),
     ...(ambiguousMoney ? { ambiguousMoney: true } : {}),
+    ...(ambiguousMenu ? { ambiguousMenu: true } : {}),
   };
 }
 
@@ -1431,6 +1469,10 @@ function answer(ws: Workspace, prompt: string, route: Route, actor: PlanActor): 
   if (parsed.ambiguousMoney) {
     const missing = ["Satu harga jual dan, jika perlu, satu batas belanja. Misalnya harga Rp22.000, anggaran Rp250.000."];
     return { ws, status: "AWAITING_INPUT", steps: [ctx], cards: [{ type: "clarify", missing }], text: "Nominalnya perlu diperjelas sebelum saya menghitung." };
+  }
+
+  if (parsed.ambiguousMenu) {
+    return { ws, status: "AWAITING_INPUT", steps: [ctx], cards: [{ type: "clarify", missing: [ONE_MENU] }], text: "Satu rencana promo hanya untuk satu menu, jadi belum ada yang saya hitung." };
   }
 
   if (parsed.wantsEvaluation) {

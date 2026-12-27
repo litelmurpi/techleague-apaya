@@ -40,10 +40,9 @@ async function waitForRun(runId: string): Promise<RunStatus> {
 
 /**
  * Sends one turn and waits until its result is stored; the conversation is then read from the server.
- * shortcut: the events are only used to follow the run, because the runtime sends its steps together at the end. Show
- * them from here once it sends each step as it happens.
+ * `onEvent` gets every event as it arrives, to show what the agents are doing meanwhile.
  */
-export async function sendChat(body: ChatRequest & { clientMessageId: string }): Promise<{ runId: string; status: RunStatus }> {
+export async function sendChat(body: ChatRequest & { clientMessageId: string }, onEvent: (event: ChatEvent) => void = () => {}): Promise<{ runId: string; status: RunStatus }> {
   let response: Response;
   try {
     response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -59,6 +58,7 @@ export async function sendChat(body: ChatRequest & { clientMessageId: string }):
   const push = createSseParser((event) => {
     runId = event.runId;
     if (event.type === "run.finished") status = event.status;
+    onEvent(event);
   });
   try {
     const reader = response.body.getReader();
