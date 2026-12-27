@@ -36,7 +36,7 @@ Global tokens use `--hq-*` (shared brand/foundations) and `--d-*` (dashboard sem
 | Failure/blocked | `--d-danger`, `--d-danger-bg` | #b42318 / #fdecea | #ff9e95 / semantic tint |
 | Stale/conflict | `--d-stale`, `--d-stale-bg` | #a4470f / #fdeee3 | #ffb47e / semantic tint |
 
-Use matching foreground/background/line tokens for semantic status in both themes. Brand landing accent `--hq-landing-accent` is muted graphite #3f423e; the main button remains high-contrast ink. Agent blue is reserved for AI actions/focus. Agent identity is shared across overview and HQ chat: `--d-agent-hq` (ink), `--d-agent-finance` (green), `--d-agent-ops` (blue), and `--d-agent-creative` (magenta). Role label and relevant icon remain visible; color never carries status or identity alone. Avoid adding unrelated colors to screens. Legacy raw colors in scoped components migrate when those sections are touched.
+Use matching foreground/background/line tokens for semantic status in both themes. Brand landing accent `--hq-landing-accent` is muted graphite #3f423e; the main button remains high-contrast ink. Agent blue is reserved for AI actions/focus. Agent identity is shared across overview and HQ chat: `--d-agent-hq` (ink), `--d-agent-finance` (green), `--d-agent-ops` (blue), and `--d-agent-creative` (magenta). Role label and relevant icon remain visible; color never carries status or identity alone. Status alerts inside cards use the liquid glass `.d-glass` box (even tint, no glow or sheen) with `--tone` set to a semantic color (`--d-ok`, `--d-warn`, `--d-danger`, `--d-stale`); plain information stays unboxed. Avoid adding unrelated colors to screens. Legacy raw colors in scoped components migrate when those sections are touched.
 
 ## Typography and sizing
 

@@ -15,6 +15,13 @@
       "when": 1798052377708,
       "tag": "0001_pos_stock_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798104442590,
+      "tag": "0002_idempotency_records",
+      "breakpoints": true
     }
   ]
 }

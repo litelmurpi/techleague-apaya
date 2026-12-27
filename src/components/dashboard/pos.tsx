@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownUp, Ban, Boxes, CircleAlert, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket, Store } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDownUp, Ban, Boxes, CircleCheck, Minus, PackagePlus, Plus, ReceiptText, ShoppingBasket } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
-import { currentSession, startDemoSession, type Session } from "@/lib/session-role";
 import { formatQty, formatRupiah, type BaseUnit } from "@/lib/umkm-engine";
-import { Btn, Empty, Field, Panel, PanelHead, StatusBadge, cx, inputCls, numCls, tdCls, thCls, useWorkspace } from "./ui";
+import { ErrorText, ServerGate, messageOf, useIdempotentWrite, useServerData, type Session } from "./server-data";
+import { Btn, Empty, Field, Panel, PanelHead, StatusBadge, cx, inputCls, numCls, tdCls, thCls } from "./ui";
 
 // Flow adapted from Sandy's Kedai De Santos cashier: menu grid on the left, cart with cash change on the right,
 // and a bottom bar that opens the cart on narrow screens.
@@ -43,7 +43,6 @@ type Movement = {
   createdAt: string;
 };
 type PosData = { session: Session; menu: MenuItem[]; promos: Promo[]; sales: Receipt[]; stock: StockRow[]; movements: Movement[] };
-type Load = { state: "loading" } | { state: "signed-out" } | { state: "error"; message: string } | { state: "ready"; data: PosData };
 
 const REASON_LABEL = { NO_PRICE: "Belum ada harga", DATA_INCOMPLETE: "Data belum lengkap", OUT_OF_STOCK: "Bahan habis" };
 const KIND_LABEL = { SALE: "Penjualan", VOID: "Pembatalan", RECEIPT: "Barang masuk", ADJUSTMENT: "Koreksi" };
@@ -57,32 +56,8 @@ const INPUT_UNITS: Record<BaseUnit, string[]> = { g: ["g", "kg"], ml: ["ml", "L"
 
 const time = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
 const when = (iso: string) => time.format(new Date(iso));
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Terjadi kesalahan.");
 
-/**
- * One key per intended write. It survives timeouts, so a retry cannot be recorded twice, and is replaced only
- * once the server has given a final answer for it.
- */
-function useIdempotentWrite() {
-  const key = useRef<string | null>(null);
-  return useCallback(async <T,>(path: string, body: unknown): Promise<T> => {
-    key.current ??= crypto.randomUUID();
-    try {
-      const data = await api<T>(path, { body, idempotencyKey: key.current });
-      key.current = null;
-      return data;
-    } catch (e) {
-      if (e instanceof ApiFailure && e.code === "IDEMPOTENCY_CONFLICT") {
-        key.current = null;
-        throw new ApiFailure(e.status, e.code, "Percobaan sebelumnya ternyata sudah tercatat. Periksa riwayat sebelum mengulang.");
-      }
-      throw e;
-    }
-  }, []);
-}
-
-async function fetchData(): Promise<PosData> {
-  const session = await currentSession();
+async function fetchData(session: Session): Promise<PosData> {
   const [menu, promos, sales, stock, movements] = await Promise.all([
     api<{ items: MenuItem[] }>("/api/catalog"),
     api<{ items: Promo[] }>("/api/pos/promos"),
@@ -94,59 +69,16 @@ async function fetchData(): Promise<PosData> {
 }
 
 export function Pos() {
-  const { ws, role } = useWorkspace();
-  const [load, setLoad] = useState<Load>({ state: "loading" });
+  const source = useServerData(fetchData);
+  return (
+    <ServerGate source={source} label="POS" signedOut="POS menyimpan transaksi di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri.">
+      {(data) => <PosTabs data={data} refresh={source.refresh} />}
+    </ServerGate>
+  );
+}
+
+function PosTabs({ data, refresh }: { data: PosData; refresh: () => Promise<void> }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("sell");
-  const latest = useRef(0);
-
-  const refresh = useCallback(async () => {
-    const run = ++latest.current;
-    let next: Load;
-    try {
-      next = { state: "ready", data: await fetchData() };
-    } catch (e) {
-      next = e instanceof ApiFailure && e.status === 401 ? { state: "signed-out" } : { state: "error", message: messageOf(e) };
-    }
-    if (run === latest.current) setLoad(next); // an older, slower load never overwrites a newer one
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh, role]);
-
-  async function startDemo() {
-    setLoad({ state: "loading" });
-    try {
-      await startDemoSession(ws.presetKey === "custom" ? {} : { presetKey: ws.presetKey });
-    } catch (e) {
-      return setLoad({ state: "error", message: messageOf(e) });
-    }
-    await refresh();
-  }
-
-  if (load.state === "loading") {
-    return <div className="mx-auto h-72 max-w-[1320px] rounded-[14px] bg-[var(--d-soft)] d-pulse" aria-busy="true" aria-label="Memuat POS" />;
-  }
-  if (load.state === "signed-out") {
-    return (
-      <Panel className="mx-auto max-w-[640px]">
-        <Empty
-          icon={Store}
-          title="POS menyimpan transaksi di server. Mulai sesi demo untuk membuat outlet contoh milikmu sendiri."
-          action={<Btn variant="primary" onClick={startDemo}>Mulai sesi demo</Btn>}
-        />
-      </Panel>
-    );
-  }
-  if (load.state === "error") {
-    return (
-      <Panel className="mx-auto max-w-[640px]">
-        <Empty icon={CircleAlert} title={load.message} action={<Btn onClick={refresh}>Muat ulang</Btn>} />
-      </Panel>
-    );
-  }
-
-  const { data } = load;
   const isOwner = data.session.actor.role === "OWNER";
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-4">
@@ -191,15 +123,6 @@ export function Pos() {
   );
 }
 
-function ErrorText({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="flex items-start gap-2 rounded-[10px] bg-[var(--d-danger-bg)] px-3 py-2 text-[13.5px] text-[var(--d-danger)]">
-      <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>{children}</span>
-    </p>
-  );
-}
-
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
@@ -228,7 +151,7 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
   const [cartOpen, setCartOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ receipt: Receipt; change: number | null } | null>(null);
+  const [done, setDone] = useState<{ receipt: Receipt & { replayed: boolean }; change: number | null } | null>(null);
   const write = useIdempotentWrite();
 
   // Prices always come from the loaded menu, so a refresh updates the cart too.
@@ -265,7 +188,7 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
     setBusy(true);
     setError(null);
     try {
-      const receipt = await write<Receipt>("/api/pos/sales", {
+      const receipt = await write<Receipt & { replayed: boolean }>("/api/pos/sales", {
         cart: lines.map((l) => ({ offerId: l.item.id, qty: l.qty, sellingPriceIdr: l.price })),
         ...(promo ? { promoRef: promo.planId } : {}),
       });
@@ -418,6 +341,11 @@ function Till({ menu, promos, onChanged }: { menu: MenuItem[]; promos: Promo[]; 
             <h2 className="text-[17px] font-semibold">Transaksi tersimpan</h2>
             <p className="text-[14px] text-[var(--d-mute)]">{done.receipt.lines.map((l) => `${l.qty}× ${l.name}`).join(", ")}</p>
             <p className="text-[24px] font-semibold tabular-nums">{formatRupiah(done.receipt.totalIdr)}</p>
+            {done.receipt.replayed ? (
+              <p className="rounded-[10px] bg-[var(--d-warn-bg)] px-3 py-2.5 text-[13.5px] text-[var(--d-warn)]">
+                Sudah tercatat dari percobaan sebelumnya, jadi tidak dicatat lagi. Kalau ini pesanan lain yang sama, catat sekali lagi.
+              </p>
+            ) : null}
             {done.change !== null ? (
               <p className="w-full rounded-[10px] bg-[var(--d-ok-bg)] px-3 py-2.5 text-[16px] font-semibold tabular-nums text-[var(--d-ok)]">Kembalian {formatRupiah(done.change)}</p>
             ) : null}
@@ -607,10 +535,11 @@ function StockForm({ stock, isOwner, onChanged }: { stock: StockRow[]; isOwner: 
     setBusy(true);
     setResult(null);
     try {
-      if (removing) await write("/api/inventory/adjustments", { items: [{ itemId, delta: -qty, unit }], reason });
-      else await write("/api/inventory/receipts", { items: [{ itemId, qty, unit }], reason });
+      const { replayed } = removing
+        ? await write<{ replayed: boolean }>("/api/inventory/adjustments", { items: [{ itemId, delta: -qty, unit }], reason })
+        : await write<{ replayed: boolean }>("/api/inventory/receipts", { items: [{ itemId, qty, unit }], reason });
       form.reset();
-      setResult({ ok: true, text: `Stok ${item.name} diperbarui.` });
+      setResult({ ok: true, text: replayed ? "Sudah tercatat dari percobaan sebelumnya, jadi stok tidak diubah lagi. Kalau ini catatan lain yang sama, simpan sekali lagi." : `Stok ${item.name} diperbarui.` });
       await onChanged();
     } catch (err) {
       setResult({ ok: false, text: messageOf(err) });

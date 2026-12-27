@@ -506,6 +506,12 @@ export function computeSourceDataHash(
   return hashSnapshot(buildSourceSnapshot(offer, items, quotes, policy));
 }
 
+/** Flat-object equality that ignores key order: a snapshot read back from jsonb has its keys reordered. */
+function sameFields<T extends object>(a: T, b: T): boolean {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
 /** Human-readable differences between two snapshots, for the STALE notice. */
 export function diffSnapshots(before: SourceSnapshot, after: SourceSnapshot): string[] {
   const out: string[] = [];
@@ -528,12 +534,13 @@ export function diffSnapshots(before: SourceSnapshot, after: SourceSnapshot): st
     if (a.unitCostIdr !== b.unitCostIdr)
       out.push(`Biaya ${b.name}: ${formatCostOrEmpty(b.unitCostIdr, b.baseUnit)} → ${formatCostOrEmpty(a.unitCostIdr, a.baseUnit)}`);
   }
-  if (JSON.stringify(before.composition) !== JSON.stringify(after.composition)) out.push("Komposisi paket berubah");
+  if (before.composition.length !== after.composition.length || !before.composition.every((c, i) => sameFields(c, after.composition[i])))
+    out.push("Komposisi paket berubah");
   const quoteKey = (q: SourceSnapshot["quotes"][number]) => `${q.supplierName} ${formatRupiah(q.pricePerPackIdr)}/kemasan, MOQ ${q.moqPacks}`;
   for (const b of before.quotes) {
     const a = after.quotes.find((q) => q.id === b.id);
     if (!a) out.push(`Penawaran ${b.supplierName} tidak aktif lagi`);
-    else if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`Penawaran ${quoteKey(b)} → ${quoteKey(a)}`);
+    else if (!sameFields(a, b)) out.push(`Penawaran ${quoteKey(b)} → ${quoteKey(a)}`);
   }
   for (const a of after.quotes) if (!before.quotes.some((b) => b.id === a.id)) out.push(`Penawaran baru: ${quoteKey(a)}`);
   return out;
