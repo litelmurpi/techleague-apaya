@@ -350,7 +350,7 @@ Status: **In review** on branch `feat/memory-insights` (stacked on `feat/chat-hi
 
 Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `posUnits` and `posCogsIdr`, because till sales keep their own HPP (§2.10), and a closed episode may carry `thresholdAtClose`, because the low-stock line moves with the recent use. All three are optional, existing input stays valid.
 
-Proposed, needs Azfa: at most the last 56 days count (`DEMAND_DAYS`), and the pattern covers the whole outlet, not each menu item.
+Agreed with Azfa's review of PR #19 (27 Dec): at most the last 56 closed days count (`DEMAND_DAYS`), and the pattern covers the whole outlet. A pattern per menu item needs its own sample and comes later. Because the subject is the workspace, `buildClosedLoopPromoContext` in `src/lib/ai/learning.ts` now asks for the insights of the menu item and of the outlet; before, it never found the pattern.
 
 Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox.
 
@@ -362,7 +362,7 @@ Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/p
 
 - **`beginRun(scope, input)`:** one short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model. A refusal is a value, not an error: `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`, `STALE_ACTION` or `RATE_LIMITED` with `retryAt`. A `clientMessageId` that is empty or too long throws the 400 of §2.2.
 - **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The id counts per outlet and user.
-- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Whether the price still holds against current costs is for the runtime to calculate.
+- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Turns count in the order they were reserved, so the late reply of an older run does not take the question over. Whether the price still holds against current costs is for the runtime to calculate.
 - **`finishRun(scope, run, reply, pendingPlan?)`:** stores the status, events, trace, refs, the reply and the open question together, or nothing. Call it before the client gets `run.finished`. It throws when the run already ended or its lease is over, and the first result stays. When it throws on a database error, the run is still `RUNNING` and may be finished again.
 - **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10.
 - **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is `NOT_FOUND` or null, like one that does not exist.
@@ -419,12 +419,13 @@ Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/p
 - **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
 - **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
 - **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
 
-Changed in Ilyas's files, needs Ilyas's review: `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
 
 Open, for Ilyas:
 - The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
-- `GET /api/chat/conversations/{id}/messages` returns `{conversationId, messages}`, while OpenAPI says `{items, nextCursor}`.
 
 The Chat HQ page uses it since §2.21.
 
@@ -445,7 +446,10 @@ Changed in Ilyas's files, needs Ilyas's review: when a price passes but another 
 
 Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
 
-Not built: steps appear after the run, not during it, because the runtime sends them together at the end.
+- **Live steps** (review of Azfa, 27 Dec): `agent.started` goes out when the model of an agent is asked, `tool.started` and `tool.completed` around each tool, all while the run is going on. Cards, text, `run.updated` and `run.finished` still wait for the commit. The page shows them as they arrive. A replay gives the same events in the same order.
+- **Two runs in one thread:** the price question belongs to the turn that was sent last, on the page as in the run store (§2.16). The card of an older run that is answered later has `closed: true`.
+
+For this, `src/lib/ai/progress.ts` is new, and `runtime.ts`, `finance.ts`, `read-only.ts` and `chat-service.ts` report to it. Needs Ilyas's review.
 
 ### 2.22. Implemented by Sandy (27 Des 2026): Kedai Kopi Pagi and moving between the example businesses
 
@@ -456,6 +460,7 @@ Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/p
 - **Reset** replaces only the business on screen.
 - **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
 - **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
+- **One menu per plan** (review of Azfa, 27 Dec): a message that names several menus or several quantities ("Siapkan 10 Latte dan 20 Kopi Susu") gets a question and stores nothing, in the rule-based chat, in automations and in the AI chat (`runtime.ts`, reason `ONE_MENU_PER_PLAN`; needs Ilyas's review). The quantity always belongs to the menu that is planned.
 
 A business the visitor makes is in §2.23.
 
@@ -470,7 +475,7 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 - **`GET /api/session`** gains `ownBusiness: {id, name, businessType} | null`, also while the visitor looks at another shop. The browser builds the list in the sidebar from it, so a reload keeps the business. `POST /api/demo/preset` accepts `custom` to return to it; 404 when there is none.
 - **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
 
-Open: PRD §4 also lists the outlet name. `outlets.name` is the business name on the till, the poster and in the AI context, so the business has one outlet, shown as "Outlet utama". A separate outlet name needs a schema change.
+One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

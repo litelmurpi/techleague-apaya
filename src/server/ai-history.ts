@@ -29,10 +29,11 @@ export async function listAiChat(db: Database, actor: ActorScope, now = new Date
   if (rows.length === 0) return [];
 
   const offers = await db.select({ id: catalogOffers.id, name: catalogOffers.name }).from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId));
-  const newest = new Set<string>(); // threads whose last message was seen
+  // The newest turn of a thread is the one that was asked last: an older run may have stored its reply after it.
+  const newest = new Map<string, string>();
+  for (const { message: m } of rows) if (m.agent === null && !newest.has(m.conversationId)) newest.set(m.conversationId, m.runId);
   const answers = rows.map((row) => {
-    const isLast = !newest.has(row.message.conversationId);
-    newest.add(row.message.conversationId);
+    const isLast = newest.get(row.message.conversationId) === row.message.runId;
     return { ...row, asks: row.message.agent !== null && row.runStatus === "AWAITING_INPUT" ? (row.pending as PendingPlan | null) : null, isLast };
   });
   const openIds = answers.flatMap((a) => (a.isLast && a.asks?.replaces ? [a.asks.replaces.planId] : []));

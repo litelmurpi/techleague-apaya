@@ -1,5 +1,5 @@
 // The stored turns of /api/chat as the Chat HQ page shows them. Pure mapping: every figure was calculated by the tools.
-import type { StoredMessage, StoredRun } from "./ai/chat-service";
+import type { ChatEvent, StoredMessage, StoredRun } from "./ai/chat-service";
 import { formatQty, formatRupiah, type BaseUnit, type HppLine, type MarginResult, type RankedQuote, type StockPlan } from "./umkm-engine";
 import type { Card, ChatMessage, OpenPlan, Route, TraceStep } from "./workspace-model";
 
@@ -25,6 +25,27 @@ const statusText = (status: string) => STATUS_TEXT[status] ?? "Gagal diproses";
 
 export const toSteps = (trace: StoredRun["trace"]): TraceStep[] =>
   trace.map((s) => ({ agent: s.agent, tool: s.tool, status: stepStatus(s.status), summary: statusText(s.status), ms: s.durationMs }));
+
+/** A run while its events arrive: the steps that ended, then what is going on now. */
+export type LiveRun = { ended: TraceStep[]; now: (Pick<TraceStep, "agent" | "tool"> & { traceId?: string })[] };
+
+export function followRun(live: LiveRun, event: ChatEvent): LiveRun {
+  switch (event.type) {
+    case "agent.started":
+      return { ...live, now: [{ agent: event.agent, tool: "model.generate" }] };
+    case "tool.started":
+      // The model has answered by calling this tool.
+      return { ...live, now: [...live.now.filter((s) => s.traceId), { agent: event.agent, tool: event.tool, traceId: event.traceId }] };
+    case "tool.completed": {
+      const step = live.now.find((s) => s.traceId === event.traceId);
+      if (!step) return live;
+      const { agent, tool } = step;
+      return { ended: [...live.ended, { agent, tool, status: stepStatus(event.status), summary: statusText(event.status), ms: event.durationMs }], now: live.now.filter((s) => s !== step) };
+    }
+    default:
+      return live;
+  }
+}
 
 /** The price question a run still waits for, with what only the server knows of it. */
 export type OpenQuestion = { conversationId: string; planId: string; version: number; options: number[]; budgetIdr: number | null; replaces: OpenPlan | null };
@@ -92,6 +113,12 @@ function readCard(tool: string, status: string, data: unknown, offers: Offers): 
       const forecast = d.forecast ?? d;
       const points = forecast.predictions as { date: string; point: number }[];
       return facts(`Prakiraan ${offerName(forecast.entityId)}`, points.map((p) => [day(p.date), `${Math.round(p.point)} porsi`]), points.length ? "Prakiraan dari penjualan yang sudah tercatat, bukan kepastian." : "Riwayat penjualan belum cukup untuk prakiraan.");
+    }
+    case "get_demand_pattern": {
+      const { weekendMean, weekdayMean, relativeLiftPct } = d.value as { weekendMean: number; weekdayMean: number; relativeLiftPct: number | null };
+      const perDay = (n: number) => `${n.toFixed(1).replace(".", ",")} porsi per hari`;
+      const lift = relativeLiftPct === null ? [] : ([["Selisih akhir pekan", `${relativeLiftPct < 0 ? "" : "+"}${relativeLiftPct.toFixed(1).replace(".", ",")}%`]] as [string, string][]);
+      return facts("Pola akhir pekan dan hari kerja", [["Akhir pekan", perDay(weekendMean)], ["Hari kerja", perDay(weekdayMean)], ...lift], `Dari ${d.sampleCount} hari yang tercatat, ${day(d.periodStart)} sampai ${day(d.periodEndExclusive, -1)}, untuk seluruh outlet.`);
     }
     case "get_campaign_evaluation": {
       const e = d.evaluation;

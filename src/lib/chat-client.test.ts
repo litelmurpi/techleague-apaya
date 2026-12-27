@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorText, stepStatus, toCards } from "./ai-chat-view";
+import type { ChatEvent } from "./ai/chat-service";
+import { errorText, followRun, stepStatus, toCards, type LiveRun } from "./ai-chat-view";
 import { ApiFailure } from "./api";
 import { createSseParser, sendChat } from "./chat-client";
 
@@ -53,6 +54,32 @@ describe("chat client", () => {
   });
 });
 
+describe("steps of a run that is going on", () => {
+  it("shows what is running now and keeps what ended", () => {
+    const meta = { runId: "r1", seq: 0, createdAt: "2026-12-27T00:00:00Z" };
+    const tool = (traceId: string, name: string): ChatEvent => ({ type: "tool.started", traceId, agent: "OPS", tool: name, status: "running", ...meta });
+    const end = (traceId: string, status: string): ChatEvent => ({ type: "tool.completed", traceId, resultRef: { entityType: "trace", id: traceId }, safeSummary: "", durationMs: 4, status, ...meta });
+    const states: LiveRun[] = [];
+    const list: ChatEvent[] = [{ type: "agent.started", subRunId: "s", agent: "OPS", modelId: "m", ...meta }, tool("a", "check_stock"), tool("b", "get_inventory_status"), end("a", "ok"), end("b", "blocked"), end("b", "ok")];
+    list.reduce((live, event) => (states.push(followRun(live, event)), states.at(-1)!), { ended: [], now: [] } as LiveRun);
+    expect(states.map((s) => [s.ended.map((x) => `${x.tool}:${x.status}`), s.now.map((x) => x.tool)])).toEqual([
+      [[], ["model.generate"]],
+      [[], ["check_stock"]],
+      [[], ["check_stock", "get_inventory_status"]],
+      [["check_stock:ok"], ["get_inventory_status"]],
+      [["check_stock:ok", "get_inventory_status:wait"], []],
+      [["check_stock:ok", "get_inventory_status:wait"], []],
+    ]);
+  });
+
+  it("hands every event over as it arrives", async () => {
+    const seen: string[] = [];
+    answers(new Response(started + frame({ type: "run.finished", status: "COMPLETED", messageId: "m", resultRefs: [] })));
+    await sendChat(body, (e) => seen.push(e.type));
+    expect(seen).toEqual(["run.started", "run.finished"]);
+  });
+});
+
 describe("cards of an AI reply", () => {
   it("maps tool statuses", () => {
     expect(["ok", "blocked", "missing_data", "FAILED", "upstream_error"].map(stepStatus)).toEqual(["ok", "wait", "warn", "fail", "fail"]);
@@ -62,6 +89,11 @@ describe("cards of an AI reply", () => {
     const read = (tool: string, status: string, data: unknown) => toCards([{ cardId: "c", kind: "tool_result", typedPayload: { tool, status, data }, sourceRefs: [] }], [], null)[0];
     expect(read("get_offer_cost", "not_found", null)).toMatchObject({ type: "facts", rows: [], note: expect.stringContaining("Tidak ditemukan") });
     expect(read("something_new", "ok", { a: 1 })).toMatchObject({ type: "facts", rows: [], note: "Berhasil" });
+    const value = { weekendMean: 38.8, weekdayMean: 27.72, relativeLiftPct: 39.971 };
+    expect(read("get_demand_pattern", "ok", { value, sampleCount: 35, periodStart: "2026-11-19", periodEndExclusive: "2026-12-24" })).toMatchObject({
+      rows: [{ value: "38,8 porsi per hari" }, { value: "27,7 porsi per hari" }, { value: "+40,0%" }],
+      note: expect.stringContaining("19 Nov sampai 23 Des"),
+    });
     expect(read("get_sales_summary", "missing_data", { units: 3, revenueIdr: 60_000, cogsIdr: 30_000, grossProfitIdr: 30_000, start: "2026-12-20", endExclusive: "2026-12-27", observedDays: 6 })).toMatchObject({
       title: "Penjualan 20 Des sampai 26 Des",
       note: expect.stringContaining("6 dari 7 hari"),
