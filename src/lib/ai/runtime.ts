@@ -249,8 +249,10 @@ export function createPromoSession(
             options.artifactStore ? { fixture, workspaceId, outletId: options.outletId, artifactStore: options.artifactStore, memoryStore: options.memoryStore, clock: options.clock } : undefined, progress);
           return { ...result, trace: [...trace, ...result.trace] };
         }
-        const budget = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers).budgetIdr;
-        const result = await evaluatePlan(fixture, requests[0], signal, undefined, budget);
+        const said = parsePrompt(message, parseScopedFixture(fixture, { workspaceId, outletId: options.outletId }).workspace.offers);
+        // The model passes on one menu; it must not drop another one, or mix up their quantities.
+        if (said.ambiguousMenu) return { status: "AWAITING_INPUT" as const, reason: "ONE_MENU_PER_PLAN", trace };
+        const result = await evaluatePlan(fixture, requests[0], signal, undefined, said.budgetIdr);
         return { ...result, trace: [...trace, ...result.trace] };
       } catch {
         return { status: "FAILED" as const, reason: "PROMO_RUN_FAILED", trace };

@@ -575,6 +575,40 @@ describe("HQ agent (deterministic)", () => {
     expect(parsePrompt(prompt, Pagi().offers)).toMatchObject({ offerId, targetQty });
   });
 
+  const menus = (...names: string[]) => names.map((name) => ({ ...Pagi().offers[0], id: name, name }));
+
+  it.each([
+    "Siapkan 10 Latte dan 20 Kopi Susu harga Rp22.000",
+    "Siapkan 20 Kopi Susu dan 10 Latte harga Rp22.000",
+    "Promo 10 Es Teh dan 20 Latte harga Rp22.000",
+    "Siapkan 10 Latte dan Kopi Susu harga Rp22.000",
+    "Siapkan Kopi Susu dan 10 Latte harga Rp22.000",
+    "Siapkan 10 Latte, 20 cup Caramel Latte harga Rp22.000",
+    "Siapkan 10 Latte dan 10 Kopi Susu harga Rp22.000",
+    "Siapkan promo Latte atau Es Teh harga Rp22.000",
+    "Siapkan 10 atau 20 cup Latte, maks 30 cup, harga Rp22.000",
+  ])("asks for one menu and one quantity, and stores no plan: %s", (prompt) => {
+    const offers = menus("Latte", "Kopi Susu", "Caramel Latte", "Es Teh");
+    expect(parsePrompt(prompt, offers)).toMatchObject({ offerId: null, ambiguousMenu: true });
+    const ws = runHq({ ...Pagi(), offers }, prompt, "HQ", owner);
+    expect(ws.chat.at(-1)).toMatchObject({ status: "AWAITING_INPUT", cards: [{ type: "clarify" }] });
+    expect([ws.plans.length, ws.drafts.length]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["Siapkan 10 Latte harga Rp22.000, cek stok susu dan kopi", "Latte", 10],
+    ["Siapkan 20 Kopi Susu harga Rp22.000", "Kopi Susu", 20],
+    ["Siapkan 10 caramel latte harga Rp22.000", "Caramel Latte", 10],
+    ["Siapkan 10 latte caramel harga Rp22.000", "Caramel Latte", 10],
+    ["Siapkan 15 Es Teh harga Rp8.000", "Es Teh", 15],
+    ["Siapkan Latte 30 cup harga Rp22.000", "Latte", 30],
+    ["Siapkan 10 kopi susu harga Rp22.000, 10 cup saja", "Kopi Susu", 10],
+  ])("keeps the quantity with its menu in %s", (prompt, offerId, targetQty) => {
+    const parsed = parsePrompt(prompt, menus("Latte", "Kopi Susu", "Caramel Latte", "Es Teh"));
+    expect(parsed).toMatchObject({ offerId, targetQty });
+    expect(parsed.ambiguousMenu).toBeUndefined();
+  });
+
   it.each([
     ["harga 22 ribu, budget Rp 3 juta", 22_000, 3_000_000],
     ["harga maksimal Rp24.000", 24_000, null],

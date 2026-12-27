@@ -548,6 +548,16 @@ describe("POST /api/chat run lifecycle hardening", () => {
     return { gate, release: () => release() };
   }
 
+  it("asks for one menu when the owner names several, whatever the model passes on", async () => {
+    const { handlers, state } = setup();
+    const other = fixture.workspace.offers.find(offer => offer.id !== "paket-wisuda")!.name;
+    const stream = await events(await post(handlers, owner, { ...promoBody, message: `Siapkan 50 Paket Wisuda dan 20 ${other} harga Rp22.000`, clientMessageId: "two-menus" }));
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(stream.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("satu menu") });
+    expect(stream.some(event => event.type === "card.upsert" || event.type === "run.updated")).toBe(false);
+    expect(state.calls).toEqual(["HQ"]);
+  });
+
   it("sends the steps of HQ and Finance while Ops is still working, and the cards only at the end", async () => {
     const { handlers, state } = setup();
     const { gate, release } = held();
