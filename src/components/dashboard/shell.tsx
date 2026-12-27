@@ -69,7 +69,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Evaluasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -353,7 +353,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Transaksi POS, stok, draf PO, PO dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster, evaluasi, otomasi dan usaha buatan sendiri, juga kembali ke data awal.
+            Transaksi POS, stok, draf PO, PO, evaluasi dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster, otomasi dan usaha buatan sendiri, juga kembali ke data awal.
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">

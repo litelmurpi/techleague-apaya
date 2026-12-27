@@ -565,18 +565,27 @@ export type CampaignEvaluation = {
   achievementPct: number;
 };
 
+/** Units of a promo sold through the till, with the HPP stored on those sales. */
+export type RecordedSales = { units: number; cogsIdr: number };
+
+/**
+ * `actualUnitsSold` is the total. The part the till recorded keeps the HPP of its own sales; the rest, and every
+ * unit when nothing was recorded, costs the HPP of the plan.
+ */
 export function evaluateCampaign(
   targetQty: number,
   actualUnitsSold: number,
   priceIdr: number,
-  hppIdr: number
+  hppIdr: number,
+  recorded?: RecordedSales
 ): CampaignEvaluation {
   if (!Number.isInteger(targetQty) || targetQty < 1) throw new RangeError("Target harus bilangan bulat minimal 1.");
   if (!Number.isInteger(actualUnitsSold) || actualUnitsSold < 0)
     throw new RangeError("Unit terjual harus bilangan bulat 0 atau lebih.");
   const targetRevenueIdr = targetQty * priceIdr;
   const actualRevenueIdr = actualUnitsSold * priceIdr;
-  const actualCogsIdr = actualUnitsSold * hppIdr;
+  const known = recorded && recorded.units <= actualUnitsSold ? recorded : { units: 0, cogsIdr: 0 };
+  const actualCogsIdr = known.cogsIdr + (actualUnitsSold - known.units) * hppIdr;
   return {
     targetQty,
     actualUnitsSold,
