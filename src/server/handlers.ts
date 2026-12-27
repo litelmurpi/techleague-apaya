@@ -294,15 +294,18 @@ export function createHandlers(
 
     cronDispatch: route({ write: false }, async ({ request, db, rid }) => {
       assertScheduler(request);
+      // Leave time for a worker’s 15-second model timeout and to persist its result.
+      const startJobsUntil = performance.now() + 40_000;
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
       const drain = (worker: ReturnType<typeof createStockWorker>) => afterResponse(async () => {
-        for (let i = 0; i < 3; i++) {
+        while (performance.now() < startJobsUntil) {
           const result = await worker.runOnce();
-          if (result.state === "IDLE" || result.state === "BUSY" || result.state === "RETRY_DELAYED") break;
+          if (result.state === "IDLE" || result.state === "BUSY") break;
         }
       });
-      if (reportResolver) drain(createReportWorker(db, reportResolver));
+      const reportWorker = reportResolver && createReportWorker(db, reportResolver);
+      if (reportWorker) drain(reportWorker);
       if (stockResolver) drain(createStockWorker(db, stockResolver));
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
       return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);

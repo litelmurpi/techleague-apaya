@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
@@ -7,6 +8,7 @@ import type { Database } from "@/db/types";
 import { closedPeriod } from "@/lib/ai/jobs";
 import { getSalesAnalytics } from "./analytics";
 import { listAudit } from "./approvals";
+import { getPolicy, updatePolicy } from "./business-data";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { ApiError } from "./errors";
@@ -241,6 +243,9 @@ it("summarizes the exact POS revision through cron without a dashboard or duplic
     expect(response.status).toBe(200);
     await pending.shift()!();
   };
+  await s.run(at);
+  const policy = await getPolicy(database, s.owner);
+  await updatePolicy(database, s.owner, { version: policy.version, marginMinPct: policy.marginMinPct + 1 }, at);
   await cron();
   const first = (await s.rows()).find(row => row.periodStart === "2026-12-24")!;
   expect(inputs).toContainEqual(expect.objectContaining({ revision: 1, ...first.metricsJson as object }));
@@ -261,6 +266,61 @@ it("summarizes the exact POS revision through cron without a dashboard or duplic
   expect(inputs).toHaveLength(count);
   expect(await s.reportJobs()).toEqual(done);
   expect((await listReports(database, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: "Ringkasan " + count });
+});
+
+it("leaves reports queued without Finance, drains across outlets past a retry and resumes after the time limit", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "performance"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let index = 0; index < 6; index++) await scenario(database);
+  const reportsInQueue = async () => (await database.select().from(jobs)).filter(job => job.jobType === "DAILY_REPORT");
+  const pending: (() => Promise<unknown>)[] = [];
+  const schedule = (task: () => Promise<unknown>) => { pending.push(task); };
+  const cron = (h: ReturnType<typeof createHandlers>) => h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+    headers: { authorization: "Bearer rahasia-uji" },
+  }));
+
+  const unconfigured = vi.fn(() => { throw new Error("No Finance model configured"); });
+  expect((await cron(createHandlers(async () => database, schedule, unconfigured))).status).toBe(200);
+  expect(unconfigured).toHaveBeenCalledWith("FINANCE", "primary");
+  expect(pending).toHaveLength(0);
+  const queued = await reportsInQueue();
+  expect(queued).toHaveLength(6);
+  expect(queued.every(job => job.state === "QUEUED" && job.attempt === 0)).toBe(true);
+
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+      if (calls === 1) vi.advanceTimersByTime(40_001);
+      if (calls === 2) throw new APICallError({ message: "Unavailable", url: "https://example.invalid", requestBodyValues: {}, statusCode: 503, isRetryable: true });
+      return {
+        content: [{ type: "text", text: "Ringkasan" }], finishReason: { unified: "stop", raw: undefined }, warnings: [],
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      };
+    },
+  });
+  const h = createHandlers(async () => database, schedule, (role, selection) => {
+    if (selection === "fallback") throw new Error("No fallback");
+    return { role, provider: "mock", modelId: "mock", quotaDomain: "mock", model };
+  });
+  const tick = async () => {
+    expect((await cron(h)).status).toBe(200);
+    await pending.shift()!();
+  };
+  await tick();
+  expect(calls).toBe(1);
+  expect((await reportsInQueue()).filter(job => job.state === "QUEUED")).toHaveLength(5);
+
+  await tick();
+  const next = await reportsInQueue();
+  expect(next.filter(job => job.state === "COMPLETED")).toHaveLength(5);
+  expect(next.filter(job => job.state === "RETRY_DELAYED")).toHaveLength(1);
+
+  vi.advanceTimersByTime(30_001);
+  await tick();
+  expect((await reportsInQueue()).every(job => job.state === "COMPLETED")).toBe(true);
+  expect(calls).toBe(7);
 });
 
 it("AT-20: the scheduler writes the report while nobody has the page open, and reading writes nothing", async () => {

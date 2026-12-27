@@ -113,6 +113,16 @@ describe("deterministic job routing", () => {
     expect(store.listArtifacts()).toHaveLength(2);
   });
 
+  it("releases the report lease and schedules a retry after a transient report read failure", async () => {
+    const { job: queued } = await store.enqueueJob(reportJob("DAILY_REPORT", "2026-12-19", "2026-12-20"));
+    const loadReport = vi.fn().mockRejectedValueOnce(new Error("temporary read error"));
+    const run = runner(noModel, { loadReport });
+    expect(await run.runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "REPORT_LOAD_FAILED", retryAt: now + 30_000 });
+    expect(store.getJob(queued.jobId)).toMatchObject({ state: "RETRY_DELAYED", attempt: 1 });
+    expect(await run.runOnce()).toEqual({ state: "IDLE" });
+    expect(loadReport).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses open, malformed or uncovered periods without calling a model", async () => {
     await store.enqueueJob(reportJob("DAILY_REPORT", "2026-12-20", "2026-12-21"));
     await store.enqueueJob(reportJob("MONTHLY_REPORT", "2026-11-02", "2026-12-02"));

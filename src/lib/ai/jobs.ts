@@ -304,7 +304,6 @@ export function createJobRunner(options: {
   resolve: ModelResolver;
   loadScope?: (workspaceId: string, outletId: string) => JobScope | null | Promise<JobScope | null>;
   loadReport?: (claim: ClaimedJob, period: z.output<typeof periodPayload>) => Promise<{
-    policyVersion: string;
     reportId: string;
     metrics: import("../reports-view").ReportMetrics;
   } | null>;
@@ -395,9 +394,13 @@ export function createJobRunner(options: {
     if (options.loadReport && (claim.jobType === "DAILY_REPORT" || claim.jobType === "MONTHLY_REPORT")) {
       const period = periodPayload.safeParse(claim.payload);
       if (!period.success) return finish(claim, trace, "FAILED", "INVALID_PAYLOAD");
-      const report = await options.loadReport(claim, period.data);
+      let report;
+      try {
+        report = await options.loadReport(claim, period.data);
+      } catch {
+        return finish(claim, trace, "RETRY_DELAYED", "REPORT_LOAD_FAILED", clock() + backoff(claim.attempt));
+      }
       if (!report) return finish(claim, trace, "BLOCKED", "REPORT_SCOPE_DENIED");
-      if (report.policyVersion !== claim.policyVersion) return finish(claim, trace, "BLOCKED", "POLICY_CHANGED");
       const facts = { jobType: claim.jobType, ...period.data, ...report.metrics };
       const model = await summarize(claim, "FINANCE", facts, trace);
       if ("state" in model) return finish(claim, trace, model.state, model.reason, model.retryAt);
