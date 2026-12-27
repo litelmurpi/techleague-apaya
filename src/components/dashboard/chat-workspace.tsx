@@ -2,10 +2,10 @@
 
 // Chat HQ: a full-screen agent workspace (rail, thread list, thread pane). Threads are the routing targets.
 // Replies come from the server (POST /api/plans/chat), which stores a viable plan as PO drafts, so the draft
-// cards here are the ones in Persetujuan. A usaha without a server session of its own falls back to the
+// cards here are the ones in Persetujuan. It keeps the conversation too, so a reload shows it again. A usaha without a server session of its own falls back to the
 // browser simulation (runHq / runPlanFromChat).
 import Link from "next/link";
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -49,11 +49,12 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
+import { loadChatHistory } from "@/lib/chat-history";
 import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
 import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
-import { resetDemoSession } from "@/lib/demo-reset";
+import { onDemoReset, resetDemoSession } from "@/lib/demo-reset";
 import { PoDraftCard } from "./po-draft-card";
 import { PosterSvg } from "./poster";
 import { messageOf } from "./server-data";
@@ -135,15 +136,19 @@ export function ChatWorkspace() {
   const view: ChatView = { chat: ws.chat, drafts: [...server.drafts, ...ws.drafts] };
   /** A turn that waits for a demo session, because the server had none. */
   const [waiting, setWaiting] = useState<Turn | null>(null);
+  /** A turn that turned out to be answered already, above. Only the owner decides to ask it again. */
+  const [repeated, setRepeated] = useState<Turn | null>(null);
   /** The server turn in flight, and its reply once it arrived but is still being revealed. */
   const active = useRef(0);
   const unsaved = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
+  const [history, setHistory] = useState<"loading" | "ready" | "failed">("loading");
 
   const thread = THREADS.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
   const setText = (v: string) => setTexts((m) => ({ ...m, [route]: v }));
   const running = !!run;
+  const busy = running || history === "loading"; // a turn sent before the history arrived could show twice
   const runningHere = run?.route === route;
   const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
 
@@ -174,12 +179,30 @@ export function ChatWorkspace() {
     };
   }, []);
 
+  const readHistory = useCallback(
+    () =>
+      loadChatHistory().then(
+        () => setHistory("ready"),
+        (e: unknown) => setHistory(e instanceof ApiFailure && e.status === 401 ? "ready" : "failed"), // signed out: nothing is stored yet
+      ),
+    [],
+  );
+  const reloadHistory = useCallback(() => {
+    setHistory("loading");
+    return readHistory();
+  }, [readHistory]);
+  useEffect(() => {
+    void readHistory();
+    return onDemoReset(() => void reloadHistory());
+  }, [readHistory, reloadHistory, role]);
+
   async function start(turn: Turn) {
-    if (running) return;
+    if (busy) return;
     const next = waitForServer(turn);
     const { at } = next;
     active.current = at;
     setWaiting(null);
+    setRepeated(null);
     setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
     const simulate = () => setRun(prepareRun(turn.route, turn.userText, turn.compute, turn.restore));
     const { presetKey } = ws;
@@ -197,13 +220,22 @@ export function ChatWorkspace() {
         throw e;
       });
       closeWrite(clientMessageId);
+      // The conversation already shows this very reply. One click is one request: nothing is sent again by itself.
+      if (mounted.current && active.current === at && reply.messages.every((m) => ws.chat.some((x) => x.id === m.id))) {
+        setRun(null);
+        setRepeated(turn);
+        return setAnnounce("Pesan ini sudah dijawab sebelumnya. Tidak ada rencana baru.");
+      }
       // The cards need their drafts. If this read fails the reply still shows, with a link to Persetujuan.
       if (reply.plan) await loadServerDrafts(session).catch(() => undefined);
       const commit = () => {
         unsaved.current = null;
         actions.addChatReply(presetKey, reply);
       };
-      if (!mounted.current) return commit();
+      if (!mounted.current) {
+        commit();
+        return void loadChatHistory().catch(() => undefined); // a load that began before this turn was stored must not win
+      }
       if (active.current !== at) return; // the demo was reset meanwhile
       unsaved.current = commit;
       setRun((r) => (r ? { ...r, preview: reply.messages, commit } : r));
@@ -223,18 +255,19 @@ export function ChatWorkspace() {
     } catch (e) {
       return actions.notifyError(messageOf(e));
     }
+    await reloadHistory(); // drops what an expired demo left here
     await start(turn);
   }
 
   function send(raw: string) {
     const p = raw.trim();
-    if (!p || p.length > 500 || running) return;
+    if (!p || p.length > 500 || busy) return;
     void start({ route, userText: p, body: { route, message: p }, compute: (w, rl, now) => runHq(w, p, route, { role: rl, now }), restore: raw });
     setText("");
   }
 
   function choosePrice({ offerName, replaces, ...plan }: PriceChoice) {
-    if (running) return;
+    if (busy) return;
     const userText = priceChoiceText(plan.priceIdr, plan.targetQty, offerName, replaces);
     // The server replaces only the plan this card showed, and refuses when another one is open by now.
     const body = { action: { type: "SELECT_PRICE", ...plan, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
@@ -275,15 +308,17 @@ export function ChatWorkspace() {
   ].sort((a, b) => itemAt(a) - itemAt(b));
   if (runningHere) items.push({ kind: "run" });
 
-  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}`;
+  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${repeated ? 1 : 0}`;
   const lastRoute = useRef(route);
+  const lastHistory = useRef(history);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const jump = lastRoute.current !== route || reduced;
+    const jump = lastRoute.current !== route || lastHistory.current !== "ready" || reduced; // the stored conversation opens at its end
     lastRoute.current = route;
+    lastHistory.current = history;
     el.scrollTo({ top: el.scrollHeight, behavior: jump ? "auto" : "smooth" });
-  }, [lastKey, route, reduced, pane]);
+  }, [lastKey, route, reduced, pane, history]);
 
   const visible = searchThreads(view, query, onlyAction);
   const actionCount = THREADS.filter((t) => threadNeedsAction(view, t.route)).length;
@@ -430,14 +465,26 @@ export function ChatWorkspace() {
         <NoticeBar />
 
         <div className="hqc-thread" ref={scroller}>
-          {items.length === 0 && waiting?.route !== route ? (
+          {history === "failed" ? (
+            <div className="hqc-empty-list" role="status">
+              <p>Percakapan yang tersimpan belum bisa dimuat.</p>
+              <button type="button" className="hqc-btn" onClick={() => void reloadHistory()}>
+                Coba lagi
+              </button>
+            </div>
+          ) : null}
+          {items.length === 0 && history === "loading" ? (
+            <p className="hqc-time" role="status">
+              Memuat percakapan…
+            </p>
+          ) : items.length === 0 && waiting?.route !== route ? (
             <div className="hqc-empty">
               <Avatar agent={thread.agent} size={44} />
               <p className="hqc-empty-title">{route === "HQ" ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
               {chips.length ? (
                 <div className="hqc-suggest" role="group" aria-label="Contoh permintaan">
                   {chips.map((c) => (
-                    <button key={c.id} type="button" className="hqc-chip" disabled={running} onClick={() => send(c.prompt)}>
+                    <button key={c.id} type="button" className="hqc-chip" disabled={busy} onClick={() => send(c.prompt)}>
                       {c.label}
                     </button>
                   ))}
@@ -460,7 +507,7 @@ export function ChatWorkspace() {
                     it.m.role === "user" ? (
                       <OwnerBubble text={it.m.text} />
                     ) : (
-                      <AgentReply m={it.m} open={openSteps} toggle={toggleStep} onChoose={choosePrice} disabled={running} />
+                      <AgentReply m={it.m} open={openSteps} toggle={toggleStep} onChoose={choosePrice} disabled={busy} />
                     )
                   ) : it.kind === "stopped" ? (
                     <>
@@ -500,6 +547,14 @@ export function ChatWorkspace() {
               </div>
             </>
           ) : null}
+          {repeated?.route === route && !running ? (
+            <div className="hqc-msg is-agent">
+              <p className="hqc-bubble">Pesan “{repeated.userText}” sudah dijawab sebelumnya dan balasannya ada di atas, jadi tidak ada yang dibuat ulang.</p>
+              <Btn className="self-start" onClick={() => start(repeated)}>
+                Kirim sebagai pesan baru
+              </Btn>
+            </div>
+          ) : null}
         </div>
 
         <form
@@ -528,7 +583,7 @@ export function ChatWorkspace() {
               <Square size={13} fill="currentColor" aria-hidden="true" />
             </button>
           ) : (
-            <button key="send" type="submit" className="hqc-send" aria-label="Kirim" title={running ? "Tunggu agen selesai" : "Kirim"} disabled={!text.trim() || running}>
+            <button key="send" type="submit" className="hqc-send" aria-label="Kirim" title={running ? "Tunggu agen selesai" : "Kirim"} disabled={!text.trim() || busy}>
               <ArrowUp size={17} aria-hidden="true" />
             </button>
           )}
@@ -548,7 +603,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster di browser ini kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server juga diganti outlet contoh baru.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server juga diganti outlet contoh baru.</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -561,6 +616,7 @@ export function ChatWorkspace() {
                 active.current = 0;
                 unsaved.current = null;
                 setWaiting(null);
+                setRepeated(null);
                 setRun(null);
                 setStopped([]);
                 setTexts({});

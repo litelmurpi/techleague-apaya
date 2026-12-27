@@ -15,6 +15,7 @@ import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
+import { listChat } from "./chat-history";
 import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
@@ -137,6 +138,8 @@ export function createHandlers(
     }),
 
     plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
+
+    hqChatHistory: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listChat(db, actor)), rid)),
 
     hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { clientMessageId, route, message, action } = await readJson(request);

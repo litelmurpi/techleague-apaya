@@ -26,7 +26,7 @@ import {
 } from "./workspace-model";
 
 import { mergeBusinessData, type BusinessData } from "./business-data";
-import { addChatReply, mergeServerPlans, type ServerPlan } from "./server-plans";
+import { addChatReply, mergeServerChat, mergeServerPlans, type ServerPlan } from "./server-plans";
 import type { DraftStatus } from "./umkm-engine";
 
 export type Notice = { kind: "ok" | "error"; text: string; at: number };
@@ -164,6 +164,9 @@ export const actions = {
   },
   addChatReply(presetKey: string, reply: { messages: ChatMessage[]; plan: PromoPlan | null }) {
     updatePreset(presetKey, (ws) => addChatReply(ws, reply));
+  },
+  mergeServerChat(presetKey: string | null, messages: ChatMessage[]) {
+    updatePreset(presetKey, (ws) => mergeServerChat(ws, messages));
   },
   notifyOk(text: string) {
     commit({ ...load(), notice: { kind: "ok", text, at: Date.now() } });

@@ -8,6 +8,7 @@ import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approval
 import { createDemoSession } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { recordEvaluation } from "./evaluations";
+import { listChat } from "./chat-history";
 import { runHqChat } from "./hq-chat";
 import { createJobStore, enqueueJob } from "./job-store";
 import { createPlan } from "./plans";
@@ -89,6 +90,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const results = await Promise.all(Array.from({ length: 8 }, () => runHqChat(db, actor, message)));
     expect(new Set(results.map((r) => r.plan!.id)).size).toBe(1);
     expect((await listDrafts(db, actor)).map((d) => d.status)).toEqual(["PENDING"]);
+    expect(await listChat(db, actor)).toEqual(results[0].messages);
   });
 
   it("different drafts approved at once each get their own PO number", async () => {

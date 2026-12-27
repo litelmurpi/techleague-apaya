@@ -149,7 +149,7 @@ Rules other builders rely on:
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
 - **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
-Proposed, needs agreement: void and adjustment are OWNER only, receipts are open to STAFF (Azfa); manual discounts are refused, promo price comes from an approved plan (Azfa); low-stock thresholds are not stored yet (Azfa).
+Agreed with Azfa, 25 Dec: void and adjustment are OWNER only, receipts are open to STAFF; manual discounts are refused, the promo price comes from an approved plan; low stock is derived (§2.6), no threshold is stored. A receipt with `poRef` is checked against a PO of the same outlet and capped at the ordered quantity.
 
 ### 2.4. Implemented by Sandy (24 Des 2026): Persetujuan page on the server
 
@@ -190,7 +190,7 @@ Status: **In review** ([PR #10](https://github.com/litelmurpi/techleague-apaya/p
 - **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. The effective limit is the stricter of this and the outlet policy, worked out again each time. Null uses the outlet policy.
 - **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
 - **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
-- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is empty after a reload, because the page does not read it back; the plans and drafts are. Each reply is kept only to answer a retry.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is stored too and comes back after a reload (§2.14). Each reply is kept only to answer a retry.
 - **Still simulated:** Evaluasi and drafts made by Otomasi. Data Usaha moved to the server in §2.8.
 
 ### 2.8. Implemented by Sandy (24 Des 2026): Data Usaha on the server
@@ -311,6 +311,28 @@ Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks
 Differs from the first proposal (owner only agreed with Azfa, 25 Dec): owner only, because it holds revenue and purchase totals; staff read `GET /api/tasks`. No `cursor` or `status`, the list is short.
 
 For Ilyas: an `ops_finding` of a `STOCK_CRITICAL` job shows up here by itself once it has an `aiSummary`. Findings of other job types (`FORECAST_RISK`, `PROMO_PLAN`) have no entry yet.
+
+### 2.14. Implemented by Sandy (24 Des 2026): stored Chat HQ conversations
+
+Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbox`). Code: `src/server/chat-history.ts`, `src/lib/chat-history.ts`, migration `0010_chat_history` (`chat_conversations`, `chat_messages`).
+
+- **What is stored:** the owner's message and the reply with its steps and cards, in the same transaction as the plan and drafts of that turn. A repeated `clientMessageId` stores nothing again.
+- **`GET /api/plans/chat`:** OWNER, staff get 403. `items`: the newest 200 messages over all threads, oldest first, in the same shape as `messages` of the `POST`.
+- **Isolation:** one thread per agent for each user and outlet. Another owner of the same outlet does not see it, and gets no reply of it by sending the same `clientMessageId`: the id counts per person.
+- **After a lost answer:** the page keeps the id across a reload. If the repeated message turns out to be answered already, the page says so and stops; asking it again as a new message is a separate button. One click is one request.
+- **Figures in old cards** are those of that moment. The status of a draft is read live, and picking a price from an old card is calculated again.
+- **Deletion:** "Reset demo" and the removal of expired demos delete conversations with the outlet.
+- **Not stored:** the browser simulation of a custom business or another preset.
+
+**Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. They do not show up in `GET /api/plans/chat`.
+
+| `StoredMessage` in `chat-service.ts` | Column |
+| --- | --- |
+| `id`, `runId`, `text`, `status`, `createdAt` | same name; `status` may be null for the user's message |
+| `agent` | `agent`, null = the user |
+| `cards`, `resultRefs` | inside `content_json` |
+
+Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` (events, trace, pending action) and the per-hour limit have no table yet. For STAFF, `route` needs a value that Ilyas picks.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

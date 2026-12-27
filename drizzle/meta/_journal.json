@@ -71,6 +71,13 @@
       "when": 1798118023846,
       "tag": "0009_inbox_seen",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798121185017,
+      "tag": "0010_chat_history",
+      "breakpoints": true
     }
   ]
 }

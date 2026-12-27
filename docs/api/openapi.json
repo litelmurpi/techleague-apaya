@@ -3635,6 +3635,65 @@
       }
     },
     "/api/plans/chat": {
+      "get": {
+        "operationId": "list_plan_chat",
+        "summary": "Stored Chat HQ conversations",
+        "tags": [
+          "Promo & approval"
+        ],
+        "description": "OWNER only, and only the caller's own threads. The newest 200 messages, oldest first, as POST returned them.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "maxItems": 200,
+                          "items": {
+                            "type": "object"
+                          },
+                          "description": "ChatMessage in src/lib/workspace-model.ts, oldest first."
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
       "post": {
         "operationId": "plan_chat",
         "summary": "Send one Chat HQ turn and store its plan",
