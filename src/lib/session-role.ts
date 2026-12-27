@@ -6,7 +6,7 @@ import { actions, getState } from "./workspace-store";
 // The role belongs to the server session. The browser shows it and never changes it on its own: only the visitor
 // choosing a role does, so reloading a STAFF session cannot turn it back into an OWNER one.
 
-export type Session = { actor: { role: Role; userId: string }; isDemo: boolean; outlet: { id: string; name: string } };
+export type Session = { actor: { role: Role; userId: string }; isDemo: boolean; workspace: { presetKey: string | null }; outlet: { id: string; name: string } };
 
 /** Goes up at the start and end of every switch, so a session read from around a switch is not mistaken for the new role. */
 let switches = 0;

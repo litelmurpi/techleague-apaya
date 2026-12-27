@@ -3212,7 +3212,7 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "Proposed interface; exact DTOs require builder review.",
+        "description": "OWNER only, newest first. Returns every plan of the outlet; nextCursor is always null for now.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -3232,7 +3232,7 @@
                         "items": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/PromoPlan"
+                            "$ref": "#/components/schemas/StoredPlan"
                           }
                         },
                         "nextCursor": {
@@ -3263,43 +3263,16 @@
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
           "401": {
             "$ref": "#/components/responses/Error401"
           },
           "403": {
             "$ref": "#/components/responses/Error403"
           },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
           "503": {
             "$ref": "#/components/responses/Error503"
           }
-        },
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        }
       },
       "post": {
         "operationId": "create_plan",
@@ -3436,6 +3409,213 @@
             "description": "A retry with the same key and body returns the first plan with replayed true; another body is 409."
           }
         ]
+      }
+    },
+    "/api/plans/chat": {
+      "post": {
+        "operationId": "plan_chat",
+        "summary": "Send one Chat HQ turn and store its plan",
+        "tags": [
+          "Promo & approval"
+        ],
+        "description": "OWNER only; a STAFF attempt is 403 and audited. Rule-based, no language model. Reads committed outlet data and stores a plan that passes margin, with its PO drafts, in the same transaction. A plan is superseded only when the action names it in replaces; a message whose plan would conflict with an open one stores nothing and answers with a replace card. When the open plan is no longer the one in replaces it is 409 PLAN_CHANGED. A refusal, a failed margin or missing data is a normal 200 reply with plan null. Never approves and creates no PO. A repeated clientMessageId returns the first reply; with other content it is 409.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P0",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
+                      "route": {
+                        "type": "string",
+                        "enum": [
+                          "HQ",
+                          "FINANCE",
+                          "OPS",
+                          "CREATIVE"
+                        ],
+                        "default": "HQ"
+                      },
+                      "message": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "clientMessageId",
+                      "message"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "clientMessageId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Stable id of this message. Sending it again returns the first reply."
+                      },
+                      "action": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "SELECT_PRICE"
+                            ]
+                          },
+                          "offerId": {
+                            "$ref": "#/components/schemas/Id"
+                          },
+                          "targetQty": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "priceIdr": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "budgetIdr": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "replaces": {
+                            "description": "The open plan the card showed, which this choice replaces. Null or absent when the card showed none.",
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "planId": {
+                                    "$ref": "#/components/schemas/Id"
+                                  },
+                                  "version": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  }
+                                },
+                                "required": [
+                                  "planId",
+                                  "version"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "offerId",
+                          "targetQty",
+                          "priceIdr"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "clientMessageId",
+                      "action"
+                    ]
+                  }
+                ]
+              },
+              "example": {
+                "clientMessageId": "synthetic-msg-001",
+                "route": "HQ",
+                "message": "Siapkan 50 Paket Wisuda harga Rp22.000."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "messages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          },
+                          "description": "The owner's turn, then the agent's reply, as ChatMessage in src/lib/workspace-model.ts. Approval cards carry the ids of the stored drafts."
+                        },
+                        "plan": {
+                          "anyOf": [
+                            {
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The stored plan as PromoPlan in src/lib/workspace-model.ts, or null when nothing was stored."
+                        },
+                        "replayed": {
+                          "type": "boolean",
+                          "description": "True when this message was answered before; nothing new was stored."
+                        }
+                      },
+                      "required": [
+                        "messages",
+                        "plan",
+                        "replayed"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
       }
     },
     "/api/plans/{id}": {
@@ -7825,6 +8005,78 @@
           "avgDailyUse",
           "daysLeft",
           "leadTimeDays"
+        ]
+      },
+      "StoredPlan": {
+        "type": "object",
+        "description": "A stored promo plan as listed for the owner.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "offerName": {
+            "type": "string"
+          },
+          "targetQty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "priceIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "hppIdr": {
+            "$ref": "#/components/schemas/Idr"
+          },
+          "budgetIdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Idr"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spending limit given for this plan; null uses the outlet policy."
+          },
+          "status": {
+            "type": "string",
+            "description": "DRAFT, READY, EXECUTED, COMPLETED, STALE, REJECTED or SUPERSEDED. Read GET /api/drafts for live staleness."
+          },
+          "supersedesPlanId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draftIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "offerName",
+          "targetQty",
+          "priceIdr",
+          "hppIdr",
+          "budgetIdr",
+          "status",
+          "supersedesPlanId",
+          "draftIds",
+          "createdAt"
         ]
       }
     },

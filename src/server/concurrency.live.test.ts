@@ -6,6 +6,7 @@ import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { approveDraft, createPromoPlan, listDrafts } from "./approvals";
 import { createDemoSession } from "./demo";
+import { runHqChat } from "./hq-chat";
 import { createPlan } from "./plans";
 import type { ActorScope } from "./session";
 
@@ -63,6 +64,14 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const results = await Promise.all(Array.from({ length: 8 }, () => createPromoPlan(db, actor, request)));
     expect(new Set(results.map((r) => r.planId)).size).toBe(1);
     expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(1);
+  });
+
+  it("eight copies of one chat message store one plan with one open draft", async () => {
+    const { actor } = await demo();
+    const message = { clientMessageId: "m", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const results = await Promise.all(Array.from({ length: 8 }, () => runHqChat(db, actor, message)));
+    expect(new Set(results.map((r) => r.plan!.id)).size).toBe(1);
+    expect((await listDrafts(db, actor)).map((d) => d.status)).toEqual(["PENDING"]);
   });
 
   it("different drafts approved at once each get their own PO number", async () => {

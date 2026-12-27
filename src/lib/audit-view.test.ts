@@ -30,6 +30,8 @@ describe("audit view", () => {
     expect(auditOutcome("SALE_VOID_DENIED")).toBe("DENIED");
     expect(auditOutcome("PO_APPROVE_REJECTED")).toBe("CONFLICT");
     expect(auditOutcome("PO_REJECTED")).toBe("OK");
+    expect(auditOutcome("PLAN_MARGIN_FAILED")).toBe("BLOCKED");
+    expect(auditOutcome("GUARDRAIL_BLOCKED")).toBe("BLOCKED");
     expect(auditActionLabel("SOMETHING_NEW")).toBe("SOMETHING_NEW");
     expect(auditDetail(entry({ payload: null }))).toBe("");
   });

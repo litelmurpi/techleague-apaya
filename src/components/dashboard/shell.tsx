@@ -30,10 +30,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
-import { currentSession, switchRole } from "@/lib/session-role";
+import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import { resetDemoSession } from "@/lib/demo-reset";
-import { loadOpenDrafts, useOpenDrafts } from "@/lib/open-drafts";
+import { refreshServerDrafts, useOpenDrafts } from "@/lib/server-drafts";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
@@ -69,7 +69,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
-const ROLE_SIMULATION = "Peran demo. POS, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
+const ROLE_SIMULATION = "Peran demo. POS, Chat HQ, Persetujuan, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
 function BrandMark() {
   return (
@@ -93,13 +93,13 @@ function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
 export function DashboardShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   useAutomationScheduler();
-  // Every page starts from the role of the session; without one the simulated role stays.
-  useEffect(() => {
-    currentSession().catch(() => {});
-  }, []);
   useThemeScope();
   const openDrafts = useOpenDrafts();
-  useEffect(loadOpenDrafts, []);
+  const role = state?.role;
+  // Every page starts from the role of the session, which this reads along with its drafts; without one the simulated role stays.
+  useEffect(() => {
+    if (role) void refreshServerDrafts();
+  }, [role]);
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [switcher, setSwitcher] = useState(false);

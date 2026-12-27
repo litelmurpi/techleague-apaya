@@ -13,6 +13,10 @@ export type AuditEntry = {
 const ACTION_LABEL: Record<string, string> = {
   PLAN_CREATED: "Rencana dibuat",
   PLAN_CREATE_DENIED: "Buat rencana ditolak",
+  PLAN_MARGIN_FAILED: "Harga di bawah batas margin",
+  PLAN_AWAITING_INPUT: "Rencana menunggu data",
+  GUARDRAIL_BLOCKED: "Permintaan ditolak guardrail",
+  HQ_CHAT_DENIED: "Chat HQ ditolak",
   PO_APPROVED: "PO disetujui",
   PO_APPROVE_REJECTED: "Persetujuan gagal",
   PO_APPROVE_DENIED: "Setujui PO ditolak",
@@ -40,6 +44,7 @@ const ENTITY_LABEL: Record<string, string> = {
 };
 /** Payload fields worth reading, in display order. Ids and flags are left out on purpose. */
 const FIELD_LABEL: Record<string, string> = {
+  source: "",
   poNumber: "",
   supplier: "",
   items: "",
@@ -61,8 +66,9 @@ export const auditActionLabel = (action: string) => ACTION_LABEL[action] ?? acti
 
 export const auditTarget = (e: AuditEntry) => `${ENTITY_LABEL[e.entityType] ?? e.entityType} ${e.entityId.slice(0, 8)}`;
 
-export function auditOutcome(action: string): "OK" | "DENIED" | "CONFLICT" {
+export function auditOutcome(action: string): "OK" | "DENIED" | "CONFLICT" | "BLOCKED" {
   if (action.endsWith("_DENIED")) return "DENIED";
+  if (["GUARDRAIL_BLOCKED", "PLAN_MARGIN_FAILED", "PLAN_AWAITING_INPUT"].includes(action)) return "BLOCKED";
   return action === "PO_APPROVE_REJECTED" ? "CONFLICT" : "OK";
 }
 

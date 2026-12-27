@@ -4,11 +4,12 @@ import { getDb } from "@/db";
 import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { getSalesAnalytics } from "./analytics";
-import { approveDraft, createPromoPlan, listAudit, listDrafts, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
+import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
+import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
@@ -106,6 +107,13 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
       const body = await readJson(request);
       const { offerId, targetQty, priceIdr } = body;
       return ok(await createPromoPlan(db, actor, { offerId, targetQty, priceIdr, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+    }),
+
+    plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
+
+    hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { clientMessageId, route, message, action } = await readJson(request);
+      return ok(await runHqChat(db, actor, { clientMessageId, route, message, action }), rid);
     }),
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {

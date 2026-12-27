@@ -1,5 +1,5 @@
 import { ApiFailure, api } from "./api";
-import { loadOpenDrafts } from "./open-drafts";
+import { refreshServerDrafts } from "./server-drafts";
 import { actions } from "./workspace-store";
 
 const listeners = new Set<() => void>();
@@ -28,6 +28,6 @@ export async function resetDemoSession() {
     }
   }
   actions.reset();
-  loadOpenDrafts();
+  void refreshServerDrafts();
   listeners.forEach((l) => l());
 }

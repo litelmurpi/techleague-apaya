@@ -124,7 +124,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `GET /api/plans` reads.
+- **Not built yet:** rate limiting (15 runs per hour), `PATCH` data endpoints, event dispatcher and job tables, memory/insight persistence, `GET /api/plans/[id]`.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -157,7 +157,7 @@ Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/po
 - **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. The page keeps the key of a write without an answer in `sessionStorage`, per session, outlet and content (only a hash of it), so a retry after a reload is still a replay (`src/lib/pending-writes.ts`). `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
 - **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
 - **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
-- **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan still show the browser simulation; their drafts are separate and do not appear in Persetujuan. The plan form is prefilled from the latest Chat HQ plan. When chat is connected (Ilyas), `prepare_po_draft` should store its result through the plan services.
+- **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
 
 ### 2.5. Implemented by Sandy (24 Des 2026): Audit Log page and demo reset
 
@@ -176,7 +176,21 @@ Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/aud
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is days since the first recorded sale / days in the period, shown as "cakupan pencatatan POS"; it assumes the till is used every day from then on. Insights (AT-23) need closed days that were really observed. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
 - **Stock outlook (agreed with Azfa, 25 Dec):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the lead time of the fastest **active** quote plus one day at the average use of the last seven closed days, compared before rounding. Without an active quote `leadTimeDays` is null and the item is never `LOW`, only `OUT` at zero. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; no episode or event is stored.
-- **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo and agent panels below it still use the browser simulation and say so.
+- **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo panels below it read server plans, drafts and audit since §2.7; the rest is still the browser simulation and says so.
+
+### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
+
+Status: **In review** on branch `feat/chat-drafts-to-approvals` (stacked on `feat/dashboard-analytics`). Code: `src/server/hq-chat.ts`, `src/lib/server-drafts.ts`, `src/lib/server-plans.ts`.
+
+- **`POST /api/plans/chat` (new, proposed):** OWNER. Body `{clientMessageId, route?, message}` or `{clientMessageId, action: {type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr?, replaces?}}`. Returns `{messages, plan, replayed}`. It runs the existing rule-based HQ on committed outlet data, **not a language model**, and stores a plan that passes margin through `createPlan` in the same transaction. The figures in the chat are therefore the figures of the draft. It never approves.
+- **Retry:** `clientMessageId` (required, 1 to 128 characters, as in §3) names the message, per person: the conversation is private, so another owner of the outlet never gets this reply. The same id and content returns the first reply, stored in `idempotency_records` in the transaction of the plan; it never makes a new version or closes a draft. The page keeps the id of a message without an answer across a reload, as in §2.4. The same id with other content is 409 `IDEMPOTENCY_CONFLICT`.
+- **Refusals are replies:** a guardrail refusal, a failed margin or missing data is 200 with `plan: null`, and is audited as `GUARDRAIL_BLOCKED`, `PLAN_MARGIN_FAILED` or `PLAN_AWAITING_INPUT`. STAFF gets 403 and `HQ_CHAT_DENIED`.
+- **Re-planning (rule of Azfa, 25 Dec):** a plan is superseded only when the owner replaces that very plan. A new goal for a menu with an open plan stores nothing: the reply is `AWAITING_INPUT` with a `replace` card, which shows the open plan and the new one. `pricing` and `replace` cards carry `replaces: {planId, version, targetQty, priceIdr}`, the open plan when the card was made, or null. The action sends `{planId, version}` of it back; if the newest open plan of the menu is another one by then (or none, or there is one and the card had none), it is 409 `PLAN_CHANGED` and nothing changes. An old card in a second tab can therefore not close a newer draft. Executed plans stay.
+- **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. The effective limit is the stricter of this and the outlet policy, worked out again each time. Null uses the outlet policy.
+- **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
+- **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is empty after a reload, because the page does not read it back; the plans and drafts are. Each reply is kept only to answer a retry.
+- **Still simulated:** Data Usaha edits, Evaluasi and drafts made by Otomasi.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
