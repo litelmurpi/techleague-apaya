@@ -11,6 +11,7 @@ import {
   bigserial,
   uniqueIndex,
   index,
+  date,
 } from "drizzle-orm/pg-core";
 
 export const workspaces = pgTable("workspaces", {
@@ -522,4 +523,49 @@ export const stockEpisodes = pgTable(
       .where(sql`${table.status} = 'OPEN'`),
     index("stock_episodes_outlet_idx").on(table.outletId, table.openedAt),
   ]
+);
+
+/** The report schedules of an outlet, one per kind. */
+export const automations = pgTable(
+  "automations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    jobType: text("job_type").notNull(), // DAILY_REPORT | MONTHLY_REPORT
+    runAt: text("run_at").notNull(), // HH:MM on the clock of the outlet
+    enabled: boolean("enabled").notNull(),
+    nextDueAt: timestamp("next_due_at", { withTimezone: true }).notNull(), // only counts while enabled
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    lastResult: text("last_result"), // REPORTED | NO_DATA
+    version: integer("version").notNull().default(1), // of the settings, not of the runs
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("automations_outlet_type_unique").on(table.outletId, table.jobType),
+    index("automations_due_idx").on(table.enabled, table.nextDueAt),
+  ]
+);
+
+/** Actual sales of a closed day or month. Never edited: when the figures of the period change, a new revision is added. */
+export const reports = pgTable(
+  "reports",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    jobType: text("job_type").notNull(), // DAILY_REPORT | MONTHLY_REPORT
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEndExclusive: date("period_end_exclusive", { mode: "string" }).notNull(),
+    revision: integer("revision").notNull(),
+    trigger: text("trigger").notNull(), // SCHEDULE | MANUAL | CORRECTION
+    metricsJson: jsonb("metrics_json").notNull(),
+    jobId: uuid("job_id") // the job that adds the AI summary
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
 );

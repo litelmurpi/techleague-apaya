@@ -186,8 +186,10 @@ export function useActiveWorkspace() {
   return s ? { state: s, ws: activeWorkspace(s), role: s.role } : null;
 }
 
-export function useAutomationScheduler() {
+/** Runs the simulated automations. `paused` for a business on the server, whose schedules run there. */
+export function useAutomationScheduler(paused: boolean) {
   useEffect(() => {
+    if (paused) return;
     // shortcut: current-minute slots run while the demo is mounted, use a server scheduler for unattended runs.
     function runDue() {
       const s = load();
@@ -205,5 +207,5 @@ export function useAutomationScheduler() {
     runDue();
     const interval = window.setInterval(runDue, 15_000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [paused]);
 }

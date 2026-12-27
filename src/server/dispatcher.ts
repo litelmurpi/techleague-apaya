@@ -3,7 +3,8 @@ import { businessEvents, jobs, outlets, stockEpisodes, stockMovements } from "@/
 import type { Database, Tx } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
 import { loadStockInputs, RESTOCK_BUFFER_DAYS, stockOutlook } from "./analytics";
-import { enqueueJob } from "./job-store";
+import { enqueueJob, policyVersionRef } from "./job-store";
+import { correctReports } from "./reports";
 
 /** Proposed, needs Azfa: the need sent to Ops lasts this many days after the order arrives. */
 const RESTOCK_COVER_DAYS = 7;
@@ -12,9 +13,6 @@ export type DispatchResult = { events: number; jobsCreated: number; failedOutlet
 
 type Outlet = typeof outlets.$inferSelect;
 type StockEvent = Pick<typeof businessEvents.$inferSelect, "id" | "type" | "entityId" | "occurredAt">;
-
-/** What the job runner compares with the current policy before it works on a job. */
-export const policyVersionRef = (version: number) => `policy-v${version}`;
 
 const isCritical = (row: StockOutlook) => row.status === "LOW" || row.status === "OUT";
 const requiredQty = (row: StockOutlook) =>
@@ -123,6 +121,8 @@ async function dispatchOutlet(db: Database, outletId: string, now: Date): Promis
       .where(and(eq(businessEvents.outletId, outletId), isNull(businessEvents.dispatchedAt)))
       .orderBy(asc(businessEvents.seq));
     if (events.length === 0) return { events: 0, jobsCreated: 0 };
+    const voided = events.filter((e) => e.type === "SALE_VOIDED").map((e) => e.entityId);
+    if (voided.length) await correctReports(tx, outlet, voided, now);
     const jobsCreated = await checkStock(tx, outlet, events, now); // every event type so far moves stock
     await tx
       .update(businessEvents)

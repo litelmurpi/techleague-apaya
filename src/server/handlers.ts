@@ -16,6 +16,7 @@ import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
+import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
 
@@ -89,6 +90,11 @@ export function createHandlers(
   const withSession = async (db: Database, issued: IssuedSession, rid: string) =>
     ok(await describeSession(db, issued.actor), rid, { headers: { "set-cookie": sessionCookieHeader(issued.token) } });
 
+  const withDemo = async (db: Database, issued: IssuedSession, rid: string) => {
+    await startDemoSchedules(db, issued.actor.outletId);
+    return withSession(db, issued, rid);
+  };
+
   return {
     sessionGet: authed({ write: false }, async ({ db, rid, actor }) => ok(await describeSession(db, actor), rid)),
 
@@ -98,10 +104,10 @@ export function createHandlers(
       if (!isPresetKey(presetKey)) {
         throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
       }
-      return withSession(db, await createDemoSession(db, presetKey), rid);
+      return withDemo(db, await createDemoSession(db, presetKey), rid);
     }),
 
-    demoReset: authed({ write: true }, async ({ db, rid, actor }) => withSession(db, await resetDemo(db, actor), rid)),
+    demoReset: authed({ write: true }, async ({ db, rid, actor }) => withDemo(db, await resetDemo(db, actor), rid)),
 
     demoRole: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { role } = await readJson(request);
@@ -257,8 +263,23 @@ export function createHandlers(
 
     cronDispatch: route({ write: false }, async ({ request, db, rid }) => {
       assertScheduler(request);
-      return ok({ ...(await dispatchEvents(db)), queue: await queueCounts(db) }, rid);
+      const events = await dispatchEvents(db);
+      const schedules = await runSchedules(db);
+      return ok({ ...events, ...schedules, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
+
+    automationsList: authed({ write: false }, async ({ db, rid, actor }) => {
+      const { items, stockFindings } = await listAutomations(db, actor);
+      return ok({ ...page(items), stockFindings }, rid);
+    }),
+
+    automationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
+      ok(await updateAutomation(db, actor, ctx!.id, await readJson(request)), rid)
+    ),
+
+    reportsList: authed({ write: false }, async ({ request, db, rid, actor }) =>
+      ok(page(await listReports(db, actor, Number(new URL(request.url).searchParams.get("limit")))), rid)
+    ),
   };
 }
 

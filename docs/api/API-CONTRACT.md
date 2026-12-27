@@ -92,7 +92,7 @@ Common conventions:
 | POST /api/plans/[id]/evaluation | source POS or MANUAL, total units sold, idempotency (§2.10) | actual metrics, variance, source | Sandy; owner; dedupe POS/manual |
 | GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
 | GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
-| GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | schedule config / version; Trigger Now idempotency | schedule/status/jobs/nextDueAt | Sandy; owner; custom schedule/trigger P1 |
+| GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | enabled, time, version (§2.11) | schedule, nextDueAt, last run, stock findings; the report | Sandy; owner; custom schedule and Trigger Now P1, not active |
 | GET /api/posters/[id] | artifact ID | authorized PNG/preview/version metadata | Sandy service, Azfa creative tool + Ilyas integration; owner; active safe projection for staff |
 | POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
 
@@ -225,10 +225,9 @@ Agreed with Azfa (25 Dec): `requiredQty` is the target stock, the average daily 
 
 Needs agreement:
 - **Ilyas:** nothing runs the jobs yet. `createJobRunner` works on this store in `dispatcher.test.ts`, but its `loadScope` is synchronous and outlet data comes from the database, so it has to accept a promise. `policyVersion` is `policyVersionRef(outlet.policyVersion)`.
-- **Ilyas:** results are written once per key, so a report cannot be recalculated after a void in a closed period yet. That needs a revision in `artifactKey`.
-- **Deployment:** a scheduler has to call the route; none is configured.
+- **Deployment:** a scheduler has to call the route; §2.11 adds one for Vercel.
 
-**Not built:** daily and monthly report schedules, `/api/automations`, Inbox, staff tasks, and the Otomasi page, which is still the browser simulation.
+**Not built:** Inbox and staff tasks. Report schedules and the Otomasi page are in §2.11.
 
 ### 2.10. Implemented by Sandy (24 Des 2026): Evaluasi on the server
 
@@ -245,6 +244,30 @@ Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/ev
 - **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
 
 Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
+
+### 2.11. Implemented by Sandy (24 Des 2026): report schedules and the Otomasi page
+
+Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evaluation-on-server`). Code: `src/server/reports.ts`, `src/components/dashboard/report-schedules.tsx`, migration `0007_report_schedules` (`automations`, `reports`). Owner only; staff get 403.
+
+- **Schedules:** each outlet has two, `DAILY_REPORT` (yesterday) and `MONTHLY_REPORT` (last month, on the 1st), at 07:00 on the outlet's clock. The hour is fixed in P0 (Azfa, 25 Dec): the owner can only turn a schedule on or off. They are on in a demo and off elsewhere until the owner turns them on (PRD §5).
+- **Reports:** calculated by the server from committed POS sales, with the same query as the dashboard. A report never waits for a model.
+- **One report per period (AT-20):** the same figures give the report that already exists. If a sale of a reported period is voided, the dispatcher adds a revision; the list shows the latest one.
+- **Coverage:** `observedDays` of `days`. A period without any recorded day gives no report: `lastResult` is `NO_DATA`.
+- **Missed slots** are caught up, at most the last seven per schedule.
+- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment.
+- **Reading writes nothing:** `GET /api/automations` and `GET /api/reports` only return what is stored. A new demo gets the daily report of its last slot when it is created, because its sales history is older than the visit.
+
+| Route | Body and result |
+| --- | --- |
+| `GET /api/automations` | `items` (schedules) and `stockFindings`, the shortages of §2.9, open ones first |
+| `PATCH /api/automations/{id}` | `{version, enabled}`; a `runAt` is 400, because another hour is P1-2; 409 `VERSION_CONFLICT` on an old version. No idempotency key: the version already stops a repeat |
+| `GET /api/reports?limit=` | Latest revision per period, newest first, at most 60 |
+
+For Ilyas: every revision queues its own job with `{periodStart, periodEndExclusive, revision}` and `allowedActions: ["persist_report"]`. In `src/lib/ai/jobs.ts` the `artifactKey` of a report now ends in `:r<revision>` from revision 2 on, so a corrected report gets its own artifact and `aiSummary`, and a retry of the same revision still gives the same one. Without `revision` the key is what it was. Please review this change.
+
+**Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
+
+**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery, Inbox and staff tasks. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
