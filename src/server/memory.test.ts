@@ -230,6 +230,30 @@ describe("memory of a new run (AT-22, AT-24)", () => {
     expect(currentFacts.hppIdr).toBeGreaterThan(s.evaluation.hppIdr);
   });
 
+  it("brings the demand pattern of the outlet to a new run, and the corrected one after a void", async () => {
+    const s = await scenario();
+    const saleId = await s.sell(NOW);
+    const at = wib("2026-12-25", "08:00");
+    await s.run(at);
+    /** Loaded again every time, as a server that was restarted does. */
+    const patternFor = async (agent: AgentScope["agentRole"]) => {
+      const { store, readFixture } = (await loadMemory(db, s.owner))!;
+      return buildClosedLoopPromoContext(store, as(s.owner, agent), readFixture, s.paket.id).data!.relevantInsights;
+    };
+    const stored = (await s.rows()).find((r) => r.status === "CURRENT")!;
+    for (const agent of ["HQ", "FINANCE", "OPS"] as const) {
+      expect(await patternFor(agent)).toMatchObject([{ id: stored.id, kind: "WEEKDAY_WEEKEND_DEMAND", subjectRef: { entityType: "workspace", id: s.owner.workspaceId }, sampleCount: 36, coverage: 1 }]);
+    }
+    expect(await patternFor("CREATIVE")).toEqual([]);
+
+    await voidSale(db, s.owner, saleId, { reason: "Salah input", version: 1, idempotencyKey: `v${++key}` }, at);
+    await dispatchEvents(db, { outletId: s.owner.outletId, now: at });
+    const [corrected, ...more] = await patternFor("HQ");
+    expect(more).toEqual([]);
+    expect(corrected.revision).toBe(stored.revision + 1);
+    expect((corrected.value as { totalUnits: number }).totalUnits).toBe((stored.valueJson as { totalUnits: number }).totalUnits - 1);
+  });
+
   it("keeps the two parts of the HPP, and only the newest evaluation of a plan counts", async () => {
     const s = await evaluated();
     vi.setSystemTime(new Date(NOW.getTime() + 60_000));
