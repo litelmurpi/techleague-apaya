@@ -185,6 +185,28 @@ describe("picking a price", () => {
     expect(await tryBegin(actor, "p", "Pilih", { conversationId, selection: pick })).toEqual({ status: "STALE_ACTION" });
   });
 
+  it("asks for the price of the newest turn, also when an older run stores its reply last", async () => {
+    const actor = await owner();
+    const first = (await begin(actor, "1", "Promo 50 paket harga 18000")).run;
+    const { conversationId } = first;
+    const second = (await begin(actor, "2", "Promo 20 latte harga 15000", { conversationId })).run;
+    const wait = (run: StoredRun, plan: PendingPlan) => store.finishRun(scopeOf(actor), ended(run, "AWAITING_INPUT"), replyTo(run, { status: "AWAITING_INPUT" }), plan);
+    const newer = { ...PLAN, id: "plan-2" };
+    await wait(second, newer);
+    await wait(first, PLAN);
+    expect(await tryBegin(actor, "p", "Pilih", { conversationId, selection: pick })).toEqual({ status: "STALE_ACTION" });
+    expect(await tryBegin(actor, "p", "Pilih", { conversationId, selection: { ...pick, planId: "plan-2" } })).toMatchObject({ isNew: true, resumePlan: newer });
+  });
+
+  it("does not take a price while a newer turn is still running", async () => {
+    const actor = await owner();
+    const first = (await begin(actor, "1", "Promo 50 paket harga 18000")).run;
+    const { conversationId } = first;
+    await begin(actor, "2", "Promo 20 latte harga 15000", { conversationId });
+    await store.finishRun(scopeOf(actor), ended(first, "AWAITING_INPUT"), replyTo(first, { status: "AWAITING_INPUT" }), PLAN);
+    expect(await tryBegin(actor, "p", "Pilih", { conversationId, selection: pick })).toEqual({ status: "STALE_ACTION" });
+  });
+
   it("keeps no question on a run that did not end on one", async () => {
     const actor = await owner();
     const { run } = await begin(actor, "1");
