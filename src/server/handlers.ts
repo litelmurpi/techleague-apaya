@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { after } from "next/server";
 import { eq } from "drizzle-orm";
 import { isPresetKey } from "@/db/presets";
 import { getDb } from "@/db";
@@ -8,7 +10,8 @@ import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPu
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
 import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
-import { ApiError } from "./errors";
+import { dispatchEvents, queueCounts } from "./dispatcher";
+import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
@@ -46,11 +49,22 @@ async function describeSession(db: Database, actor: ActorScope) {
   };
 }
 
+/** The scheduler sends `Authorization: Bearer <CRON_SECRET>`. Without a configured secret nobody gets in. */
+function assertScheduler(request: Request): void {
+  const secret = process.env.CRON_SECRET;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  if (!secret || !timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`))) throw unauthenticated();
+}
+
 /**
  * HTTP adapters over the transactional services. All the rules (role, outlet scope, staleness, idempotency)
  * live in the services; this layer only parses input, sets the cookie and wraps responses in the contract envelope.
  */
-export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
+export function createHandlers(
+  getDatabase: () => Promise<Database> = getDb,
+  /** Runs work after the response is sent. Tests leave it out and dispatch themselves. */
+  afterResponse: (task: () => Promise<unknown>) => void = () => {}
+) {
   const route =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
     async (request, ctx) => {
@@ -67,6 +81,10 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
   const authed =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; actor: ActorScope; ctx?: Ctx }) => Promise<Response>) =>
     route(opts, async (c) => fn({ ...c, actor: await resolveActor(c.db, c.request) }));
+
+  /** The stock write is already committed with its event; if this run is lost, the scheduler picks the event up. */
+  const dispatchLater = (db: Database, actor: ActorScope) =>
+    afterResponse(() => dispatchEvents(db, { outletId: actor.outletId }).catch((error) => console.error("Event dispatch failed", error)));
 
   const withSession = async (db: Database, issued: IssuedSession, rid: string) =>
     ok(await describeSession(db, issued.actor), rid, { headers: { "set-cookie": sessionCookieHeader(issued.token) } });
@@ -193,6 +211,7 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
         promoRef: body.promoRef,
         idempotencyKey: idempotencyKeyOf(request, body),
       });
+      dispatchLater(db, actor);
       return ok({ ...receipt, replayed }, rid, { status: 201 });
     }),
 
@@ -203,6 +222,7 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
         version: body.version,
         idempotencyKey: idempotencyKeyOf(request, body),
       });
+      dispatchLater(db, actor);
       return ok({ ...receipt, replayed }, rid);
     }),
 
@@ -220,15 +240,24 @@ export function createHandlers(getDatabase: () => Promise<Database> = getDb) {
     stockReceive: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const body = await readJson(request);
       const { items, reason, poRef } = body;
-      return ok(await receiveStock(db, actor, { items, reason, poRef, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+      const result = await receiveStock(db, actor, { items, reason, poRef, idempotencyKey: idempotencyKeyOf(request, body) });
+      dispatchLater(db, actor);
+      return ok(result, rid, { status: 201 });
     }),
 
     stockAdjust: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const body = await readJson(request);
       const { items, reason } = body;
-      return ok(await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) }), rid, { status: 201 });
+      const result = await adjustStock(db, actor, { items, reason, idempotencyKey: idempotencyKeyOf(request, body) });
+      dispatchLater(db, actor);
+      return ok(result, rid, { status: 201 });
+    }),
+
+    cronDispatch: route({ write: false }, async ({ request, db, rid }) => {
+      assertScheduler(request);
+      return ok({ ...(await dispatchEvents(db)), queue: await queueCounts(db) }, rid);
     }),
   };
 }
 
-export const handlers = createHandlers();
+export const handlers = createHandlers(getDb, after);

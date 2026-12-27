@@ -14,7 +14,7 @@ const MAX_DAYS = 366;
 /** Closed days used to estimate how fast an ingredient is used. */
 const USAGE_DAYS = 7;
 /** Agreed with Azfa (review of PR #9): warn this many days before the last moment an order from the fastest supplier arrives in time. */
-const RESTOCK_BUFFER_DAYS = 1;
+export const RESTOCK_BUFFER_DAYS = 1;
 
 /** Calendar arithmetic on YYYY-MM-DD, independent of any clock or timezone. */
 const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
@@ -115,6 +115,39 @@ export function stockOutlook(items: InventoryItem[], quotes: SupplierQuote[], us
     .sort((a, b) => rank[a.status] - rank[b.status] || (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || a.name.localeCompare(b.name));
 }
 
+/** Local date of the first sale on record; null when nothing was ever sold. */
+async function firstSaleDate(ex: Executor, outletId: string, timezone: string): Promise<string | null> {
+  const [first] = await ex.select({ at: min(sales.createdAt) }).from(sales).where(eq(sales.outletId, outletId));
+  return first.at ? localDate(first.at, timezone) : null;
+}
+
+/** What the stock rule reads: items, quotes and the average use of the last closed days. */
+export async function loadStockInputs(ex: Executor, outletId: string, timezone: string, now: Date) {
+  const today = localDate(now, timezone);
+  const recordedFrom = await firstSaleDate(ex, outletId, timezone);
+  const usageFrom = addDays(today, -USAGE_DAYS);
+  const usageDays = recordedFrom === null ? 0 : daysBetween(recordedFrom > usageFrom ? recordedFrom : usageFrom, today);
+  const used =
+    usageDays > 0
+      ? await ex
+          .select({ itemId: stockMovements.inventoryItemId, qty: sql`-sum(${stockMovements.deltaBaseUnit})`.mapWith(Number) })
+          .from(stockMovements)
+          // By the day of the sale, not of the movement: a void takes its sale out of the day it was sold on.
+          .innerJoin(sales, eq(sales.id, stockMovements.saleId))
+          .where(
+            and(
+              eq(sales.outletId, outletId),
+              inArray(stockMovements.kind, ["SALE", "VOID"]),
+              gte(sales.createdAt, startOf(usageFrom, timezone)),
+              lt(sales.createdAt, startOf(today, timezone))
+            )
+          )
+          .groupBy(stockMovements.inventoryItemId)
+      : [];
+  const { items, quotes } = await loadOutletData(ex, outletId);
+  return { items, quotes, usage: new Map(used.map((u) => [u.itemId, u.qty / usageDays])) };
+}
+
 /** OWNER only: revenue, HPP and gross profit from committed POS sales, plus how long the stock lasts. */
 export async function getSalesAnalytics(db: Database, actor: ActorScope, input: { from?: string; to?: string } = {}, now = new Date()): Promise<SalesAnalytics> {
   if (actor.role !== "OWNER") throw forbidden();
@@ -124,8 +157,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       const [{ timezone }] = await tx.select({ timezone: outlets.timezone }).from(outlets).where(eq(outlets.id, actor.outletId));
       const today = localDate(now, timezone);
       const { from, to, days } = resolvePeriod(input, today);
-      const [first] = await tx.select({ at: min(sales.createdAt) }).from(sales).where(eq(sales.outletId, actor.outletId));
-      const recordedFrom = first.at ? localDate(first.at, timezone) : null;
+      const recordedFrom = await firstSaleDate(tx, actor.outletId, timezone);
       const isRecorded = (date: string) => recordedFrom !== null && date >= recordedFrom;
 
       const current = await salesRows(tx, actor.outletId, timezone, startOf(from, timezone), startOf(addDays(to, 1), timezone));
@@ -161,27 +193,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
         previous: previousRows && (to !== today || previousSlots[i] <= cutoffSlot) ? addUp(previousBySlot.get(previousSlots[i]) ?? []) : null,
       }));
 
-      const usageFrom = addDays(today, -USAGE_DAYS);
-      const usageDays = recordedFrom === null ? 0 : daysBetween(recordedFrom > usageFrom ? recordedFrom : usageFrom, today);
-      const used =
-        usageDays > 0
-          ? await tx
-              .select({ itemId: stockMovements.inventoryItemId, qty: sql`-sum(${stockMovements.deltaBaseUnit})`.mapWith(Number) })
-              .from(stockMovements)
-              // By the day of the sale, not of the movement: a void takes its sale out of the day it was sold on.
-              .innerJoin(sales, eq(sales.id, stockMovements.saleId))
-              .where(
-                and(
-                  eq(sales.outletId, actor.outletId),
-                  inArray(stockMovements.kind, ["SALE", "VOID"]),
-                  gte(sales.createdAt, startOf(usageFrom, timezone)),
-                  lt(sales.createdAt, startOf(today, timezone))
-                )
-              )
-              .groupBy(stockMovements.inventoryItemId)
-          : [];
-      const { items, quotes } = await loadOutletData(tx, actor.outletId);
-
+      const stock = await loadStockInputs(tx, actor.outletId, timezone, now);
       return {
         asOf: now.toISOString(),
         today,
@@ -196,7 +208,7 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
         granularity,
         series,
         products,
-        stock: stockOutlook(items, quotes, new Map(used.map((u) => [u.itemId, u.qty / usageDays]))),
+        stock: stockOutlook(stock.items, stock.quotes, stock.usage),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" }
