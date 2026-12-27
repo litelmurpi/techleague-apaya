@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
@@ -119,9 +119,12 @@ async function settle(tx: Tx, row: RunRow, now: Date): Promise<RunRow> {
   return failed;
 }
 
-/** The price question this thread still waits for: the one of its last turn. A newer turn, also a claimed choice, closes it. */
+/**
+ * The price question this thread still waits for: the one of its last turn. A newer turn, also a claimed choice, closes
+ * it. The turns count in the order they were reserved: a slow run may store its reply after that of a newer one.
+ */
 async function openQuestion(tx: Tx, scope: RunScope, conversationId: string): Promise<PendingPlan | null> {
-  const [last] = await tx.select({ runId: chatMessages.runId }).from(chatMessages).where(eq(chatMessages.conversationId, conversationId)).orderBy(desc(chatMessages.seq)).limit(1);
+  const [last] = await tx.select({ runId: chatMessages.runId }).from(chatMessages).where(and(eq(chatMessages.conversationId, conversationId), isNull(chatMessages.agent))).orderBy(desc(chatMessages.seq)).limit(1);
   if (!last) return null;
   const [run] = await tx.select({ status: agentRuns.status, pending: agentRuns.pendingJson }).from(agentRuns).where(ownRun(scope, last.runId));
   return run?.status === "AWAITING_INPUT" ? (run.pending as PendingPlan | null) : null;

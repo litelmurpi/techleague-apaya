@@ -82,6 +82,16 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
       evaluatePromoCampaign(store, deps.fixture, scope, { ...input, asOf: opts.now().toISOString() },
         { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
   }
+  const memory = deps.memoryStore;
+  if (memory && (role === "FINANCE" || role === "OPS")) {
+    add("get_demand_pattern", "Pola penjualan akhir pekan dan hari kerja seluruh outlet, dari hari yang sudah tutup.", emptySchema, () => {
+      const listed = memory.listRelevantInsights({ workspaceId: deps.workspaceId, outletId, actorRole: "OWNER", agentRole: role },
+        { kinds: ["WEEKDAY_WEEKEND_DEMAND"], subjectRefs: [{ entityType: "workspace", id: deps.workspaceId, sourceKind: "synthetic" }], limit: 1 });
+      if (listed.status !== "ok") return { status: listed.status, issues: listed.issues };
+      const insight = listed.data?.[0];
+      return insight ? { status: "ok", data: insight, sourceRefs: insight.sourceRefs } : { status: "missing_data", issues: [{ code: "NO_DEMAND_PATTERN" }] };
+    });
+  }
   if (store && role === "OPS") {
     add("prepare_po_draft", "Siapkan draft PO untuk rencana promo yang lolos margin; tidak menyetujui PO.", poDraftSchema, input =>
       prepareProcurementDraft(store, deps.fixture, scope, {

@@ -196,7 +196,9 @@ export function buildClosedLoopPromoContext(store: MemoryStore, scope: ActorScop
   const outcomes = store.listPromoOutcomeSummaries(scope, { offerId, limit: 5 });
   if (outcomes.status !== "ok") return { status: outcomes.status, issues: outcomes.issues };
   const canReadInsights = ["HQ", "FINANCE", "OPS"].includes(scope.agentRole);
-  const insights = canReadInsights ? store.listRelevantInsights(scope, { subjectRefs: [{ entityType: "offer", id: offerId, sourceKind: "synthetic" }], limit: 5 }) : { status: "ok" as const, data: [] };
+  // The demand pattern is stored for the whole outlet, not per menu.
+  const insightSubjects: TypedRef[] = [{ entityType: "offer", id: offerId, sourceKind: "synthetic" }, { entityType: "workspace", id: fx.workspace.id, sourceKind: "synthetic" }];
+  const insights = canReadInsights ? store.listRelevantInsights(scope, { subjectRefs: insightSubjects, limit: 5 }) : { status: "ok" as const, data: [] };
   if (insights.status !== "ok") return { status: insights.status, issues: insights.issues };
 
   return {

@@ -5616,7 +5616,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Thread scoped to authorized actor and outlet; cross-thread retrieval remains isolated.",
+        "description": "Thread scoped to authorized actor and outlet; cross-thread retrieval remains isolated. Oldest message first, at most the newest 200; nextCursor is always null until paging is needed.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -5688,14 +5688,6 @@
           }
         },
         "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "name": "id",
             "in": "path",
@@ -7579,6 +7571,10 @@
           "id": {
             "$ref": "#/components/schemas/Id"
           },
+          "runId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The run this turn or reply belongs to."
+          },
           "agent": {
             "anyOf": [
               {
@@ -7603,13 +7599,48 @@
             "items": {
               "$ref": "#/components/schemas/SourceRef"
             }
+          },
+          "cards": {
+            "type": "array",
+            "description": "Result cards of a reply, filtered for the role.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cardId": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "typedPayload": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "sourceRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceRef"
+                  }
+                }
+              },
+              "required": [
+                "cardId",
+                "kind",
+                "typedPayload",
+                "sourceRefs"
+              ]
+            }
           }
         },
         "required": [
           "id",
+          "runId",
+          "agent",
           "text",
           "status",
-          "createdAt"
+          "createdAt",
+          "resultRefs",
+          "cards"
         ]
       },
       "ChatRun": {
