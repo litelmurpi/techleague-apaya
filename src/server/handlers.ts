@@ -9,7 +9,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
-import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
@@ -292,7 +292,8 @@ export function createHandlers(
       assertScheduler(request);
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
-      return ok({ ...events, ...schedules, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+      const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
+      return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
 
     automationsList: authed({ write: false }, async ({ db, rid, actor }) => {

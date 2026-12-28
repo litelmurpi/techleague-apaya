@@ -1,5 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq, like, sql } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { insertPreset } from "@/db/presets";
 import {
@@ -16,6 +16,7 @@ import { hashPassword, login, verifyPassword } from "./auth";
 import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole, DEMO_TTL_MS } from "./demo";
 import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
+import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
 import { SESSION_COOKIE, resolveActor, signSession, verifySession } from "./session";
 
@@ -143,10 +144,57 @@ describe("demo sessions (AT-12)", () => {
     const live = await createDemoSession(db, "toko-ritel-karya-lokal", NOW);
     const real = await insertPreset(db, "toko-ritel-karya-lokal", { isDemo: false });
 
-    expect(await purgeExpiredDemos(db, NOW)).toBeGreaterThanOrEqual(1);
+    const [guest] = await db.insert(users).values({ email: "guest@kedai.test", name: "Tamu", passwordHash: "!" }).returning();
+    await db.insert(memberships).values([
+      { userId: guest.id, workspaceId: old.actor.workspaceId, outletId: old.actor.outletId, role: "STAFF" },
+      { userId: guest.id, workspaceId: real.workspaceId, outletId: real.outletId, role: "STAFF" },
+    ]);
+
+    expect((await purgeExpiredDemos(db, NOW)).demosDeleted).toBeGreaterThanOrEqual(1);
+    expect(await purgeExpiredDemos(db, NOW)).toEqual({ demosDeleted: 0, failedDemos: 0 });
+    expect(await db.select().from(users).where(like(users.email, `%${old.actor.workspaceId}@demo.invalid`))).toEqual([]);
+    expect(await db.select().from(users).where(eq(users.id, guest.id))).toHaveLength(1); // still works in a real outlet
     expect(await db.select().from(workspaces).where(eq(workspaces.id, old.actor.workspaceId))).toHaveLength(0);
     expect(await db.select().from(workspaces).where(eq(workspaces.id, live.actor.workspaceId))).toHaveLength(1);
     expect(await db.select().from(workspaces).where(eq(workspaces.id, real.workspaceId))).toHaveLength(1);
+  });
+});
+
+describe("daily cleanup of demos", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const cron = async (secret: string) => {
+    const h = createHandlers(async () => db);
+    return h.cronDispatch(new Request("http://localhost/api/cron/dispatch", { headers: { authorization: `Bearer ${secret}` } }));
+  };
+  const exists = async (id: string) => (await db.select().from(workspaces).where(eq(workspaces.id, id))).length === 1;
+
+  it("runs with the scheduler only, and one demo that cannot be deleted does not keep the others", async () => {
+    vi.stubEnv("CRON_SECRET", "rahasia-uji");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const expired = new Date(Date.now() - DEMO_TTL_MS);
+    const stuck = (await createDemoSession(db, "toko-ritel-karya-lokal", new Date(expired.getTime() - 1000))).actor.workspaceId; // the oldest, so the first
+    const old = (await createDemoSession(db, "kedai-kopi-senja", expired)).actor.workspaceId;
+    const live = (await createDemoSession(db, "kedai-kopi-senja", new Date(expired.getTime() + 60_000))).actor.workspaceId;
+    await db.execute(sql.raw(`create function refuse() returns trigger language plpgsql as $$ begin if old.id = '${stuck}' then raise exception 'stuck'; end if; return old; end $$`));
+    await db.execute(sql.raw("create trigger refuse before delete on workspaces for each row execute function refuse()"));
+    try {
+      expect((await cron("salah")).status).toBe(401);
+      expect(await exists(old)).toBe(true);
+
+      const response = await cron("rahasia-uji");
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      expect(data).toMatchObject({ failedDemos: 1, failedOutlets: 0 });
+      expect(data.demosDeleted).toBeGreaterThanOrEqual(1);
+      expect([await exists(stuck), await exists(old), await exists(live)]).toEqual([true, false, true]);
+      expect(await db.select().from(users).where(like(users.email, `%${stuck}@demo.invalid`))).toHaveLength(2); // nothing half done
+    } finally {
+      await db.execute(sql.raw("drop trigger refuse on workspaces"));
+      await db.execute(sql.raw("drop function refuse"));
+      log.mockRestore();
+    }
+    const nextDay = await (await cron("rahasia-uji")).json();
+    expect(nextDay.data).toMatchObject({ demosDeleted: 1, failedDemos: 0 });
   });
 });
 

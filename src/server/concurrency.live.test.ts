@@ -1,13 +1,13 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { agentRuns, automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, promoPlans, purchaseOrders, rateLimits, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createRunStore, type PendingPlan } from "./agent-runs";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
-import { createDemoSession } from "./demo";
+import { createDemoSession, DEMO_TTL_MS, purgeExpiredDemos, resetDemo } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { recordEvaluation } from "./evaluations";
 import { listChat } from "./chat-history";
@@ -46,7 +46,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
   afterAll(async () => {
     for (const a of actors) {
       await db.delete(workspaces).where(eq(workspaces.id, a.workspaceId));
-      await db.delete(users).where(eq(users.id, a.userId));
+      await db.delete(users).where(like(users.email, `%-${a.workspaceId}@demo.invalid`));
     }
     await close();
   }, 60_000);
@@ -214,6 +214,20 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect((await store.getConversation(scope, conversationId))!.messages.map((m) => m.text)).toEqual(["Promo", "AWAITING_INPUT", "Pilih", "COMPLETED"]);
     await db.delete(rateLimits).where(eq(rateLimits.bucket, `ai.run:user:${actor.userId}`));
+  });
+
+  it("three cleanups at once delete each expired demo once, also while one of them is reset", async () => {
+    await purgeExpiredDemos(db);
+    const expired = new Date(Date.now() - DEMO_TTL_MS);
+    const old = await Promise.all(Array.from({ length: 6 }, () => createDemoSession(db, "kedai-kopi-senja", expired)));
+    const { actor } = await demo();
+    const [fresh, ...runs] = await Promise.all([resetDemo(db, old[0].actor), purgeExpiredDemos(db), purgeExpiredDemos(db), purgeExpiredDemos(db)]);
+    actors.push(fresh.actor);
+    expect(runs.map((r) => r.failedDemos)).toEqual([0, 0, 0]);
+    const deleted = runs.reduce((n, r) => n + r.demosDeleted, 0);
+    expect([5, 6]).toContain(deleted); // six when a cleanup got to the one that is reset first
+    const left = await db.select({ id: workspaces.id }).from(workspaces).where(inArray(workspaces.id, [...old, fresh].map((s) => s.actor.workspaceId).concat(actor.workspaceId)));
+    expect(left.map((w) => w.id).sort()).toEqual([fresh.actor.workspaceId, actor.workspaceId].sort());
   });
 
   it("AT-22/AT-23: voids during the daily run leave one current pattern with the right units, also for a new connection", async () => {
