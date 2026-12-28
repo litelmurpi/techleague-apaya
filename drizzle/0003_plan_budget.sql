@@ -1,0 +1,1 @@
+ALTER TABLE "promo_plans" ADD COLUMN "budget_idr" integer;

@@ -321,7 +321,7 @@ describe("Finance pricing alignment and Ops staff task registration", () => {
     const { createPromoArtifactStore } = await import("./promo-tools");
     const store = createPromoArtifactStore();
     const before = JSON.stringify(fixture);
-    const task = { taskId: "task-oat", assigneeId: "staff-ani", title: "Cek susu oat", itemId: "oat" };
+    const task = { taskId: "task-oat", title: "Cek susu oat", itemId: "oat" };
     const deps = { fixture, workspaceId: fixture.workspace.id, artifactStore: store };
     const run = (role: "OPS" | "FINANCE" | "STAFF", input: unknown) => runReadOnlyAgent(role,
       createFixtureContext(fixture, { ...financeScope, actorRole: role === "STAFF" ? "STAFF" : "OWNER", agent: role }),
@@ -348,6 +348,7 @@ describe("Finance pricing alignment and Ops staff task registration", () => {
     for (const role of ["CREATIVE", "FINANCE", "STAFF"] as const) {
       expect((await run(role, "prepare_staff_task", task)).results).toEqual([]);
     }
+    expect((await run("OPS", "prepare_staff_task", { ...task, assigneeId: "staff-fiktif" })).results).toEqual([]);
     expect(store.state.tasks).toEqual([]);
     const prepared = await run("OPS", "prepare_staff_task", task);
     expect(prepared.results).toMatchObject([{ result: { status: "ok", data: { task: { id: task.taskId, status: "OPEN", version: 1 } } } }]);
@@ -355,12 +356,14 @@ describe("Finance pricing alignment and Ops staff task registration", () => {
 
     const listed = await run("STAFF", "get_my_tasks", {});
     expect(listed.results).toMatchObject([{ result: { status: "ok", data: [{ id: task.taskId, version: 1 }] } }]);
-    const completion = { taskId: task.taskId, observedNote: "Ada 4 botol", observedStockQty: 4000, expectedVersion: 1 };
-    expect((await run("STAFF", "complete_staff_task", { ...completion, expectedVersion: 0 })).results).toEqual([]);
-    expect((await run("STAFF", "complete_staff_task", { ...completion, expectedVersion: 2 })).results).toMatchObject([
+    const observation = { taskId: task.taskId, observedNote: "Ada 4 botol", observedStockQty: 4000 };
+    expect((await run("STAFF", "complete_staff_task", observation)).results).toEqual([]);
+    expect(store.state.tasks).toMatchObject([{ id: task.taskId, status: "OPEN", version: 1 }]);
+    expect((await run("STAFF", "complete_staff_task", { ...observation, expectedVersion: 0 })).results).toEqual([]);
+    expect((await run("STAFF", "complete_staff_task", { ...observation, expectedVersion: 2 })).results).toMatchObject([
       { result: { status: "conflict", issues: [{ code: "VERSION_CONFLICT" }] } },
     ]);
-    expect((await run("STAFF", "complete_staff_task", completion)).results).toMatchObject([
+    expect((await run("STAFF", "complete_staff_task", { ...observation, expectedVersion: 1 })).results).toMatchObject([
       { result: { status: "ok", data: { stockMutated: false, task: { status: "DONE", version: 2, completedBy: "staff-budi" } } } },
     ]);
     expect(JSON.stringify(fixture)).toBe(before);

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { z } from "zod";
 import {
-  calculateOfferHpp, calculateStockAndPoDrafts, evaluateCampaign, evaluateMargin, formatPct, formatRupiah,
-  type BaseUnit, type CampaignEvaluation, type CatalogOffer,
+  buildSourceSnapshot, calculateOfferHpp, calculateStockAndPoDrafts, computeSourceDataHash, evaluateCampaign, evaluateMargin, formatPct, formatRupiah, hashSnapshot,
+  type BaseUnit, type CampaignEvaluation, type CatalogOffer, type SourceSnapshot,
 } from "../umkm-engine";
 import type { Role } from "../workspace-model";
 import { parseScopedFixture, type ScopedFixture } from "./context";
@@ -60,7 +60,7 @@ export type PoDraftItem = {
 export type PoDraftRecord = {
   id: string; workspaceId: string; outletId: string; version: number; sourceRef: z.infer<typeof sourceRefSchema>;
   status: "PENDING_OWNER_APPROVAL" | "SUPERSEDED" | "STALE"; poApproved: false; items: PoDraftItem[]; totalIdr: number;
-  sourceHash: string; createdBy: string; createdAt: string; expiresAt: string; idempotencyKey: string; payloadHash: string;
+  sourceHash: string; sourceSnapshot?: SourceSnapshot; createdBy: string; createdAt: string; expiresAt: string; idempotencyKey: string; payloadHash: string;
 };
 export type PosterRecord = {
   id: string; workspaceId: string; outletId: string; planId: string; planVersion: number; offerId: string; priceIdr: number;
@@ -118,6 +118,16 @@ export type ProcurementInput = z.input<typeof procurementInputSchema>;
 const sourceKey = (ref: z.infer<typeof sourceRefSchema>) =>
   ref.kind === "PROMO_PLAN" ? `plan:${ref.planId}` : ref.kind === "STOCK_EPISODE" ? `episode:${ref.episodeId}` : `forecast:${ref.forecastId}`;
 
+function isDraftSourceChanged(draft: PoDraftRecord, fx: ScopedFixture): boolean {
+  if (!draft.sourceSnapshot) return fx.sourceHash !== draft.sourceHash;
+  const { offerId, composition } = draft.sourceSnapshot;
+  const { offers, items, quotes, policy } = fx.workspace;
+  const offer: (typeof offers)[number] | undefined = draft.sourceRef.kind === "PROMO_PLAN"
+    ? offers.find(offer => offer.id === offerId)
+    : { id: offerId, name: offerId, isBundle: false, components: composition };
+  return !offer || offer.isActive === false || computeSourceDataHash(offer, items, quotes, policy) !== draft.sourceHash;
+}
+
 export type ProcurementTradeOffs = {
   spendingLimitIdr: number | null;
   requestedTotalIdr: number;
@@ -135,7 +145,7 @@ export function prepareProcurementDraft(
   const parsed = procurementInputSchema.safeParse(input);
   if (!parsed.success) return { status: "invalid_input", issues: zodIssues(parsed.error) };
   const p = parsed.data;
-  const { workspace, sourceHash } = auth.fx;
+  const { workspace } = auth.fx;
 
   const payloadHash = hashJson(p);
   const replay = store.state.poDrafts.find(d => store.inScope(scope)(d) && d.idempotencyKey === p.idempotencyKey);
@@ -146,7 +156,7 @@ export function prepareProcurementDraft(
     };
     const nowMs = (opts.now ?? (() => new Date()))().getTime();
     const expired = nowMs >= Date.parse(replay.expiresAt);
-    const sourceChanged = replay.sourceHash !== sourceHash;
+    const sourceChanged = isDraftSourceChanged(replay, auth.fx);
     if (replay.status === "STALE" || expired || sourceChanged) {
       replay.status = "STALE";
       const issues: ServiceIssue[] = [];
@@ -164,6 +174,7 @@ export function prepareProcurementDraft(
   if ("offerId" in p) {
     const cost = offerHpp(auth.fx, p.offerId);
     if (cost.status !== "ok") return cost.status === "not_found" ? fail("not_found", "OFFER_NOT_FOUND") : { status: "missing_data", issues: cost.issues.map(i => ({ code: i.reason, field: i.itemId })) };
+    if (cost.offer.isActive === false) return fail("blocked", "OFFER_INACTIVE", "Menu atau paket sedang nonaktif.");
     const margin = evaluateMargin(p.priceIdr, cost.hppIdr, workspace.policy.marginThresholdPct);
     if (!margin.passes) return fail("blocked", "MARGIN_BELOW_POLICY", `Margin di bawah ${formatPct(workspace.policy.marginThresholdPct)}; harga minimum ${formatRupiah(margin.minPriceIdr)}.`);
     offer = cost.offer;
@@ -211,6 +222,7 @@ export function prepareProcurementDraft(
   const now = (opts.now ?? (() => new Date()))();
   const chain = store.state.poDrafts.filter(d => store.inScope(scope)(d) && sourceKey(d.sourceRef) === sourceKey(p.sourceRef));
   const version = chain.length + 1;
+  const sourceSnapshot = buildSourceSnapshot(offer, workspace.items, workspace.quotes, workspace.policy);
   const draft: PoDraftRecord = {
     id: `po_${hashJson([scope.workspaceId, scope.outletId, sourceKey(p.sourceRef), version]).slice(0, 20)}`,
     workspaceId: scope.workspaceId, outletId: scope.outletId, version, sourceRef: p.sourceRef,
@@ -221,7 +233,7 @@ export function prepareProcurementDraft(
       costVariancePerUnitIdr: i.costVariancePerUnitIdr,
       quoteId: i.quoteId, packLabel: i.packLabel, packs: i.packs, buyQty: i.buyQty, pricePerPackIdr: i.pricePerPackIdr, totalIdr: i.totalIdr,
     }))),
-    totalIdr: plan.totalIdr, sourceHash, createdBy: scope.actorId ?? scope.agentRole,
+    totalIdr: plan.totalIdr, sourceHash: hashSnapshot(sourceSnapshot), sourceSnapshot, createdBy: scope.actorId ?? scope.agentRole,
     createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + PO_DRAFT_TTL_MS).toISOString(),
     idempotencyKey: p.idempotencyKey, payloadHash,
   };
@@ -243,7 +255,7 @@ export function evaluatePoDraftFreshness(
   };
   const nowMs = (opts.now ?? (() => new Date()))().getTime();
   const expired = nowMs >= Date.parse(draft.expiresAt);
-  const sourceChanged = auth.fx.sourceHash !== draft.sourceHash;
+  const sourceChanged = isDraftSourceChanged(draft, auth.fx);
   if (draft.status === "STALE" || expired || sourceChanged) {
     draft.status = "STALE";
     const issues: ServiceIssue[] = [];
@@ -375,6 +387,7 @@ export function generatePromoPoster(
   const cost = offerHpp(auth.fx, p.offerId);
   if (cost.status === "not_found") return fail("not_found", "OFFER_NOT_FOUND");
   if (cost.status === "missing_data") return fail("missing_data", "MISSING_COST");
+  if (cost.offer.isActive === false) return fail("blocked", "OFFER_INACTIVE", "Menu atau paket sedang nonaktif.");
   if (!evaluateMargin(p.priceIdr, cost.hppIdr, workspace.policy.marginThresholdPct).passes) {
     return fail("blocked", "MARGIN_BELOW_POLICY", "Harga promo tidak lolos kebijakan margin outlet.");
   }
@@ -485,7 +498,7 @@ export function evaluatePromoCampaign(
 const taskInputSchema = z.strictObject({ taskId: id, assigneeId: id.optional(), title: z.string().min(1).max(200), itemId: id.optional() });
 const completeInputSchema = z.strictObject({
   taskId: id, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional(), idempotencyKey,
-  expectedVersion: z.number().int().positive().safe().optional(),
+  expectedVersion: z.number().int().positive().safe(),
 });
 
 export type ActivePromotion = { offerId: string; offerName: string; priceIdr: number; headline: string; promoPeriod: string; posterStatus: "ACTIVE" };
@@ -565,7 +578,7 @@ export function createStaffOperationalTools(store: PromoArtifactStore, fixture: 
           ? { status: "ok", data: { task: clone(task), idempotentReplay: true, stockMutated: false } }
           : fail("conflict", "TASK_ALREADY_COMPLETED");
       }
-      if (p.expectedVersion !== undefined && p.expectedVersion !== currentVersion) return fail("conflict", "VERSION_CONFLICT");
+      if (p.expectedVersion !== currentVersion) return fail("conflict", "VERSION_CONFLICT");
       Object.assign(task, {
         status: "DONE", version: currentVersion + 1, completedBy: actorIdentifier, completedAt: now(), observedNote: p.observedNote,
         ...(p.observedStockQty !== undefined ? { observedStockQty: p.observedStockQty } : {}),

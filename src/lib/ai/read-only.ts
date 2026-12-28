@@ -21,11 +21,11 @@ const canonical = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const planRefSchema = z.strictObject({ planId: canonical, planVersion: z.number().int().positive() });
 const forecastSchema = z.strictObject({ offerId: canonical, horizon: forecastHorizonSchema });
 const prepareStaffTaskSchema = z.strictObject({
-  taskId: canonical, assigneeId: canonical.optional(), title: z.string().trim().min(1).max(200), itemId: canonical.optional(),
+  taskId: canonical, title: z.string().trim().min(1).max(200), itemId: canonical.optional(),
 });
 const completeTaskSchema = z.strictObject({
   taskId: canonical, observedNote: z.string().trim().min(1).max(1000), observedStockQty: z.number().nonnegative().finite().optional(),
-  expectedVersion: z.number().int().positive().safe().optional(),
+  expectedVersion: z.number().int().positive().safe(),
 });
 const evaluationSchema = planRefSchema.extend({
   offerId: canonical, priceIdr: z.number().int().positive().safe(), targetQty: z.number().int().positive().safe(),
@@ -79,7 +79,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
     const staff = createStaffOperationalTools(store, deps.fixture, scope, opts);
     add("get_active_promotions", "Promo aktif outlet hari ini tanpa data biaya.", emptySchema, () => staff.getActivePromotions());
     add("get_my_tasks", "Tampilkan tugas antrean outlet aktif dan tugas yang ditujukan ke staf ini.", emptySchema, () => staff.getMyTasks());
-    add("complete_staff_task", "Selesaikan tugas antrean outlet aktif atau tugas sendiri dengan mencatat hasil cek fisik tanpa mengubah stok.", completeTaskSchema,
+    add("complete_staff_task", "Catat hasil cek fisik untuk tugas antrean outlet aktif atau tugas sendiri. Sertakan versi dari daftar tugas. Stok tidak berubah.", completeTaskSchema,
       input => staff.completeStaffTask({ ...input, idempotencyKey: `complete:${input.taskId}` }));
   }
   if (store && role === "FINANCE") {
@@ -88,7 +88,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
         { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
   }
   if (store && role === "OPS") {
-    add("prepare_staff_task", "Siapkan tugas cek fisik untuk antrean outlet atau staf yang ditunjuk tanpa mengubah stok.", prepareStaffTaskSchema, input =>
+    add("prepare_staff_task", "Siapkan tugas cek fisik untuk antrean outlet tanpa mengubah stok.", prepareStaffTaskSchema, input =>
       createStaffOperationalTools(store, deps.fixture, scope, opts).assignStaffTask(input));
     add("prepare_po_draft", "Siapkan draft PO untuk rencana promo yang lolos margin; tidak menyetujui PO.", poDraftSchema, input =>
       prepareProcurementDraft(store, deps.fixture, scope, {

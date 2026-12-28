@@ -251,7 +251,7 @@ describe("E2E 2: STOCK_CRITICAL job → episode + draft + staff task → staff c
 
     expect(await ask(["get_active_promotions", {}], "e2-promos")).toMatchObject({ status: "ok", data: [{ offerId: "paket-wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
     expect(await ask(["get_my_tasks", {}], "e2-tasks")).toMatchObject({ status: "ok", data: [{ id: job.jobId, status: "OPEN", title: "Periksa stok Susu Oat" }] });
-    const done = await ask(["complete_staff_task", { taskId: job.jobId, observedNote: "Sisa 5 botol oat di chiller", observedStockQty: 5000 }], "e2-done");
+    const done = await ask(["complete_staff_task", { taskId: job.jobId, observedNote: "Sisa 5 botol oat di chiller", observedStockQty: 5000, expectedVersion: 1 }], "e2-done");
     expect(done).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
     expect(artifactStore.state.tasks[0]).toMatchObject({ status: "DONE", observedStockQty: 5000 });
     expect(JSON.stringify(fixture)).toBe(before);

@@ -30,7 +30,7 @@ export const fixtureSchema = z.object({
       stock: z.number().nonnegative().nullable(), isPerishable: z.boolean(),
     })),
     offers: z.array(z.object({
-      id: z.string().min(1), name: z.string(), isBundle: z.boolean(),
+      id: z.string().min(1), name: z.string(), isBundle: z.boolean(), isActive: z.boolean().optional(),
       components: z.array(z.object({
         itemId: z.string().min(1), qty: z.number().positive(), unit: inputUnit.optional(),
       })),

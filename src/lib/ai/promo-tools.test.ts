@@ -1,6 +1,8 @@
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { computeSourceDataHash } from "../umkm-engine";
 import { presetKedaiKopiSenja, presetTokoRitelKaryaLokal } from "../workspace-model";
+import { parseScopedFixture } from "./context";
 import { createMemoryStore, createTrustedScope } from "./memory";
 import {
   crc32, evaluatePoDraftFreshness, createPromoArtifactStore, createStaffOperationalTools, evaluatePromoCampaign, generatePromoPoster, prepareProcurementDraft,
@@ -57,7 +59,9 @@ describe("AT-04 prepareProcurementDraft", () => {
     const draft = res.data!.draft!;
     expect(draft).toMatchObject({ status: "PENDING_OWNER_APPROVAL", poApproved: false, totalIdr: 240000, version: 1, expiresAt: "2026-12-23T03:00:00.000Z" });
     expect(draft.items).toEqual([expect.objectContaining({ itemId: "oat", shortage: 10000, supplierId: "freshdairy", packs: 10, totalIdr: 240000 })]);
-    expect(draft.sourceHash).toMatch(/^[a-f0-9]{64}$/);
+    const { offers, items, quotes, policy } = fx.workspace;
+    expect(draft.sourceSnapshot).toMatchObject({ offerId: "paket-wisuda", composition: expect.arrayContaining([{ itemId: "oat", qty: 300 }]) });
+    expect(draft.sourceHash).toBe(computeSourceDataHash(offers.find(offer => offer.id === "paket-wisuda")!, items, quotes, policy));
     expect(JSON.stringify(fx)).toBe(before);
 
     const replay = prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now });
@@ -241,7 +245,7 @@ describe("AT-21 staff operational tools", () => {
     const other = createStaffOperationalTools(store, { synthetic: true, workspace: { ...presetKedaiKopiSenja(0), outletId: "outlet-lain" } }, owner("OPS", "outlet-lain"));
     expect(other.assignStaffTask({ taskId: "task-oat-1", assigneeId: "staff-ani", title: "Cek oat outlet lain" })).toMatchObject({ status: "ok", data: { idempotentReplay: false } });
     const mine = createStaffOperationalTools(store, fixture(), staff(), { now });
-    expect(mine.completeStaffTask({ taskId: "task-oat-1", observedNote: "Ada 3", idempotencyKey: "done-task-oat-1" }).status).toBe("ok");
+    expect(mine.completeStaffTask({ taskId: "task-oat-1", observedNote: "Ada 3", idempotencyKey: "done-task-oat-1", expectedVersion: 1 }).status).toBe("ok");
     expect(store.state.tasks.filter(t => t.id === "task-oat-1").map(t => [t.outletId, t.status])).toEqual([[OUT, "DONE"], ["outlet-lain", "OPEN"]]);
   });
 
@@ -257,7 +261,7 @@ describe("AT-21 staff operational tools", () => {
     const fx = fixture();
     const before = JSON.stringify(fx);
     const tools = createStaffOperationalTools(store, fx, staff(), { now });
-    const input = { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000, idempotencyKey: "done-task-oat-1" };
+    const input = { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000, idempotencyKey: "done-task-oat-1", expectedVersion: 1 };
     const done = tools.completeStaffTask(input);
     expect(done).toMatchObject({ status: "ok", data: { stockMutated: false, idempotentReplay: false, task: { status: "DONE", completedBy: "staff-ani", observedNote: "Sisa 4 botol", completedAt: "2026-12-22T03:00:00.000Z" } } });
     expect(tools.completeStaffTask(input).data!.idempotentReplay).toBe(true);
@@ -278,6 +282,15 @@ describe("AT-21 staff operational tools", () => {
     expect(createStaffOperationalTools(store, fixture(), staff()).assignStaffTask({ taskId: "t-x", assigneeId: "staff-ani", title: "x" }).status).toBe("forbidden");
     expect(createStaffOperationalTools(store, fixture(), owner("FINANCE")).getMyTasks().status).toBe("forbidden");
     expect(createStaffOperationalTools(store, fixture(), { ...staff(), actorId: undefined }).getMyTasks().status).toBe("forbidden");
+  });
+
+  it("rejects completion without an expectedVersion and keeps the task open", () => {
+    const store = seeded();
+    const tools = createStaffOperationalTools(store, fixture(), staff(), { now });
+    // @ts-expect-error Exercise the runtime boundary with a missing version.
+    const result = tools.completeStaffTask({ taskId: "task-oat-1", observedNote: "Sudah dicek", idempotencyKey: "complete-oat" });
+    expect(result).toMatchObject({ status: "invalid_input", issues: [{ code: "INVALID_FIELD", field: "expectedVersion" }] });
+    expect(tools.getMyTasks().data).toMatchObject([{ id: "task-oat-1", status: "OPEN", version: 1 }]);
   });
 
   it("shows an unassigned check to staff in the same outlet and records exactly one completion", async () => {
@@ -410,6 +423,52 @@ describe("AT-05 procurement metadata and budget trade-offs", () => {
   });
 });
 
+describe("promo offer activity", () => {
+  function offerFixture(isActive: boolean) {
+    const fx = fixture();
+    const offers = fx.workspace.offers.map(offer =>
+      offer.id === "paket-wisuda" ? { ...offer, isActive } : offer);
+    return { ...fx, workspace: { ...fx.workspace, offers } };
+  }
+
+  it.each(["freshness", "replay"] as const)("persists STALE via %s after the offer is deactivated", path => {
+    const store = createPromoArtifactStore();
+    const active = offerFixture(true);
+    const inactive = offerFixture(false);
+    const prepared = prepareProcurementDraft(store, active, owner("OPS"), poInput(), { now });
+    expect(prepared).toMatchObject({ status: "ok", data: { draft: { status: "PENDING_OWNER_APPROVAL" } } });
+    const draftId = prepared.data!.draft!.id;
+
+    const check = (draftStore: typeof store, fx: typeof active) => path === "freshness"
+      ? evaluatePoDraftFreshness(draftStore, fx, owner("OPS"), draftId, { now })
+      : prepareProcurementDraft(draftStore, fx, owner("OPS"), poInput(), { now });
+    expect(check(store, inactive)).toMatchObject({
+      status: "stale", issues: [{ code: "SOURCE_DATA_CHANGED" }],
+      data: { draft: { id: draftId, status: "STALE", poApproved: false } },
+    });
+
+    const restored = createPromoArtifactStore(store.serialize());
+    expect(restored.state.poDrafts).toMatchObject([{ id: draftId, status: "STALE", poApproved: false }]);
+    expect(check(restored, active)).toMatchObject({
+      status: "stale", issues: [{ code: "DRAFT_STALE" }],
+      data: { draft: { id: draftId, status: "STALE", poApproved: false } },
+    });
+  });
+
+  it("blocks new PO drafts and posters while allowing historical evaluation of an inactive offer", () => {
+    const store = createPromoArtifactStore();
+    const inactive = offerFixture(false);
+    const blocked = { status: "blocked", issues: [{ code: "OFFER_INACTIVE", message: "Menu atau paket sedang nonaktif." }] };
+    expect(prepareProcurementDraft(store, inactive, owner("OPS"), poInput(), { now })).toEqual(blocked);
+    expect(generatePromoPoster(store, inactive, owner("CREATIVE"), posterInput(), { now })).toEqual(blocked);
+    expect(store.state.poDrafts).toEqual([]);
+    expect(store.state.posters).toEqual([]);
+    expect(evaluatePromoCampaign(store, inactive, owner("FINANCE"), evalInput(), { now })).toMatchObject({
+      status: "ok", data: { evaluation: { actualUnitsSold: 40, actualCogsIdr: 500000 } },
+    });
+  });
+});
+
 describe("AT-08 PO draft freshness", () => {
   function seeded() {
     const store = createPromoArtifactStore();
@@ -436,8 +495,9 @@ describe("AT-08 PO draft freshness", () => {
 
   it.each(["stock", "cost", "policy"] as const)("marks a draft STALE after %s changes", change => {
     const { store, fx, draft } = seeded();
-    if (change === "stock") fx.workspace.items[0].stock = 123;
-    if (change === "cost") fx.workspace.items[0].unitCostIdr = 123;
+    const oat = fx.workspace.items.find(item => item.id === "oat")!;
+    if (change === "stock") oat.stock = 123;
+    if (change === "cost") oat.unitCostIdr = 123;
     if (change === "policy") fx.workspace.policy.spendingLimitIdr = 123;
     expect(evaluatePoDraftFreshness(store, fx, owner("HQ"), draft.id, { now })).toMatchObject({ status: "stale", data: { draft: { status: "STALE" }, expired: false, sourceChanged: true }, issues: [{ code: "SOURCE_DATA_CHANGED" }] });
     expect(store.state.poDrafts[0].status).toBe("STALE");
@@ -475,6 +535,59 @@ describe("AT-08 replay and terminal stale regressions", () => {
     const draft = prepareProcurementDraft(store, fx, owner("OPS"), poInput(), { now }).data!.draft!;
     return { store, fx, draft };
   }
+
+  it("keeps both draft paths fresh after an unrelated ingredient's stock changes", () => {
+    const { store, fx, draft } = seeded();
+    const matcha = fx.workspace.items.find(item => item.id === "matcha")!;
+    expect(draft.sourceSnapshot?.composition).not.toContainEqual(expect.objectContaining({ itemId: matcha.id }));
+    matcha.stock = 485;
+    const restored = createPromoArtifactStore(store.serialize());
+    expect(prepareProcurementDraft(restored, fx, owner("OPS"), poInput(), { now })).toMatchObject({
+      status: "ok", data: { idempotentReplay: true, draft: { id: draft.id, status: "PENDING_OWNER_APPROVAL", poApproved: false } },
+    });
+    expect(evaluatePoDraftFreshness(restored, fx, owner("OPS"), draft.id, { now })).toMatchObject({
+      status: "ok", data: { sourceChanged: false, draft: { id: draft.id, status: "PENDING_OWNER_APPROVAL", poApproved: false } },
+    });
+  });
+
+  it("detects the removal of Paket Wisuda from the catalog on both draft paths", () => {
+    const { store, fx, draft } = seeded();
+    fx.workspace.offers = fx.workspace.offers.filter(offer => offer.id !== poInput().offerId);
+    const stale = { status: "stale", data: { draft: { id: draft.id, status: "STALE", poApproved: false } }, issues: [{ code: "SOURCE_DATA_CHANGED" }] };
+    expect(prepareProcurementDraft(createPromoArtifactStore(store.serialize()), fx, owner("OPS"), poInput(), { now })).toMatchObject(stale);
+    expect(evaluatePoDraftFreshness(store, fx, owner("OPS"), draft.id, { now })).toMatchObject(stale);
+  });
+
+  it("keeps the workspace-hash fallback for legacy snapshots without a scoped source", () => {
+    const { store, fx, draft } = seeded();
+    const legacy = store.state.poDrafts[0];
+    delete legacy.sourceSnapshot;
+    legacy.sourceHash = parseScopedFixture(fx, { workspaceId: WS, outletId: OUT }).sourceHash;
+    const restored = createPromoArtifactStore(store.serialize());
+    expect(prepareProcurementDraft(restored, fx, owner("OPS"), poInput(), { now }).status).toBe("ok");
+    expect(evaluatePoDraftFreshness(restored, fx, owner("OPS"), draft.id, { now }).status).toBe("ok");
+    fx.workspace.items.find(item => item.id === "matcha")!.stock = 485;
+    expect(evaluatePoDraftFreshness(restored, fx, owner("OPS"), draft.id, { now })).toMatchObject({
+      status: "stale", issues: [{ code: "SOURCE_DATA_CHANGED" }],
+    });
+  });
+
+  it.each([{ kind: "STOCK_EPISODE", episodeId: "ep-oat" }, { kind: "FORECAST", forecastId: "fc-oat" }] as const)(
+    "rebuilds scoped sources for $kind drafts from their saved components", sourceRef => {
+      const fx = fixture();
+      const store = createPromoArtifactStore();
+      const input = { sourceRef, lines: [{ itemId: "oat", requiredQty: 8000 }], idempotencyKey: "po-oat-lines" };
+      const draft = prepareProcurementDraft(store, fx, owner("OPS"), input, { now }).data!.draft!;
+      const restored = createPromoArtifactStore(store.serialize());
+      fx.workspace.items.find(item => item.id === "matcha")!.stock = 485;
+      expect(prepareProcurementDraft(restored, fx, owner("OPS"), input, { now })).toMatchObject({ status: "ok", data: { idempotentReplay: true } });
+      expect(evaluatePoDraftFreshness(restored, fx, owner("OPS"), draft.id, { now }).status).toBe("ok");
+      fx.workspace.items.find(item => item.id === "oat")!.stock = 4500;
+      expect(evaluatePoDraftFreshness(restored, fx, owner("OPS"), draft.id, { now })).toMatchObject({
+        status: "stale", issues: [{ code: "SOURCE_DATA_CHANGED" }],
+      });
+    },
+  );
 
   it.each(["freshness", "replay"] as const)("keeps STALE terminal after source restoration via %s", route => {
     const { store, fx, draft } = seeded();

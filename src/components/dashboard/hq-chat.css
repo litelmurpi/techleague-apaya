@@ -127,6 +127,8 @@
 
 /* composer */
 .hqc-composer { display: flex; align-items: flex-end; gap: 8px; flex: none; margin: 0 clamp(12px, 3vw, 40px) 14px; padding: 6px 6px 6px 16px; border-radius: 24px; background: var(--d-surface); border: 1px solid var(--d-line-strong); box-shadow: 0 6px 24px rgba(17, 18, 17, 0.06); transition: border-color 150ms var(--hqc-ease); }
+.hqc-foot { flex: none; margin: -6px clamp(12px, 3vw, 40px) 10px; color: var(--d-mute); font-size: 12px; text-align: center; }
+.hqc-foot b { font-weight: 600; color: var(--d-ink); }
 .hqc-composer:has(textarea:focus-visible) { outline: 2px solid var(--d-agent); outline-offset: 2px; }
 .hqc-composer textarea { flex: 1; min-width: 0; width: 100%; field-sizing: content; min-height: 36px; max-height: 7lh; padding: 7px 0; border: 0; background: transparent; color: var(--d-ink); font: inherit; font-size: 15px; line-height: 22px; resize: none; outline: none; }
 .hqc-composer textarea:focus-visible { outline: none; }
@@ -155,6 +157,7 @@
   .hqc-msg.is-owner { max-width: 92%; width: auto; }
   .hqc-thread { padding: 14px 10px 10px; }
   .hqc-composer { margin: 0 8px 8px; }
+  .hqc-foot { margin: -2px 12px 8px; }
   .hqc-head-title .hqc-role, .hqc-head .hqc-tag:not(.is-owner):not(.is-staff) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

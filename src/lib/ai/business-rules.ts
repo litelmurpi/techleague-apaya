@@ -37,10 +37,32 @@ export function createKedaiKopiPagiFixture() {
   });
 }
 
+export const DEFAULT_RESTOCK_BUFFER_DAYS = 1;
+export const DEFAULT_RESTOCK_COVER_DAYS = 7;
+const stockTriggerBoundsSchema = z.strictObject({
+  avgDailyUse: z.number().finite().positive(),
+  leadTimeDays: units,
+  bufferDays: units.default(DEFAULT_RESTOCK_BUFFER_DAYS),
+  coverDays: positiveInt.default(DEFAULT_RESTOCK_COVER_DAYS),
+});
+
+export function computeStockTriggerBounds(input: z.input<typeof stockTriggerBoundsSchema>) {
+  const parsed = stockTriggerBoundsSchema.safeParse(input);
+  if (!parsed.success) return invalid();
+  const { avgDailyUse, leadTimeDays, bufferDays, coverDays } = parsed.data;
+  const lowStockThresholdQty = avgDailyUse * (leadTimeDays + bufferDays);
+  const restockTargetQty = Math.ceil(avgDailyUse * (leadTimeDays + bufferDays + coverDays));
+  if (!Number.isFinite(lowStockThresholdQty) || !Number.isSafeInteger(restockTargetQty) || restockTargetQty < lowStockThresholdQty) return invalid();
+  return { status: "ok" as const, lowStockThresholdQty, restockTargetQty };
+}
+
 const stockTriggerSchema = z.strictObject({
   workspaceId: id, outletId: id, itemId: id, available: quantity.nullable(), threshold: z.number().finite().positive(), policyVersion: id,
+  restockTargetQty: z.number().finite().positive(),
   existingEpisodes: z.array(z.strictObject({
     episodeId: id, status: z.enum(["OPEN", "CLOSED"]), policyVersion: id.optional(),
+    jobState: z.enum(["QUEUED", "CLAIMED", "COMPLETED", "FAILED", "BLOCKED"]).optional(),
+    jobErrorCode: id.nullable().optional(),
     openedAt: z.iso.datetime({ offset: true }), closedAt: z.iso.datetime({ offset: true }).optional(),
   })),
 });
@@ -58,37 +80,39 @@ export function evaluateStockTrigger(input: z.input<typeof stockTriggerSchema>) 
   const parsed = stockTriggerSchema.safeParse(input);
   if (!parsed.success) return invalid();
   const p = parsed.data;
+  if (p.restockTargetQty < p.threshold) return invalid();
   if (new Set(p.existingEpisodes.map(e => e.episodeId)).size !== p.existingEpisodes.length ||
       p.existingEpisodes.filter(e => e.status === "OPEN").length > 1) {
     return { status: "invalid_input" as const, issues: [{ code: "CORRUPT_EPISODE_STATE" }] };
   }
-  if (p.available === null) return { status: "ok" as const, decision: "MISSING_STOCK_DATA" as const,
+  if (p.available === null) return { status: "ok" as const, stockStatus: "UNKNOWN" as const, decision: "MISSING_STOCK_DATA" as const,
     shouldEnqueueJob: false, requiresPhysicalCheckTask: true, canCreatePoDraft: false };
   const active = p.existingEpisodes.find(e => e.status === "OPEN");
-  if (p.available < p.threshold) {
+  if (p.available <= p.threshold) {
+    const stockStatus = p.available === 0 ? "OUT" : "LOW";
     const jobContext: Omit<EnqueueInput, "dedupeKey"> = {
       workspaceId: p.workspaceId, outletId: p.outletId, policyVersion: p.policyVersion, jobType: "STOCK_CRITICAL",
-      allowedActions: ["persist_finding"], payload: { itemId: p.itemId, requiredQty: p.threshold },
+      allowedActions: ["persist_finding"], payload: { itemId: p.itemId, requiredQty: p.restockTargetQty, persistDeterministicOnLlmFailure: true },
     };
     if (active) {
-      if (active.policyVersion !== undefined && active.policyVersion !== p.policyVersion) {
-        return { status: "ok" as const, decision: "REENQUEUE_FOR_POLICY_CHANGE" as const, shouldEnqueueJob: true, activeEpisodeId: active.episodeId, jobContext };
+      if (active.jobState === "BLOCKED" && active.jobErrorCode === "POLICY_CHANGED" && active.policyVersion !== p.policyVersion) {
+        return { status: "ok" as const, decision: "REENQUEUE_FOR_POLICY_CHANGE" as const, shouldEnqueueJob: true, activeEpisodeId: active.episodeId, stockStatus, jobContext };
       }
-      return { status: "ok" as const, decision: "DEDUPLICATED_OPEN_EPISODE" as const, shouldEnqueueJob: false, activeEpisodeId: active.episodeId };
+      return { status: "ok" as const, decision: "DEDUPLICATED_OPEN_EPISODE" as const, shouldEnqueueJob: false, activeEpisodeId: active.episodeId, stockStatus };
     }
     const episodeSequence = p.existingEpisodes.filter(e => e.status === "CLOSED").length + 1;
-    return { status: "ok" as const, decision: "OPEN_EPISODE_AND_ENQUEUE" as const, shouldEnqueueJob: true, episodeSequence, jobContext };
+    return { status: "ok" as const, decision: "OPEN_EPISODE_AND_ENQUEUE" as const, shouldEnqueueJob: true, episodeSequence, stockStatus, jobContext };
   }
   return active
     ? { status: "ok" as const, decision: "CLOSE_RECOVERED_EPISODE" as const, shouldEnqueueJob: false, recoveredEpisodeId: active.episodeId,
-      keepsExistingPhysicalCheckTasksOpen: true }
-    : { status: "ok" as const, decision: "NO_TRIGGER" as const, shouldEnqueueJob: false };
+      keepsExistingPhysicalCheckTasksOpen: true, stockStatus: "OK" as const }
+    : { status: "ok" as const, decision: "NO_TRIGGER" as const, shouldEnqueueJob: false, stockStatus: "OK" as const };
 }
 
 export const STAFF_TOOL_ALLOWLIST = ["get_staff_context", "get_menu_recipe", "get_operational_stock", "get_active_promotions", "get_my_tasks", "complete_staff_task"] as const;
 const staffCheckSchema = z.strictObject({
   outletId: id, itemId: id, itemName: id, reason: z.enum(["STOCK_CRITICAL_OPENED", "STOCK_UNKNOWN", "PERISHABLE_EXCESS_CHECK"]),
-  episodeKey: id, assigneeId: z.string().nullable().optional(),
+  episodeKey: id,
   existingOpenTasks: z.array(z.strictObject({ id, outletId: id, itemId: id.optional(), status: z.enum(["OPEN", "DONE"]) })),
 });
 export function evaluateStaffCheckTaskRule(input: z.input<typeof staffCheckSchema>) {
@@ -100,16 +124,13 @@ export function evaluateStaffCheckTaskRule(input: z.input<typeof staffCheckSchem
     return { status: "ok" as const, decision: "DUPLICATE_OPEN_TASK" as const, shouldCreateTask: false };
   }
   const title = p.reason === "PERISHABLE_EXCESS_CHECK" ? "Periksa kondisi dan penyimpanan bahan berlebih" : "Periksa dan catat stok bahan secara fisik";
-  const assigneeId = p.assigneeId?.trim() || null;
-  const assignment = assigneeId
-    ? { assignmentMode: "ASSIGNED_MEMBER" as const, assigneeId, completableBy: ["ASSIGNED_STAFF", "OWNER"] }
-    : { assignmentMode: "OUTLET_QUEUE" as const, assigneeId, completableBy: ["OUTLET_STAFF", "OWNER"] };
   return { status: "ok" as const, decision: "CREATE_PHYSICAL_CHECK_TASK" as const, shouldCreateTask: true,
-    taskId, ...assignment, itemId: p.itemId, title, staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true };
+    taskId, assignmentMode: "OUTLET_QUEUE" as const, assigneeId: null, completableBy: ["OUTLET_STAFF", "OWNER"],
+    itemId: p.itemId, title, staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true };
 }
 
-const financialKeys = new Set(["hppIdr", "unitCostIdr", "marginPct", "marginThresholdPct", "spendingLimitIdr", "pricePerPackIdr", "supplierQuotes", "actualCogsIdr", "actualGrossProfitIdr", "targetGrossProfitIdr", "costVariancePerUnitIdr", "quotes", "actualRevenueIdr", "targetRevenueIdr", "revenueIdr", "revenueVarianceIdr", "grossProfitIdr", "totalIdr", "planTotalIdr", "requestedTotalIdr", "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason"].map(key => key.toLowerCase()));
-const SENSITIVE_STAFF_KEY = /(?:hpp|unitCost|costIdr|costVariance|margin|spendingLimit|^policy$|minPriceIdr|guardrailReason|supplier|quote|pricePerPack|moqPacks|totalIdr|poDraft|purchaseOrder|poNumber|tradeOff|revenue|cogs|profit)/i;
+const financialKeys = new Set(["hppIdr", "unitCostIdr", "marginPct", "marginThresholdPct", "spendingLimitIdr", "budgetIdr", "planBudgetIdr", "pricePerPackIdr", "supplierQuotes", "actualCogsIdr", "actualGrossProfitIdr", "targetGrossProfitIdr", "costVariancePerUnitIdr", "quotes", "actualRevenueIdr", "targetRevenueIdr", "revenueIdr", "revenueVarianceIdr", "grossProfitIdr", "totalIdr", "planTotalIdr", "requestedTotalIdr", "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason"].map(key => key.toLowerCase()));
+const SENSITIVE_STAFF_KEY = /(?:hpp|unitCost|costIdr|costVariance|margin|spendingLimit|budget|^policy$|minPriceIdr|guardrailReason|supplier|quote|pricePerPack|moqPacks|totalIdr|poDraft|purchaseOrder|poNumber|tradeOff|revenue|cogs|profit)/i;
 /** Key-based deep scan of structured payloads, not a detector for sensitive facts in free text. */
 export function assertStaffSafePayload(value: unknown): { safe: true } | { safe: false; leakedPaths: string[] } {
   const leakedPaths: string[] = [];
@@ -195,10 +216,13 @@ export function evaluateDemandInsightRule(rows: readonly DailySaleRow[], opts: D
     missingDays: Math.round((Date.parse(result.data.periodEndExclusive) - Date.parse(result.data.periodStart)) / dayMs) - result.data.closedDays };
 }
 
+const MAX_REVENUE_IDR = 2_000_000_000;
 const realizationSchema = z.strictObject({
   planId: id, planVersion: positiveInt, targetQty: positiveInt, priceIdr: positiveInt, hppIdr: units, isSynthetic: z.boolean(),
-  posSales: z.array(z.strictObject({ saleId: id, unitsSold: units, status: z.enum(["COMMITTED", "VOIDED"]) })),
-  manualEntries: z.array(z.strictObject({ entryId: id, unitsSold: units, referencedSaleIds: z.array(id).optional() })),
+  source: z.enum(["POS", "MANUAL"]),
+  posSales: z.array(z.strictObject({ saleId: id, unitsSold: units, unitHppIdr: units, status: z.enum(["COMMITTED", "VOIDED"]) })),
+  manualTotalUnits: units.optional(),
+  expectedCommittedSaleIds: z.array(id).optional(),
 });
 export function reconcilePromoRealization(input: z.input<typeof realizationSchema>) {
   const parsed = realizationSchema.safeParse(input);
@@ -207,25 +231,42 @@ export function reconcilePromoRealization(input: z.input<typeof realizationSchem
   const fail = (code: string) => ({ status: "invalid_input" as const, issues: [{ code }] });
   const posIds = new Set(p.posSales.map(s => s.saleId));
   if (posIds.size !== p.posSales.length) return fail("DUPLICATE_POS_SALE_ID");
-  if (new Set(p.manualEntries.map(e => e.entryId)).size !== p.manualEntries.length) return fail("DUPLICATE_MANUAL_ENTRY_ID");
-  const counted = new Set(posIds);
-  for (const entry of p.manualEntries) {
-    for (const saleId of entry.referencedSaleIds ?? []) {
-      if (counted.has(saleId)) return fail("DUPLICATE_SALE_COUNTED");
-      counted.add(saleId);
+  if ((p.source === "MANUAL") !== (p.manualTotalUnits !== undefined)) return invalid();
+
+  const committed = p.posSales.filter(sale => sale.status === "COMMITTED");
+  if (p.expectedCommittedSaleIds !== undefined) {
+    const expected = new Set(p.expectedCommittedSaleIds);
+    if (expected.size !== p.expectedCommittedSaleIds.length) return invalid();
+    if (expected.size !== committed.length || committed.some(sale => !expected.has(sale.saleId))) {
+      return { status: "conflict" as const, issues: [{ code: "SALES_CHANGED" }] };
     }
   }
-  const posUnits = p.posSales.filter(s => s.status === "COMMITTED").reduce((sum, s) => sum + s.unitsSold, 0);
+
+  let posUnits = 0;
+  let posCogsIdr = 0;
+  for (const sale of committed) {
+    const saleCogsIdr = sale.unitsSold * sale.unitHppIdr;
+    posUnits += sale.unitsSold;
+    posCogsIdr += saleCogsIdr;
+    if (![posUnits, saleCogsIdr, posCogsIdr].every(Number.isSafeInteger)) return fail("UNSAFE_TOTAL");
+  }
   const voidedUnitsExcluded = p.posSales.filter(s => s.status === "VOIDED").reduce((sum, s) => sum + s.unitsSold, 0);
-  const manualUnits = p.manualEntries.reduce((sum, e) => sum + e.unitsSold, 0);
-  try {
-    if (![posUnits + manualUnits, voidedUnitsExcluded].every(Number.isSafeInteger)) return fail("UNSAFE_TOTAL");
-    const data = evaluateCampaign(p.targetQty, posUnits + manualUnits, p.priceIdr, p.hppIdr);
-    if (![data.targetRevenueIdr, data.actualRevenueIdr, data.actualCogsIdr, data.actualGrossProfitIdr, data.targetGrossProfitIdr, data.revenueVarianceIdr].every(Number.isSafeInteger)) return fail("UNSAFE_TOTAL");
-    return { status: "ok" as const, data: { ...data, planId: p.planId, planVersion: p.planVersion, isSynthetic: p.isSynthetic,
-      sourceBreakdown: { posUnits, manualUnits, voidedUnitsExcluded },
-      resolvedSourceKind: posUnits > 0 && manualUnits > 0 ? "COMBINED" as const : posUnits > 0 ? "POS" as const : "MANUAL" as const } };
-  } catch { return fail("INVALID_CAMPAIGN"); }
+  const actualUnitsSold = p.manualTotalUnits ?? posUnits;
+  if (actualUnitsSold < posUnits) return fail("BELOW_POS_SALES");
+  const manualAdditionalUnits = actualUnitsSold - posUnits;
+  const manualAdditionalCogsIdr = manualAdditionalUnits * p.hppIdr;
+  const data = evaluateCampaign(p.targetQty, actualUnitsSold, p.priceIdr, p.hppIdr, { units: posUnits, cogsIdr: posCogsIdr });
+  const totals = [
+    data.targetRevenueIdr, data.actualRevenueIdr, data.actualCogsIdr, data.actualGrossProfitIdr, data.targetGrossProfitIdr,
+    data.revenueVarianceIdr, p.targetQty * p.hppIdr, manualAdditionalCogsIdr, voidedUnitsExcluded,
+  ];
+  if (!totals.every(Number.isSafeInteger) || Math.max(data.targetRevenueIdr, data.actualRevenueIdr, data.actualCogsIdr) > MAX_REVENUE_IDR) {
+    return fail("UNSAFE_TOTAL");
+  }
+  return { status: "ok" as const, data: { ...data, planId: p.planId, planVersion: p.planVersion, isSynthetic: p.isSynthetic,
+    source: p.source, posUnits, isEstimatedCogs: manualAdditionalUnits > 0,
+    sourceBreakdown: { posUnits, posCogsIdr, manualAdditionalUnits, manualAdditionalCogsIdr, voidedUnitsExcluded },
+    resolvedSourceKind: p.source } };
 }
 
 export function evaluatePriorOutcomeEligibility(input: {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, normalizeQty, rankQuotes, type UnitConversion } from "../umkm-engine";
-import { presetTokoRitelKaryaLokal } from "../workspace-model";
+import { presetKedaiKopiSenja, presetTokoRitelKaryaLokal } from "../workspace-model";
 import { createFixtureContext } from "./context";
 import type { ForecastArtifact } from "./forecast";
 import { createPromoArtifactStore, createStaffOperationalTools, generatePromoPoster, prepareProcurementDraft } from "./promo-tools";
@@ -8,7 +8,8 @@ import { createFakeJobStore } from "./jobs";
 import { demandInsightInput, recordPromoOutcome, type DailySaleRow } from "./learning";
 import { createMemoryStore, createTrustedScope, type ActorScope } from "./memory";
 import {
-  assertStaffSafePayload, buildReportJobDedupeKey, buildStockJobDedupeKey, createKedaiKopiPagiFixture, DEFAULT_DEMAND_THRESHOLDS, evaluateDemandInsightRule,
+  assertStaffSafePayload, buildReportJobDedupeKey, buildStockJobDedupeKey, computeStockTriggerBounds, createKedaiKopiPagiFixture,
+  DEFAULT_DEMAND_THRESHOLDS, DEFAULT_RESTOCK_BUFFER_DAYS, DEFAULT_RESTOCK_COVER_DAYS, evaluateDemandInsightRule,
   evaluateForecastEligibility, evaluatePeriodicReportTrigger, evaluatePriorOutcomeEligibility, evaluateReportEmailGate,
   evaluateStaffCheckTaskRule, evaluateStockTrigger, reconcilePromoRealization, STAFF_TOOL_ALLOWLIST,
 } from "./business-rules";
@@ -23,13 +24,14 @@ const scope: ActorScope = { workspaceId: WS, outletId: WS, actorRole: "OWNER", a
 const dateAt = (i: number) => new Date(Date.parse("2026-11-01") + i * 86_400_000).toISOString().slice(0, 10);
 const rows = (): DailySaleRow[] => Array.from({ length: 28 }, (_, i) => ({ date: dateAt(i), offerId: "americano-r", qtySold: [0, 6].includes(new Date(dateAt(i)).getUTCDay()) ? 20 : 10, source: "synthetic" }));
 const demandOpts = { periodStart: "2026-11-01", closedThroughDate: "2026-11-28" };
-const stockInput = { workspaceId: WS, outletId: WS, itemId: "beans", available: 300, threshold: 500, policyVersion: "policy-v1", existingEpisodes: [] };
+const stockInput = { workspaceId: WS, outletId: WS, itemId: "beans", available: 300, threshold: 500, restockTargetQty: 1400, policyVersion: "policy-v1", existingEpisodes: [] };
 const opened = { episodeId: "ep1", status: "OPEN" as const, openedAt: "2026-12-24T00:00:00Z" };
 const report = { workspaceId: WS, outletId: WS, jobType: "DAILY_REPORT" as const, periodStart: "2026-12-23", policyVersion: "v1", nowMs: Date.parse("2026-12-23T17:00:00Z") };
-const task = { outletId: WS, itemId: "beans", itemName: "Biji Kopi", reason: "STOCK_UNKNOWN" as const, episodeKey: "ep1", assigneeId: "staff-ani", existingOpenTasks: [] };
+const task = { outletId: WS, itemId: "beans", itemName: "Biji Kopi", reason: "STOCK_UNKNOWN" as const, episodeKey: "ep1", existingOpenTasks: [] };
 const realization = { planId: "wisuda", planVersion: 1, targetQty: 50, priceIdr: 22000, hppIdr: 12500, isSynthetic: true,
-  posSales: [{ saleId: "sale1", unitsSold: 30, status: "COMMITTED" as const }, { saleId: "void1", unitsSold: 5, status: "VOIDED" as const }],
-  manualEntries: [{ entryId: "entry1", unitsSold: 10, referencedSaleIds: ["offline1"] }] };
+  source: "MANUAL" as const, manualTotalUnits: 40,
+  posSales: [{ saleId: "sale1", unitsSold: 30, unitHppIdr: 12500, status: "COMMITTED" as const },
+    { saleId: "void1", unitsSold: 5, unitHppIdr: 12500, status: "VOIDED" as const }] };
 function forecast(): ForecastArtifact {
   return { forecastId: "fc1", workspaceId: WS, outletId: WS, entityType: "offer", entityId: "americano-r", unit: "pcs",
     actualCutoff: "2026-12-20", horizon: 1, modelUsed: "moving_average_7d", status: "COMPLETED", sourceKind: "forecast", inputSourceKind: "synthetic",
@@ -68,7 +70,7 @@ describe("AT-15 Pagi, custom profile and AT-15R retail", () => {
 });
 
 describe("AT-19 stock trigger lifecycle", () => {
-  it("deduplicates within a policy, requeues under a new policy and opens a new episode after recovery", async () => {
+  it("deduplicates an active episode until its job is blocked by a policy change, then requeues and handles recovery", async () => {
     const first = requireOk(evaluateStockTrigger(stockInput));
     const store = createFakeJobStore(() => 0);
     const enqueue = (jobContext: NonNullable<typeof first.jobContext>, episodeId: string) => {
@@ -77,13 +79,13 @@ describe("AT-19 stock trigger lifecycle", () => {
     };
     expect(first).toMatchObject({ status: "ok", decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 1, shouldEnqueueJob: true,
       jobContext: { workspaceId: WS, outletId: WS, policyVersion: "policy-v1", jobType: "STOCK_CRITICAL",
-        payload: { itemId: "beans", requiredQty: 500 }, allowedActions: ["persist_finding"] } });
+        payload: { itemId: "beans", requiredQty: 1400, persistDeterministicOnLlmFailure: true }, allowedActions: ["persist_finding"] } });
     expect(first.jobContext).not.toHaveProperty("dedupeKey");
     const original = await enqueue(first.jobContext!, "ep1");
     expect(original).toMatchObject({ created: true, job: { dedupeKey: "STOCK_CRITICAL:beans:ep1:policy-v1" } });
     expect(await enqueue(first.jobContext!, "ep1")).toMatchObject({ created: false, job: { jobId: original.job.jobId } });
 
-    const active = { ...opened, policyVersion: stockInput.policyVersion };
+    const active = { ...opened, policyVersion: stockInput.policyVersion, jobState: "QUEUED" as const };
     for (const episode of [opened, active]) {
       expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [episode] })).toMatchObject({
         decision: "DEDUPLICATED_OPEN_EPISODE", shouldEnqueueJob: false, activeEpisodeId: "ep1",
@@ -91,7 +93,8 @@ describe("AT-19 stock trigger lifecycle", () => {
     }
 
     const updated = { ...stockInput, policyVersion: "policy-v2" };
-    const requeued = requireOk(evaluateStockTrigger({ ...updated, existingEpisodes: [active] }));
+    const blocked = { ...active, jobState: "BLOCKED" as const, jobErrorCode: "POLICY_CHANGED" };
+    const requeued = requireOk(evaluateStockTrigger({ ...updated, existingEpisodes: [blocked] }));
     expect(requeued).toMatchObject({ decision: "REENQUEUE_FOR_POLICY_CHANGE", shouldEnqueueJob: true, activeEpisodeId: "ep1",
       jobContext: { ...first.jobContext, policyVersion: "policy-v2" } });
     expect(requeued.jobContext).not.toHaveProperty("dedupeKey");
@@ -100,14 +103,71 @@ describe("AT-19 stock trigger lifecycle", () => {
     expect(await enqueue(requeued.jobContext!, "ep1")).toMatchObject({ created: false, job: { jobId: replacement.job.jobId } });
 
     const current = { ...active, policyVersion: updated.policyVersion };
-    expect(evaluateStockTrigger({ ...updated, available: 500, existingEpisodes: [current] })).toMatchObject({
+    expect(evaluateStockTrigger({ ...updated, available: 501, existingEpisodes: [current] })).toMatchObject({
       decision: "CLOSE_RECOVERED_EPISODE", shouldEnqueueJob: false, recoveredEpisodeId: "ep1", keepsExistingPhysicalCheckTasksOpen: true,
     });
     const recovered = { ...current, status: "CLOSED" as const, closedAt: "2026-12-24T01:00:00Z" };
     const next = requireOk(evaluateStockTrigger({ ...updated, existingEpisodes: [recovered] }));
     expect(next).toMatchObject({ decision: "OPEN_EPISODE_AND_ENQUEUE", episodeSequence: 2 });
     expect(await enqueue(next.jobContext!, "ep2")).toMatchObject({ created: true, job: { dedupeKey: "STOCK_CRITICAL:beans:ep2:policy-v2" } });
-    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [recovered] })).toMatchObject({ decision: "NO_TRIGGER" });
+    expect(evaluateStockTrigger({ ...stockInput, available: 501, existingEpisodes: [recovered] })).toMatchObject({ decision: "NO_TRIGGER", stockStatus: "OK" });
+  });
+
+  it("triggers at 200 ml, targets 900 ml for restock, and only closes the episode above the threshold", () => {
+    expect([DEFAULT_RESTOCK_BUFFER_DAYS, DEFAULT_RESTOCK_COVER_DAYS]).toEqual([1, 7]);
+    const bounds = requireOk(computeStockTriggerBounds({ avgDailyUse: 100, leadTimeDays: 1 }));
+    expect(bounds).toEqual({ status: "ok", lowStockThresholdQty: 200, restockTargetQty: 900 });
+    const input = { ...stockInput, itemId: "oat", threshold: bounds.lowStockThresholdQty, restockTargetQty: bounds.restockTargetQty };
+    expect(evaluateStockTrigger({ ...input, available: 200 })).toMatchObject({
+      decision: "OPEN_EPISODE_AND_ENQUEUE", stockStatus: "LOW", shouldEnqueueJob: true,
+      jobContext: { payload: { itemId: "oat", requiredQty: 900, persistDeterministicOnLlmFailure: true } },
+    });
+    expect(evaluateStockTrigger({ ...input, available: 200, existingEpisodes: [opened] })).toMatchObject({
+      decision: "DEDUPLICATED_OPEN_EPISODE", stockStatus: "LOW", shouldEnqueueJob: false,
+    });
+    const low = requireOk(evaluateStockTrigger({ ...input, available: 150 }));
+    const requiredQty = low.jobContext?.payload?.requiredQty;
+    expect(requiredQty).toBe(900);
+    if (typeof requiredQty !== "number") throw new Error("Expected the restock target in the job payload");
+    const workspace = presetKedaiKopiSenja(0);
+    workspace.items.find(item => item.id === "oat")!.stock = 150;
+    const draft = prepareProcurementDraft(createPromoArtifactStore(), { synthetic: true, workspace },
+      { ...scope, agentRole: "OPS", workspaceId: workspace.id, outletId: workspace.id }, {
+      sourceRef: { kind: "STOCK_EPISODE", episodeId: "ep-oat" },
+      lines: [{ itemId: "oat", requiredQty }], idempotencyKey: "restock-oat",
+    });
+    expect(draft).toMatchObject({ status: "ok", data: { draft: { items: [{ itemId: "oat", shortage: 750 }] } } });
+    expect(evaluateStockTrigger({ ...input, available: 0 })).toMatchObject({ decision: "OPEN_EPISODE_AND_ENQUEUE", stockStatus: "OUT" });
+    expect(evaluateStockTrigger({ ...input, available: 201, existingEpisodes: [opened] })).toMatchObject({
+      decision: "CLOSE_RECOVERED_EPISODE", stockStatus: "OK", keepsExistingPhysicalCheckTasksOpen: true,
+    });
+  });
+
+  it("keeps fractional thresholds, rounds the target up, and rejects invalid or overflowing bounds", () => {
+    const valid = { avgDailyUse: 12.25, leadTimeDays: 1, bufferDays: 0, coverDays: 2 };
+    expect(computeStockTriggerBounds(valid)).toEqual({ status: "ok", lowStockThresholdQty: 12.25, restockTargetQty: 37 });
+    for (const input of [{ ...valid, avgDailyUse: 0 }, { ...valid, avgDailyUse: Infinity }, { ...valid, avgDailyUse: Number.MAX_VALUE },
+      { ...valid, avgDailyUse: Number.MAX_SAFE_INTEGER }, { ...valid, leadTimeDays: -1 }, { ...valid, bufferDays: 1.5 },
+      { ...valid, coverDays: 0 }, { ...valid, extra: true }]) {
+      expect(computeStockTriggerBounds(input)).toMatchObject({ status: "invalid_input" });
+    }
+  });
+
+  it("deduplicates changed policies until the active job is blocked by POLICY_CHANGED", () => {
+    const input = { ...stockInput, policyVersion: "policy-v2" };
+    const previous = { ...opened, policyVersion: "policy-v1" };
+    for (const episode of [
+      previous, { ...previous, jobState: "QUEUED" as const }, { ...previous, jobState: "COMPLETED" as const },
+      { ...previous, jobState: "BLOCKED" as const, jobErrorCode: "OTHER" },
+      { ...previous, jobState: "BLOCKED" as const, jobErrorCode: "POLICY_CHANGED", policyVersion: input.policyVersion },
+    ]) {
+      expect(evaluateStockTrigger({ ...input, existingEpisodes: [episode] })).toMatchObject({
+        decision: "DEDUPLICATED_OPEN_EPISODE", stockStatus: "LOW", shouldEnqueueJob: false,
+      });
+    }
+    expect(evaluateStockTrigger({ ...input, existingEpisodes: [{ ...opened, jobState: "BLOCKED", jobErrorCode: "POLICY_CHANGED" }] })).toMatchObject({
+      decision: "REENQUEUE_FOR_POLICY_CHANGE", stockStatus: "LOW", activeEpisodeId: "ep1", shouldEnqueueJob: true,
+    });
   });
 
   it("validates and trims the three components of a dispatcher stock key", () => {
@@ -127,8 +187,7 @@ describe("AT-19 stock trigger lifecycle", () => {
   });
 
   it("requests a physical check for unknown stock and handles zero stock", () => {
-    expect(evaluateStockTrigger({ ...stockInput, available: null })).toMatchObject({ decision: "MISSING_STOCK_DATA", shouldEnqueueJob: false, requiresPhysicalCheckTask: true, canCreatePoDraft: false });
-    expect(evaluateStockTrigger({ ...stockInput, available: 0 })).toMatchObject({ shouldEnqueueJob: true });
+    expect(evaluateStockTrigger({ ...stockInput, available: null })).toMatchObject({ decision: "MISSING_STOCK_DATA", stockStatus: "UNKNOWN", shouldEnqueueJob: false, requiresPhysicalCheckTask: true, canCreatePoDraft: false });
   });
 
   it.each([0, -1, NaN, Infinity])("rejects threshold %s", threshold => {
@@ -138,6 +197,10 @@ describe("AT-19 stock trigger lifecycle", () => {
   it("rejects negative stock and malformed episode dates", () => {
     expect(evaluateStockTrigger({ ...stockInput, available: -1 }).status).toBe("invalid_input");
     expect(evaluateStockTrigger({ ...stockInput, existingEpisodes: [{ ...opened, openedAt: "bad" }] }).status).toBe("invalid_input");
+  });
+
+  it.each([0, NaN, Infinity, stockInput.threshold - 1])("rejects an invalid restock target of %s", restockTargetQty => {
+    expect(evaluateStockTrigger({ ...stockInput, restockTargetQty }).status).toBe("invalid_input");
   });
 });
 
@@ -149,22 +212,21 @@ describe("AT-09/21 operational staff tasks", () => {
   }
 
   it.each(["STOCK_UNKNOWN", "STOCK_CRITICAL_OPENED", "PERISHABLE_EXCESS_CHECK"] as const)("creates deterministic safe physical checks for %s", reason => {
-    const input = { ...task, reason, assigneeId: " staff-ani ", episodeKey: "episode/very?long".repeat(20) };
+    const input = { ...task, reason, episodeKey: "episode/very?long".repeat(20) };
     const result = physicalCheck(input);
-    expect(result).toMatchObject({ shouldCreateTask: true, assignmentMode: "ASSIGNED_MEMBER", assigneeId: "staff-ani",
-      completableBy: ["ASSIGNED_STAFF", "OWNER"], staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
+    expect(result).toMatchObject({ shouldCreateTask: true, assignmentMode: "OUTLET_QUEUE", assigneeId: null,
+      completableBy: ["OUTLET_STAFF", "OWNER"], staysOpenOnStockRecovery: true, mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
     expect(result.taskId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(result).toEqual(evaluateStaffCheckTaskRule({ ...task, reason, episodeKey: "episode/very?long".repeat(20) }));
     expect(result.title).not.toMatch(/Rp|HPP|margin|supplier|\d/i);
     expect(assertStaffSafePayload(result)).toEqual({ safe: true });
   });
 
-  it.each([undefined, null, "", " "])("queues a staff-safe outlet check when the assignee is %s", assigneeId => {
-    const result = evaluateStaffCheckTaskRule({ ...task, assigneeId });
-    expect(result).toMatchObject({ decision: "CREATE_PHYSICAL_CHECK_TASK", shouldCreateTask: true, assignmentMode: "OUTLET_QUEUE",
-      assigneeId: null, completableBy: ["OUTLET_STAFF", "OWNER"], staysOpenOnStockRecovery: true,
-      mutatesStockOnComplete: false, requiresOwnerApprovalForPo: true });
-    expect(assertStaffSafePayload(result)).toEqual({ safe: true });
+  it.each(["staff-ani", null, "", " "])("rejects the extra assigneeId field with value %s", assigneeId => {
+    const input = { ...task, assigneeId };
+    expect(evaluateStaffCheckTaskRule(input)).toMatchObject({
+      status: "invalid_input", shouldCreateTask: false, issues: [{ code: "INVALID_INPUT" }],
+    });
   });
 
   it("deduplicates matching open item or task IDs in one outlet", () => {
@@ -184,7 +246,7 @@ describe("AT-09/21 operational staff tasks", () => {
     const ops = createStaffOperationalTools(store, createKedaiKopiPagiFixture(), { ...scope, agentRole: "OPS" });
     const manual = { taskId: "owner-check", title: "Periksa stok bahan", itemId: task.itemId };
     const evaluate = () => evaluateStaffCheckTaskRule({
-      ...task, assigneeId: undefined, existingOpenTasks: store.state.tasks.map(({ id, outletId, itemId, status }) => ({ id, outletId, itemId, status })),
+      ...task, existingOpenTasks: store.state.tasks.map(({ id, outletId, itemId, status }) => ({ id, outletId, itemId, status })),
     });
 
     if (first === "manual") {
@@ -196,7 +258,7 @@ describe("AT-09/21 operational staff tasks", () => {
       expect(ops.assignStaffTask({ taskId: automatic.taskId, title: automatic.title, itemId: automatic.itemId }).status).toBe("ok");
       expect(ops.assignStaffTask(manual)).toMatchObject({ status: "conflict", issues: [{ code: "OPEN_ITEM_TASK_EXISTS" }] });
     }
-    expect(evaluateStockTrigger({ ...stockInput, available: 500, existingEpisodes: [opened] })).toMatchObject({
+    expect(evaluateStockTrigger({ ...stockInput, available: 501, existingEpisodes: [opened] })).toMatchObject({
       decision: "CLOSE_RECOVERED_EPISODE", keepsExistingPhysicalCheckTasksOpen: true,
     });
     expect(store.state.tasks).toMatchObject([{ itemId: task.itemId, status: "OPEN" }]);
@@ -335,32 +397,92 @@ describe("AT-23 observed demand and correction revisions", () => {
 });
 
 describe("AT-16/18 anti-double-count realization", () => {
-  it("reconciles POS, voids and independent manual sales with exact Senja financials", () => {
+  it("reconciles a manual total that includes POS and excludes voids with exact Senja financials", () => {
     expect(reconcilePromoRealization(realization)).toMatchObject({ status: "ok", data: { actualUnitsSold: 40, actualRevenueIdr: 880000, actualCogsIdr: 500000, actualGrossProfitIdr: 380000,
-      revenueVarianceIdr: -220000, achievementPct: 80, sourceBreakdown: { posUnits: 30, manualUnits: 10, voidedUnitsExcluded: 5 }, resolvedSourceKind: "COMBINED", isSynthetic: true } });
+      revenueVarianceIdr: -220000, achievementPct: 80, source: "MANUAL", posUnits: 30, isEstimatedCogs: true,
+      sourceBreakdown: { posUnits: 30, posCogsIdr: 375000, manualAdditionalUnits: 10, manualAdditionalCogsIdr: 125000, voidedUnitsExcluded: 5 },
+      resolvedSourceKind: "MANUAL", isSynthetic: true } });
   });
 
-  it("resolves POS/manual-only sources and zero observed sales", () => {
-    expect(requireOk(reconcilePromoRealization({ ...realization, manualEntries: [] })).data.resolvedSourceKind).toBe("POS");
-    expect(requireOk(reconcilePromoRealization({ ...realization, posSales: [] })).data.resolvedSourceKind).toBe("MANUAL");
-    expect(reconcilePromoRealization({ ...realization, posSales: [], manualEntries: [] })).toMatchObject({ status: "ok", data: { actualRevenueIdr: 0, achievementPct: 0, resolvedSourceKind: "MANUAL" } });
+  it("uses the recorded Rp19.700 HPP for the ten POS units inside a manual total of twelve", () => {
+    const posSales = [{ saleId: "sale-promo", unitsSold: 10, unitHppIdr: 19700, status: "COMMITTED" as const }];
+    expect(reconcilePromoRealization({ ...realization, posSales, manualTotalUnits: 12, expectedCommittedSaleIds: ["sale-promo"] })).toMatchObject({
+      status: "ok", data: {
+        actualUnitsSold: 12, actualCogsIdr: 222000, actualRevenueIdr: 264000, actualGrossProfitIdr: 42000,
+        source: "MANUAL", posUnits: 10, isEstimatedCogs: true, resolvedSourceKind: "MANUAL",
+        sourceBreakdown: { posUnits: 10, posCogsIdr: 197000, manualAdditionalUnits: 2, manualAdditionalCogsIdr: 25000, voidedUnitsExcluded: 0 },
+      },
+    });
   });
 
-  it("rejects duplicate sale/entry IDs", () => {
-    expect(reconcilePromoRealization({ ...realization, posSales: [realization.posSales[0], realization.posSales[0]] })).toMatchObject({ issues: [{ code: "DUPLICATE_POS_SALE_ID" }] });
-    expect(reconcilePromoRealization({ ...realization, manualEntries: [realization.manualEntries[0], realization.manualEntries[0]] })).toMatchObject({ issues: [{ code: "DUPLICATE_MANUAL_ENTRY_ID" }] });
+  it("uses each committed POS sale's HPP with no estimate, and accepts reviewed sale IDs in either order", () => {
+    const posSales = [
+      { saleId: "sale-b", unitsSold: 3, unitHppIdr: 19700, status: "COMMITTED" as const },
+      { saleId: "sale-a", unitsSold: 7, unitHppIdr: 17000, status: "COMMITTED" as const },
+      realization.posSales[1],
+    ];
+    expect(reconcilePromoRealization({
+      ...realization, source: "POS", posSales, manualTotalUnits: undefined, expectedCommittedSaleIds: ["sale-a", "sale-b"],
+    })).toMatchObject({
+      status: "ok", data: {
+        actualUnitsSold: 10, actualCogsIdr: 178100, actualRevenueIdr: 220000, actualGrossProfitIdr: 41900,
+        source: "POS", posUnits: 10, isEstimatedCogs: false, resolvedSourceKind: "POS",
+        sourceBreakdown: { posUnits: 10, posCogsIdr: 178100, manualAdditionalUnits: 0, manualAdditionalCogsIdr: 0, voidedUnitsExcluded: 5 },
+      },
+    });
   });
 
-  it.each(["sale1", "void1", "offline1"])("rejects overlapping references to %s", saleId => {
-    const input = { ...realization, manualEntries: [...realization.manualEntries, { entryId: "entry2", unitsSold: 1, referencedSaleIds: [saleId] }] };
-    expect(reconcilePromoRealization(input)).toMatchObject({ status: "invalid_input", issues: [{ code: "DUPLICATE_SALE_COUNTED" }] });
+  it("requires a manual total only for the manual source and supports zero observed sales", () => {
+    const invalid = { status: "invalid_input", issues: [{ code: "INVALID_INPUT" }] };
+    expect(reconcilePromoRealization({ ...realization, source: "POS" })).toEqual(invalid);
+    expect(reconcilePromoRealization({ ...realization, manualTotalUnits: undefined })).toEqual(invalid);
+    expect(reconcilePromoRealization({ ...realization, posSales: [], manualTotalUnits: 0 })).toMatchObject({
+      status: "ok", data: { actualRevenueIdr: 0, achievementPct: 0, resolvedSourceKind: "MANUAL", isEstimatedCogs: false },
+    });
   });
 
-  it("rejects negative/noninteger quantities and unsafe accumulated totals", () => {
+  it("rejects totals below recorded POS, duplicate sales and duplicate reviewed IDs", () => {
+    expect(reconcilePromoRealization({ ...realization, manualTotalUnits: 29 })).toMatchObject({
+      status: "invalid_input", issues: [{ code: "BELOW_POS_SALES" }],
+    });
+    expect(reconcilePromoRealization({ ...realization, posSales: [realization.posSales[0], realization.posSales[0]] })).toMatchObject({
+      status: "invalid_input", issues: [{ code: "DUPLICATE_POS_SALE_ID" }],
+    });
+    expect(reconcilePromoRealization({ ...realization, expectedCommittedSaleIds: ["sale1", "sale1"] })).toMatchObject({
+      status: "invalid_input", issues: [{ code: "INVALID_INPUT" }],
+    });
+  });
+
+  it.each(["POS", "MANUAL"] as const)("rejects changed POS sale IDs even with the same unit count in %s mode", source => {
+    const original = { ...realization.posSales[0], status: "VOIDED" as const };
+    const replacement = { ...realization.posSales[0], saleId: "sale2", unitHppIdr: 19700 };
+    const input = { ...realization, source, manualTotalUnits: source === "MANUAL" ? 30 : undefined,
+      posSales: [original, replacement], expectedCommittedSaleIds: [original.saleId] };
+    expect(reconcilePromoRealization(input)).toEqual({ status: "conflict", issues: [{ code: "SALES_CHANGED" }] });
+  });
+
+  it("rejects negative or noninteger quantities and amounts", () => {
     expect(reconcilePromoRealization({ ...realization, targetQty: 0 }).status).toBe("invalid_input");
-    expect(reconcilePromoRealization({ ...realization, manualEntries: [{ entryId: "x", unitsSold: -1 }] }).status).toBe("invalid_input");
+    expect(reconcilePromoRealization({ ...realization, manualTotalUnits: -1 }).status).toBe("invalid_input");
     expect(reconcilePromoRealization({ ...realization, priceIdr: 1.5 }).status).toBe("invalid_input");
-    expect(reconcilePromoRealization({ ...realization, manualEntries: [{ entryId: "x", unitsSold: Number.MAX_SAFE_INTEGER }] }).status).toBe("invalid_input");
+  });
+
+  it("rejects totals above Rp2 billion and unsafe unit counts or HPP products", () => {
+    const sale = realization.posSales[0];
+    const largeCogs = { ...sale, unitsSold: 1, unitHppIdr: Number.MAX_SAFE_INTEGER };
+    for (const input of [
+      { ...realization, targetQty: 100000 },
+      { ...realization, manualTotalUnits: 100000 },
+      { ...realization, posSales: [{ ...sale, unitHppIdr: 100000000 }] },
+      { ...realization, posSales: [{ ...sale, unitHppIdr: Number.MAX_SAFE_INTEGER }] },
+      { ...realization, posSales: [largeCogs, { ...largeCogs, saleId: "sale2" }] },
+      { ...realization, posSales: [
+        { ...realization.posSales[1], unitsSold: Number.MAX_SAFE_INTEGER },
+        { ...realization.posSales[1], saleId: "void2", unitsSold: 1 },
+      ] },
+    ]) {
+      expect(reconcilePromoRealization(input)).toEqual({ status: "invalid_input", issues: [{ code: "UNSAFE_TOTAL" }] });
+    }
   });
 });
 
@@ -432,9 +554,9 @@ describe("Phase 2 tester regressions: corrupt episodes, staff keys and forecast 
     }
   });
 
-  it("rejects owner revenue, supplier, policy and procurement keys regardless of case", () => {
+  it("rejects owner revenue, budget, supplier, policy and procurement keys regardless of case", () => {
     const keys = ["actualRevenueIdr", "targetRevenueIdr", "revenueIdr", "revenueVarianceIdr", "grossProfitIdr", "totalIdr", "planTotalIdr", "requestedTotalIdr",
-      "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason", "UNITCOSTIDR", "HPPIDR", "GrossProfitReport"];
+      "budget", "budgetIdr", "planBudgetIdr", "supplierId", "supplierName", "quoteId", "moqPacks", "poDrafts", "drafts", "purchaseOrders", "poNumber", "tradeOffs", "policy", "minPriceIdr", "guardrailReason", "UNITCOSTIDR", "HPPIDR", "GrossProfitReport"];
     for (const key of keys.flatMap(key => [key, key.toUpperCase()])) {
       expect(assertStaffSafePayload({ data: [{ [key]: "sensitive" }] })).toEqual({ safe: false, leakedPaths: [`data[0].${key}`] });
     }
