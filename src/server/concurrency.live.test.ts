@@ -1,9 +1,10 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
-import { automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { agentRuns, automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, promoPlans, purchaseOrders, rateLimits, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
+import { createRunStore, type PendingPlan } from "./agent-runs";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
 import { createDemoSession } from "./demo";
@@ -16,6 +17,7 @@ import { addDays, instantOf, localDate } from "./local-time";
 import { loadMemory } from "./memory";
 import { createPlan } from "./plans";
 import { createSale, voidSale } from "./pos";
+import { RUN_LIMIT } from "./rate-limit";
 import { listAutomations, runSchedules, triggerAutomation } from "./reports";
 import type { ActorScope } from "./session";
 import { completeTask, createTask, listTasks } from "./tasks";
@@ -170,6 +172,48 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect(results.reduce((a, b) => a + b)).toBe(1);
     expect(await db.select().from(reports).where(eq(reports.outletId, actor.outletId))).toHaveLength(1);
     expect((await db.select().from(jobs).where(eq(jobs.outletId, actor.outletId))).filter((j) => j.jobType === "DAILY_REPORT")).toHaveLength(1);
+  });
+
+  it("eight copies of one AI message reserve one run, and two people behind one address share its quota", async () => {
+    const [a, b] = [(await demo()).actor, (await demo()).actor];
+    const bucket = `ai.run:ip:test-${a.outletId}`;
+    const begin = (actor: ActorScope, id: string) => createRunStore(db).beginRun({ workspaceId: actor.workspaceId, outletId: actor.outletId, actorId: actor.userId, actorRole: actor.role }, { clientMessageId: id, conversationId: null, text: "Cek stok", payload: { message: "Cek stok" }, now: new Date(), buckets: [`ai.run:user:${actor.userId}`, bucket] });
+    const copies = await Promise.all(Array.from({ length: 8 }, () => begin(a, "same")));
+    expect(copies.filter((r) => "run" in r && r.isNew)).toHaveLength(1);
+    expect(new Set(copies.map((r) => "run" in r && r.run.runId)).size).toBe(1);
+
+    const rest = await Promise.all(Array.from({ length: 20 }, (_, i) => begin(i % 2 ? a : b, `m-${i}`)));
+    expect(rest.filter((r) => "run" in r)).toHaveLength(RUN_LIMIT - 1);
+    for (const r of rest) if (!("run" in r)) expect(r).toMatchObject({ status: "RATE_LIMITED" });
+    const stored = await Promise.all([a, b].map((x) => db.select().from(agentRuns).where(eq(agentRuns.outletId, x.outletId))));
+    expect(stored.flat()).toHaveLength(RUN_LIMIT);
+    await db.delete(rateLimits).where(inArray(rateLimits.bucket, [bucket, `ai.run:user:${a.userId}`, `ai.run:user:${b.userId}`]));
+  });
+
+  it("eight price choices at once for one question: one goes on, and eight results of it store one reply", async () => {
+    const { actor, offerId } = await demo();
+    const store = createRunStore(db);
+    const scope = { workspaceId: actor.workspaceId, outletId: actor.outletId, actorId: actor.userId, actorRole: actor.role };
+    const asked = await store.beginRun(scope, { clientMessageId: "ask", conversationId: null, text: "Promo", payload: "Promo", now: new Date() });
+    if (!("run" in asked)) throw new Error("not reserved");
+    const plan: PendingPlan = { id: "plan-1", version: 1, sourceHash: "x", input: { offerId, targetQty: 50, priceIdr: 18_000 }, options: [20_000, 22_000] };
+    const finish = (run: typeof asked.run, status: "AWAITING_INPUT" | "COMPLETED", pending?: PendingPlan) => {
+      const at = new Date().toISOString();
+      return store.finishRun(scope, { ...run, status, finishedAt: at }, { id: crypto.randomUUID(), runId: run.runId, agent: "HQ", text: status, status, createdAt: at, cards: [], resultRefs: [] }, pending);
+    };
+    await finish(asked.run, "AWAITING_INPUT", plan);
+    const { conversationId } = asked.run;
+    const picks = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => store.beginRun(scope, { clientMessageId: `pick-${i}`, conversationId, text: "Pilih", payload: i, now: new Date(), selection: { planId: "plan-1", version: 1, priceIdr: i % 2 ? 20_000 : 22_000 } }))
+    );
+    const won = picks.flatMap((r) => ("run" in r ? [r] : []));
+    expect(won).toHaveLength(1);
+    expect(won[0].resumePlan).toEqual(plan);
+    expect(picks.filter((r) => "status" in r && r.status === "STALE_ACTION")).toHaveLength(7);
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => finish(won[0].run, "COMPLETED")));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((await store.getConversation(scope, conversationId))!.messages.map((m) => m.text)).toEqual(["Promo", "AWAITING_INPUT", "Pilih", "COMPLETED"]);
+    await db.delete(rateLimits).where(eq(rateLimits.bucket, `ai.run:user:${actor.userId}`));
   });
 
   it("AT-22/AT-23: voids during the daily run leave one current pattern with the right units, also for a new connection", async () => {
