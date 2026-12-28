@@ -293,6 +293,11 @@ describe("Finance pricing alignment and Ops staff task registration", () => {
   it("rejects bad pricing input, missing offers/cost and unauthorized contexts", () => {
     expect(ctx.proposePricingOptions({ offerId: "matcha-latte" })).toMatchObject({ status: "missing_data", issues: expect.any(Array), sourceRefs: expect.any(Array) });
     expect(ctx.proposePricingOptions({ offerId: "unknown" }).status).toBe("not_found");
+    const inactive = structuredClone(fixture) as { workspace: { offers: { id: string; isActive?: boolean }[] } };
+    inactive.workspace.offers.find(offer => offer.id === pricing.offerId)!.isActive = false;
+    const closed = createFixtureContext(inactive, financeScope);
+    expect(closed.proposePricingOptions(pricing).status).toBe("not_found"); // the same answer as evaluate_margin
+    expect(closed.evaluateMargin({ offerId: pricing.offerId, targetQty: 50, priceIdr: 22000 }).status).toBe("not_found");
     for (const input of [{ ...pricing, targetQty: 0 }, { ...pricing, currentPriceIdr: 1.5 }, { ...pricing, currentPriceIdr: Number.MAX_SAFE_INTEGER + 1 }, { ...pricing, extra: true }]) {
       expect(ctx.proposePricingOptions(input).status).toBe("invalid_input");
     }

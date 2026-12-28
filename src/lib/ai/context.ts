@@ -196,7 +196,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       const validated = proposePricingInputSchema.safeParse(input);
       if (!validated.success) return { status: "invalid_input" as const };
       const { offerId, currentPriceIdr, targetQty } = validated.data;
-      const offer = workspace.offers.find(item => item.id === offerId);
+      const offer = workspace.offers.find(item => item.id === offerId && item.isActive !== false);
       if (!offer) return { status: "not_found" as const };
       const sourceRefs = [sourceRef("offer", offerId)];
       const hpp = calculateOfferHpp(offer, workspace.items);
