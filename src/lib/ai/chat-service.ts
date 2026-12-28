@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { formatRupiah } from "../umkm-engine";
+import { formatPct, formatQty, formatRupiah, type BaseUnit } from "../umkm-engine";
 import { presetKedaiKopiSenja, type Role } from "../workspace-model";
 import { createFixtureContext, parseScopedFixture } from "./context";
 import { createForecastRunner } from "./forecast";
@@ -9,7 +9,7 @@ import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } 
 import { createModelResolver } from "./models";
 import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
 import { runReadOnlyAgent, type ForecastRunner, type ModelResolver, type SpecialistRole } from "./read-only";
-import { createPromoSession, validatePromoSelection, type CompletedPromoPlan, type OpenPromoPlan, type PromoPlan } from "./runtime";
+import { createPromoSession, priceAction, validatePromoSelection, type CompletedPromoPlan, type OpenPromoPlan, type PromoPlan } from "./runtime";
 
 export type ActorAuth = { actorId: string; workspaceId: string; outletId: string; role: Role };
 /** Sandy's signed HTTP-only cookie session plugs in here. Returning null means unauthenticated; the body never carries authority. */
@@ -234,6 +234,47 @@ type RawResult = {
 };
 
 /** Adapts runtime results (which run to completion) into typed cards and a deterministic reply. */
+function toolAnswer(tool: string, status: string | undefined, data: unknown, role: Role) {
+  if (tool === "get_inventory_status" || tool === "get_operational_stock") {
+    if (status === "not_found") return "Bahan itu belum ditemukan di outlet ini.";
+    const stock = data as { name: string; available: number | null; unit: BaseUnit } | null;
+    if (stock?.available === null) return `Stok ${stock.name} belum dicatat.`;
+    if (status === "ok" && stock) return `Stok ${stock.name} tersisa ${formatQty(stock.available, stock.unit)}.`;
+  }
+  if (status === "ok" && Array.isArray(data)) {
+    if (tool === "get_my_tasks") {
+      const open = data.filter(task => task.status === "OPEN").length;
+      return open ? `Ada ${open} tugas yang belum selesai.` : "Tidak ada tugas yang belum selesai.";
+    }
+    if (tool === "get_active_promotions") {
+      return data.length ? `Ada ${data.length} promo aktif.` : "Belum ada promo aktif.";
+    }
+  }
+  if (role !== "OWNER") return "";
+  if (tool === "evaluate_margin" && status === "ok" && data) {
+    const margin = data as { marginPctDisplay: number; thresholdPct: number; passes: boolean };
+    return `Margin ${formatPct(margin.marginPctDisplay)} ${margin.passes ? "memenuhi" : "di bawah"} batas ${formatPct(margin.thresholdPct)}.`;
+  }
+  if (tool === "get_sales_summary") {
+    if (status === "missing_data") return "Catatan penjualan untuk periode itu belum lengkap.";
+    const sales = data as { start: string; endExclusive: string; units: number; revenueIdr: number } | null;
+    if (status === "ok" && sales) {
+      const last = new Date(Date.parse(sales.endExclusive) - 86_400_000).toISOString().slice(0, 10);
+      const period = sales.start === last ? last : `${sales.start} sampai ${last}`;
+      return `Pada ${period}, terjual ${sales.units} porsi dengan omzet ${formatRupiah(sales.revenueIdr)}.`;
+    }
+  }
+  if (tool === "get_demand_pattern") {
+    if (status === "missing_data") return "Pola penjualan akhir pekan dan hari kerja belum tersedia.";
+    const pattern = (data as { value?: { weekendMean: number; weekdayMean: number } } | null)?.value;
+    if (status === "ok" && pattern) {
+      const daily = (n: number) => n.toFixed(1).replace(".", ",");
+      return `Rata-rata penjualan outlet per hari mencapai ${daily(pattern.weekendMean)} porsi pada akhir pekan dan ${daily(pattern.weekdayMean)} porsi pada hari kerja.`;
+    }
+  }
+  return "";
+}
+
 function projectResult(result: RawResult, role: Role) {
   const cards: Card[] = [];
   const finance = result.finance as { result?: { status?: string; data?: Record<string, unknown> } & object } | undefined;
@@ -264,8 +305,11 @@ function projectResult(result: RawResult, role: Role) {
   }
   const reads = [...(result.results ?? []).map(entry => ({ agent: null as string | null, ...entry })),
     ...(result.replies ?? []).flatMap(reply => (reply.results ?? []).map(entry => ({ agent: reply.agent, ...entry })))];
+  const answers: string[] = [];
   for (const read of reads) {
     const { status, data } = (read.result ?? {}) as { status?: string; data?: unknown };
+    const answer = toolAnswer(read.tool, status, data, role);
+    if (answer) answers.push(answer);
     cards.push({ cardId: randomUUID(), kind: "tool_result", typedPayload: { tool: read.tool, agent: read.agent, status, data: data ?? null }, sourceRefs: refsOf(read.result) });
   }
 
@@ -274,8 +318,13 @@ function projectResult(result: RawResult, role: Role) {
     ...new Set(((stock?.data?.drafts ?? []) as { blockReasons?: string[] }[]).flatMap(d => d.blockReasons ?? [])),
     ...((stock?.data?.missingStock ?? []) as { name: string }[]).map(item => `Stok ${item.name} belum dicatat.`),
   ];
-  const text = result.pendingAction && result.reason === "OPEN_PLAN_EXISTS"
+  const margin = finance?.result?.data;
+  const text = result.pendingAction && result.reason === "PRICE_CONTEXT_UNAVAILABLE"
+    ? "Data usaha sementara tidak dapat dibaca. Pilihan harga masih terbuka. Silakan pilih lagi."
+    : result.pendingAction && result.reason === "OPEN_PLAN_EXISTS"
     ? `Harga ${formatRupiah(result.pendingAction.options[0])} lolos margin, tetapi rencana lain untuk menu ini masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`
+    : result.pendingAction && margin?.passes === false && typeof margin.marginPctDisplay === "number" && typeof margin.thresholdPct === "number"
+      ? `Margin ${formatPct(margin.marginPctDisplay)} di bawah batas ${formatPct(margin.thresholdPct)}. Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.pendingAction ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`
@@ -283,6 +332,7 @@ function projectResult(result: RawResult, role: Role) {
     : result.reason === "PROMO_MENU_UNKNOWN" ? "Menu promo belum ditemukan. Sebutkan nama menu aktif yang ingin dipromosikan."
     : result.reason === "PROMO_INPUT_UNCLEAR" ? "Sebutkan nama menu, jumlah, dan harga jual per porsi untuk promo ini."
     : result.reason === "ONE_MENU_PER_PLAN" ? "Satu rencana promo hanya untuk satu menu. Sebut satu menu dengan satu jumlah, lalu kirim menu lain di permintaan terpisah."
+    : answers.length ? answers.join(" ")
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
       + (draft ? ` Draft PO v${draft.version} menunggu persetujuan owner.` : "") + (poster ? " Poster promo PNG siap ditinjau." : "")
@@ -582,7 +632,9 @@ export function createChatHandlers(deps: ChatDeps) {
             result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId, memory, progress);
           }
         } catch {
-          result = { status: "FAILED", reason: "RUN_FAILED", trace: [] };
+          result = selectionCheckFailed && resumePlan
+            ? { status: "AWAITING_INPUT", reason: "PRICE_CONTEXT_UNAVAILABLE", pendingAction: priceAction(resumePlan) }
+            : { status: "FAILED", reason: "RUN_FAILED", trace: [] };
         }
 
         stepsOpen = false;
@@ -599,7 +651,7 @@ export function createChatHandlers(deps: ChatDeps) {
         await finish({
           id: messageId, runId, agent, text, status: result.status, createdAt: clock().toISOString(),
           resultRefs: run.resultRefs, cards: visibleCards,
-        }, pendingAction ? promo?.getPendingPlan() ?? undefined : undefined, resultEvents, result.plan);
+        }, pendingAction ? promo?.getPendingPlan() ?? resumePlan : undefined, resultEvents, result.plan);
       } catch {
         const message = "Permintaan belum dapat disimpan. Silakan coba lagi.";
         await finish(failedReply(messageId, message), undefined, [

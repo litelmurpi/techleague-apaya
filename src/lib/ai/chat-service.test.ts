@@ -182,6 +182,15 @@ describe("POST /api/chat owner HQ promo stream", () => {
 });
 
 describe("POST /api/chat staff and request guards", () => {
+  it.each([
+    ["2026-12-27T16:59:59Z", "2026-12-27"],
+    ["2026-12-27T17:00:00Z", "2026-12-28"],
+  ])("uses the server's WIB date at %s for relative questions", async (now, date) => {
+    const { handlers, state } = setup({ now: () => new Date(now) });
+    await events(await post(handlers, staff, { message: "Stok oat hari ini?", clientMessageId: "wib-date" }));
+    expect(state.prompts[0]).toContain(`Hari ini ${date} WIB`);
+  });
+
   it("staff gets operational stock without financial fields and cannot target agents or select prices", async () => {
     const { state, handlers } = setup();
     const stream = await events(await post(handlers, staff, { message: "Stok oat berapa?", clientMessageId: "staff-001" }));
@@ -225,8 +234,11 @@ describe("POST /api/chat staff and request guards", () => {
 
     const promos = await ask("get_active_promotions", {}, "staff-promo");
     expect(promos.stream.at(-1)).toMatchObject({ type: "run.finished", status: "COMPLETED" });
+    expect(promos.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 promo aktif." }));
     expect(promos.card).toMatchObject({ tool: "get_active_promotions", status: "ok", data: [{ offerId: "paket-wisuda", headline: "Promo Paket Wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
-    expect((await ask("get_my_tasks", {}, "staff-tasks")).card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
+    const tasks = await ask("get_my_tasks", {}, "staff-tasks");
+    expect(tasks.card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
+    expect(tasks.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 tugas yang belum selesai." }));
     const done = await ask("complete_staff_task", { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000 }, "staff-done");
     expect(done.card).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
     const foreign = await ask("complete_staff_task", { taskId: "task-cup-1", observedNote: "Bukan tugas saya" }, "staff-foreign");
@@ -312,6 +324,7 @@ describe("PR #19 async chat memory", () => {
     const { conversationId } = first[0] as Extract<ChatEvent, { type: "run.started" }>;
     const stockOf = (stream: ChatEvent[]) => stream.find(event => event.type === "card.upsert" && event.kind === "tool_result");
     expect(stockOf(first)).toMatchObject({ typedPayload: { data: { available: 1500 } } });
+    expect(first).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Stok Susu Oat tersisa 1,5 L." }));
     expect(loadMemory).toHaveBeenNthCalledWith(1, { workspaceId: staff.workspaceId, outletId: staff.outletId }, { actor: staff, threadId: conversationId });
 
     available = 1000;

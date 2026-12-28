@@ -36,6 +36,15 @@ export async function listAiChat(db: Database, actor: ActorScope, now = new Date
     const isLast = newest.get(row.message.conversationId) === row.message.runId;
     return { ...row, asks: row.message.agent !== null && row.runStatus === "AWAITING_INPUT" ? (row.pending as PendingPlan | null) : null, isLast };
   });
+  // A price retry can reopen a question without a new pricing card. Reuse the card from that question.
+  const pricingByPlan = new Map<string, StoredMessage["cards"]>();
+  for (const { message, asks } of answers) {
+    if (!asks) continue;
+    const key = `${message.conversationId}:${asks.id}`;
+    if (pricingByPlan.has(key)) continue;
+    const cards = (message.contentJson as Pick<StoredMessage, "cards">).cards.filter((card) => card.kind === "pricing");
+    if (cards.length) pricingByPlan.set(key, cards);
+  }
   const openIds = answers.flatMap((a) => (a.isLast && a.asks?.replaces ? [a.asks.replaces.planId] : []));
   const plans = openIds.length
     ? await db
@@ -57,6 +66,9 @@ export async function listAiChat(db: Database, actor: ActorScope, now = new Date
           }
         : null;
     const stored = { ...(m.contentJson as Pick<StoredMessage, "cards" | "resultRefs">), id: m.id, runId: m.runId, agent: m.agent as StoredMessage["agent"], text: m.text, status: (m.status ?? "COMPLETED") as RunStatus, createdAt: m.createdAt.toISOString() };
+    if (question && !stored.cards.some((card) => card.kind === "pricing")) {
+      stored.cards = [...stored.cards, ...(pricingByPlan.get(`${m.conversationId}:${question.planId}`) ?? [])];
+    }
     return toViewMessage(stored, {
       conversationId: m.conversationId,
       route: route === "STAFF" ? "HQ" : (route as Route), // staff have one thread

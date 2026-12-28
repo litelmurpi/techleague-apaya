@@ -4,6 +4,11 @@ import { calculateOfferHpp, calculateStockAndPoDrafts, evaluateMargin, formatRup
 import type { Role } from "../workspace-model";
 import type { AgentRole } from "./models";
 
+export function promptDate(now: number) {
+  const today = new Date(now + 7 * 3_600_000).toISOString().slice(0, 10);
+  return `Hari ini ${today} WIB. Untuk penjualan kemarin, gunakan tanggal kemarin sebagai start dan hari ini sebagai endExclusive.`;
+}
+
 const baseUnit = z.enum(["g", "ml", "pcs"]);
 const inputUnit = z.enum(["g", "kg", "ml", "L", "pcs", "cup", "pack", "box"]);
 export const fixtureSchema = z.object({

@@ -17,6 +17,7 @@ import { createDemoSession, createOwnBusiness, resetDemo, switchDemoRole, type I
 import { addDays, localDate } from "./local-time";
 import { runHqChat } from "./hq-chat";
 import { startDemoSchedules } from "./reports";
+import * as memory from "./memory";
 import { SESSION_COOKIE } from "./session";
 import { createTask, listTasks } from "./tasks";
 
@@ -158,6 +159,8 @@ describe("POST /api/chat on the session and data of the server", () => {
     const choice = { clientMessageId: "choice", conversationId: asked.conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } };
     Object.assign(models.calls, promo(offer, 22_000));
     const done = await send(models.resolve, owner, choice);
+    expect(asked.text).toContain("Margin 30,56% di bawah batas 35,00%");
+    expect(done.text).toContain("Margin 43,18% memenuhi batas 35%");
     expect(done).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("1 draf PO senilai Rp240.000") });
     const [draft, ...more] = await listDrafts(db, owner.actor);
     expect(more).toEqual([]);
@@ -165,7 +168,7 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(done.cards.find((c) => c.kind === "PO_DRAFT")!.typedPayload).toMatchObject({ draftId: draft.id, poApproved: false });
 
     const modelCalls = models.seen.length;
-    expect((await send(models.resolve, owner, choice)).events.map((e) => e.type)).toEqual(done.events.map((e) => e.type));
+    expect((await send(models.resolve, owner, choice)).events).toEqual(done.events);
     expect(models.seen).toHaveLength(modelCalls); // a repeat calls no model and stores nothing
     expect(await listDrafts(db, owner.actor)).toHaveLength(1);
 
@@ -182,6 +185,36 @@ describe("POST /api/chat on the session and data of the server", () => {
     }
   });
 
+  it("reopens the same price after a temporary context failure and reload, with one draft after retry", async () => {
+    const owner = await demo();
+    const offer = await offerId(owner, "Paket Wisuda");
+    const models = mockModels(promo(offer, 18_000));
+    const asked = await send(models.resolve, owner, { message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    const [pending] = asked.events.flatMap((e) => e.type === "run.updated" && e.pendingAction ? [e.pendingAction] : []);
+    const { type, planId, version } = pending;
+    const choice = { conversationId: asked.conversationId, action: { type, planId, version, priceIdr: 22_000 } };
+    const load = vi.spyOn(memory, "loadMemory").mockRejectedValueOnce(new Error("temporary read failure"));
+    const before = models.seen.length;
+    const blocked = await send(models.resolve, owner, { ...choice, clientMessageId: "failed-price" }).finally(() => load.mockRestore());
+    expect(blocked).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("Pilihan harga masih terbuka") });
+    expect(blocked.events).toContainEqual(expect.objectContaining({ type: "run.updated", pendingAction: pending }));
+    expect(models.seen).toHaveLength(before);
+    expect(await listDrafts(db, owner.actor)).toEqual([]);
+
+    const reloaded = await history(models.resolve, owner);
+    expect(reloaded.items.at(-1)?.cards).toMatchObject([
+      { type: "pricing", actionable: true, question: { planId, version }, options: expect.arrayContaining([expect.objectContaining({ priceIdr: 22_000 })]) },
+    ]);
+    expect(reloaded.items[1].cards).toMatchObject([{ type: "pricing", actionable: false }]);
+
+    Object.assign(models.calls, promo(offer, 22_000));
+    const retry = { ...choice, clientMessageId: "retry-price" };
+    const done = await send(models.resolve, owner, retry);
+    expect(done.status).toBe("COMPLETED");
+    expect((await send(models.resolve, owner, retry)).events).toEqual(done.events);
+    expect(await listDrafts(db, owner.actor)).toHaveLength(1);
+  });
+
   it("gives Finance the sales the dashboard shows, and refuses a day that is not closed", async () => {
     const owner = await demo();
     const yesterday = addDays(localDate(new Date(), "Asia/Jakarta"), -1);
@@ -192,9 +225,10 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(actual.units).toBeGreaterThan(0);
     const week = await ask();
     expect(week.status).toBe("COMPLETED");
+    expect(week.text).toContain(`${start} sampai ${yesterday}, terjual ${actual.units} porsi`);
     expect(week.cards[0].typedPayload).toMatchObject({ status: "ok", data: { units: actual.units, revenueIdr: actual.revenueIdr, cogsIdr: actual.cogsIdr, grossProfitIdr: actual.grossProfitIdr } });
     calls.FINANCE = ["get_sales_summary", { start, endExclusive: addDays(yesterday, 2) }];
-    expect((await ask()).status).toBe("AWAITING_INPUT");
+    expect(await ask()).toMatchObject({ status: "AWAITING_INPUT", text: "Catatan penjualan untuk periode itu belum lengkap." });
   });
 
   it("answers from the stored demand pattern on a new server, asked of Finance or through HQ", async () => {
@@ -204,9 +238,11 @@ describe("POST /api/chat on the session and data of the server", () => {
     if (shown.value?.kind !== "WEEKDAY_WEEKEND_DEMAND") throw new Error("No pattern in Ringkasan.");
     const { weekendUnits, weekdayUnits, relativeLiftPct } = shown.value;
     const models = mockModels({ HQ: ["delegate_read", { agent: "FINANCE" }], FINANCE: ["get_demand_pattern", {}] });
-    for (const target of [{ mode: "PERSONAL", agents: ["FINANCE"] }, { mode: "HQ" }]) {
+    models.calls.OPS = ["get_demand_pattern", {}];
+    for (const target of [{ mode: "PERSONAL", agents: ["FINANCE"] }, { mode: "PERSONAL", agents: ["OPS"] }, { mode: "HQ" }]) {
       const answer = await send(models.resolve, owner, { conversationId: null, message: "Akhir pekan lebih ramai?", target });
       expect(answer.status).toBe("COMPLETED");
+      expect(answer.text).toContain("porsi pada akhir pekan");
       expect(answer.cards[0].typedPayload).toMatchObject({ tool: "get_demand_pattern", status: "ok", data: { id: shown.id, value: { weekendUnits, weekdayUnits, relativeLiftPct }, sampleCount: shown.sampleCount, revision: shown.revision } });
     }
     const staff = mockModels({ STAFF: ["get_my_tasks", {}] });
