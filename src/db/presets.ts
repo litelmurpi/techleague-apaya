@@ -12,6 +12,9 @@ import type { Executor } from "./types";
 export const PRESET_KEYS = ["kedai-kopi-senja", "kedai-kopi-pagi", "toko-ritel-karya-lokal"] as const;
 export type PresetKey = (typeof PRESET_KEYS)[number];
 
+/** `workspaces.preset_key` of a business the visitor made. Not a preset: it starts empty. */
+export const OWN_BUSINESS = "custom";
+
 export function isPresetKey(value: unknown): value is PresetKey {
   return typeof value === "string" && (PRESET_KEYS as readonly string[]).includes(value);
 }

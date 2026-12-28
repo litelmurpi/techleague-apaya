@@ -3,6 +3,7 @@ import { catalogOffers, inventoryItems, inventorySnapshots, offerComponents, out
 import type { Database, Tx } from "@/db/types";
 import { exactQty } from "@/lib/number-input";
 import { formatPct, formatRupiah, normalizeQty, type BaseUnit, type InputUnit, type ItemKind } from "@/lib/umkm-engine";
+import { BUSINESS_TYPE_LABEL, type BusinessType } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { listCatalog } from "./pos";
@@ -65,6 +66,9 @@ const has = (body: Body, field: string) => body[field] !== undefined;
 
 const costOf = (b: Body) => orNull(b, "unitCostIdr", () => numberField(b, "unitCostIdr", "Biaya satuan", { min: 0 }));
 const priceOf = (b: Body) => orNull(b, "priceIdr", () => numberField(b, "priceIdr", "Harga jual", { min: 1, integer: true }));
+// numeric(5,2): two decimals. 100% would make every price fail.
+const marginOf = (b: Body) => Math.round(numberField(b, "marginMinPct", "Batas margin", { min: 0, max: 99.99 }) * 100) / 100;
+const limitOf = (b: Body) => orNull(b, "spendingLimitIdr", () => numberField(b, "spendingLimitIdr", "Batas belanja", { min: 1, integer: true }));
 const itemNameOf = (b: Body) => textField(b, "name", "Nama komponen", 2, 80);
 const offerNameOf = (b: Body) => textField(b, "name", "Nama produk", 3, 80);
 
@@ -445,6 +449,16 @@ export async function getPolicy(db: Database, actor: ActorScope) {
   return toPolicyView(outlet);
 }
 
+export type NewBusiness = { name: string; businessType: BusinessType; marginMinPct: number; spendingLimitIdr: number | null };
+
+/** The form "Buat usaha sendiri". All fields are required; only the spending limit may be null, for no limit. */
+export const readNewBusiness = (body: Body): NewBusiness => ({
+  name: textField(body, "name", "Nama usaha", 3, 60),
+  businessType: oneOf(body, "businessType", "Jenis usaha", Object.keys(BUSINESS_TYPE_LABEL) as BusinessType[]),
+  marginMinPct: marginOf(body),
+  spendingLimitIdr: limitOf(body),
+});
+
 /** Margin and spending limits change here only, by the owner. No AI tool or chat message reaches this. */
 export async function updatePolicy(db: Database, actor: ActorScope, body: Body, now = new Date()) {
   await requireOwner(db, actor, "POLICY_UPDATE", "POLICY");
@@ -453,11 +467,8 @@ export async function updatePolicy(db: Database, actor: ActorScope, body: Body, 
     const [outlet] = await tx.select().from(outlets).where(eq(outlets.id, actor.outletId));
     assertVersion(body.version, outlet.policyVersion);
     const before = toPolicyView(outlet);
-    // numeric(5,2): two decimals. 100% would make every price fail.
-    const margin = has(body, "marginMinPct") ? Math.round(numberField(body, "marginMinPct", "Batas margin", { min: 0, max: 99.99 }) * 100) / 100 : before.marginMinPct;
-    const limit = has(body, "spendingLimitIdr")
-      ? orNull(body, "spendingLimitIdr", () => numberField(body, "spendingLimitIdr", "Batas belanja", { min: 1, integer: true }))
-      : before.spendingLimitIdr;
+    const margin = has(body, "marginMinPct") ? marginOf(body) : before.marginMinPct;
+    const limit = has(body, "spendingLimitIdr") ? limitOf(body) : before.spendingLimitIdr;
     const changes = changesOf([
       ["batas margin", formatPct(before.marginMinPct), formatPct(margin)],
       ["batas belanja", rupiahText(before.spendingLimitIdr, "tanpa batas"), rupiahText(limit, "tanpa batas")],

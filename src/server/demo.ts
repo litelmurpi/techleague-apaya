@@ -1,9 +1,11 @@
 import { and, asc, eq, gt, inArray, lte, notExists } from "drizzle-orm";
-import { insertPreset, type PresetKey } from "@/db/presets";
-import { memberships, rateLimits, users, workspaces } from "@/db/schema";
-import type { Database, Executor } from "@/db/types";
+import { OWN_BUSINESS, insertPreset, type PresetKey } from "@/db/presets";
+import { memberships, outlets, rateLimits, users, workspaces } from "@/db/schema";
+import type { Database, Executor, Tx } from "@/db/types";
+import { writeAudit } from "./audit";
+import type { NewBusiness } from "./business-data";
 import { seedDemoHistory } from "./demo-history";
-import { forbidden, notFound } from "./errors";
+import { ApiError, forbidden, notFound } from "./errors";
 import { RUN_WINDOW_MS } from "./rate-limit";
 import { ensureAutomations } from "./reports";
 import { signSession, type ActorScope, type Role } from "./session";
@@ -32,16 +34,20 @@ async function insertDemoUsers(ex: Executor, workspaceId: string): Promise<DemoU
 
 /** `known`: the users of a visitor who already has another demo. Without them the workspace gets its own two. */
 async function insertDemoWorkspace(ex: Executor, presetKey: PresetKey, now: Date, known?: DemoUsers): Promise<DemoWorkspace> {
-  const preset = await insertPreset(ex, presetKey, { isDemo: true, expiresAt: new Date(now.getTime() + DEMO_TTL_MS) });
-  const people = known ?? (await insertDemoUsers(ex, preset.workspaceId));
-  await ex.insert(memberships).values([
-    { userId: people.ownerId, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "OWNER" },
-    { userId: people.staffId, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "STAFF" },
-  ]);
-  const demo = { workspaceId: preset.workspaceId, outletId: preset.outletId, ...people };
+  const { workspaceId, outletId } = await insertPreset(ex, presetKey, { isDemo: true, expiresAt: new Date(now.getTime() + DEMO_TTL_MS) });
+  const demo = await addMembers(ex, { workspaceId, outletId }, known);
   await seedDemoHistory(ex, demo, presetKey, now);
   await ensureAutomations(ex, demo.outletId, true, now);
   return demo;
+}
+
+async function addMembers(ex: Executor, place: { workspaceId: string; outletId: string }, known?: DemoUsers): Promise<DemoWorkspace> {
+  const people = known ?? (await insertDemoUsers(ex, place.workspaceId));
+  await ex.insert(memberships).values([
+    { userId: people.ownerId, ...place, role: "OWNER" },
+    { userId: people.staffId, ...place, role: "STAFF" },
+  ]);
+  return { ...place, ...people };
 }
 
 async function issue(demo: DemoWorkspace, role: Role): Promise<IssuedSession> {
@@ -81,21 +87,81 @@ async function demoUsersOf(ex: Executor, workspaceId: string): Promise<DemoUsers
  * Demo only: moves the visitor to their demo of another preset, in the same role (AT-15). The first visit creates it for
  * the same two users; after that it is found again, so the business they leave keeps its plans, sales and orders.
  */
-export async function switchDemoPreset(db: Database, actor: ActorScope, presetKey: PresetKey, now = new Date()): Promise<IssuedSession & { created: boolean }> {
+export async function switchDemoPreset(db: Database, actor: ActorScope, presetKey: PresetKey | typeof OWN_BUSINESS, now = new Date()): Promise<IssuedSession & { created: boolean }> {
   if (!actor.isDemo) throw forbidden("Ganti usaha contoh hanya tersedia di sesi demo.");
   const { demo, created } = await db.transaction(async (tx) => {
-    const people = await demoUsersOf(tx, actor.workspaceId);
-    if (!people) throw notFound("Pengguna demo");
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, people.ownerId)).for("update"); // a double click makes one demo
-    const [own] = await tx
-      .select({ workspaceId: memberships.workspaceId, outletId: memberships.outletId })
-      .from(memberships)
-      .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
-      .where(and(eq(memberships.userId, people.ownerId), eq(workspaces.presetKey, presetKey), eq(workspaces.isDemo, true), gt(workspaces.expiresAt, now)))
-      .limit(1);
-    return own ? { demo: { ...own, ...people }, created: false } : { demo: await insertDemoWorkspace(tx, presetKey, now, people), created: true };
+    const people = await lockVisitor(tx, actor);
+    const found = await findDemo(tx, people.ownerId, presetKey, now);
+    if (found) return { demo: { workspaceId: found.workspaceId, outletId: found.outletId, ...people }, created: false };
+    if (presetKey === OWN_BUSINESS) throw notFound("Usaha buatanmu");
+    return { demo: await insertDemoWorkspace(tx, presetKey, now, people), created: true };
   });
   return { ...(await issue(demo, actor.role)), created };
+}
+
+/** The two users of this visitor, locked, so a double click makes one demo. */
+async function lockVisitor(tx: Tx, actor: ActorScope): Promise<DemoUsers> {
+  const people = await demoUsersOf(tx, actor.workspaceId);
+  if (!people) throw notFound("Pengguna demo");
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, people.ownerId)).for("update");
+  return people;
+}
+
+/** The demo of this person with this preset, or the business they made, unless it expired. */
+async function findDemo(ex: Executor, userId: string, presetKey: string, now: Date) {
+  const [found] = await ex
+    .select({ workspaceId: memberships.workspaceId, outletId: memberships.outletId, name: outlets.name, businessType: outlets.businessType })
+    .from(memberships)
+    .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
+    .innerJoin(outlets, eq(outlets.id, memberships.outletId))
+    .where(and(eq(memberships.userId, userId), eq(workspaces.presetKey, presetKey), eq(workspaces.isDemo, true), gt(workspaces.expiresAt, now)))
+    .limit(1);
+  return found;
+}
+
+/** The business this visitor made, for the list in the sidebar. `id` is its workspace. */
+export async function findOwnBusiness(db: Database, actor: ActorScope, now = new Date()): Promise<{ id: string; name: string; businessType: string } | null> {
+  const found = actor.isDemo ? await findDemo(db, actor.userId, OWN_BUSINESS, now) : undefined;
+  return found ? { id: found.workspaceId, name: found.name, businessType: found.businessType } : null;
+}
+
+/**
+ * "Buat usaha sendiri": an empty business with the owner's name and limits, for 24 hours like every demo. A visitor with
+ * a session keeps their other businesses, one without gets a session. One per visitor; Reset demo removes it again.
+ */
+export async function createOwnBusiness(db: Database, actor: ActorScope | null, input: NewBusiness, now = new Date()): Promise<IssuedSession> {
+  if (actor && !actor.isDemo) throw forbidden("Membuat usaha sendiri hanya tersedia di sesi demo.");
+  if (actor?.role === "STAFF") throw forbidden("Hanya Pemilik yang dapat membuat usaha.");
+  const demo = await db.transaction(async (tx) => {
+    const people = actor ? await lockVisitor(tx, actor) : undefined;
+    const known = people && (await findDemo(tx, people.ownerId, OWN_BUSINESS, now));
+    if (known) throw new ApiError(409, "BUSINESS_EXISTS", `Kamu sudah punya ${known.name}. Pilih di daftar usaha, atau reset dulu untuk membuat yang baru.`);
+    const [workspace] = await tx
+      .insert(workspaces)
+      .values({ name: input.name, isDemo: true, presetKey: OWN_BUSINESS, expiresAt: new Date(now.getTime() + DEMO_TTL_MS) })
+      .returning({ id: workspaces.id });
+    const [outlet] = await tx
+      .insert(outlets)
+      .values({
+        workspaceId: workspace.id,
+        name: input.name,
+        businessType: input.businessType,
+        marginThresholdPct: input.marginMinPct.toFixed(2),
+        spendingLimitIdr: input.spendingLimitIdr,
+      })
+      .returning({ id: outlets.id });
+    const created = await addMembers(tx, { workspaceId: workspace.id, outletId: outlet.id }, people);
+    await ensureAutomations(tx, outlet.id, true, now);
+    await writeAudit(tx, {
+      actor: { userId: created.ownerId, role: "OWNER", outletId: outlet.id },
+      action: "BUSINESS_CREATED",
+      entityType: "outlet",
+      entityId: outlet.id,
+      payload: { name: input.name },
+    });
+    return created;
+  });
+  return issue(demo, "OWNER");
 }
 
 /** Removes a demo with everything in it, and its users when they belong to nothing else. False when it was already gone. */
@@ -114,22 +180,28 @@ async function deleteWorkspace(ex: Executor, workspaceId: string): Promise<boole
   return true;
 }
 
-/** "Reset Demo": drops only the caller's workspace and clones a fresh one from the same preset. Their demo of another preset stays. */
-export async function resetDemo(db: Database, actor: ActorScope, now = new Date()): Promise<IssuedSession> {
+/**
+ * "Reset Demo": drops only the caller's workspace and clones a fresh one from the same preset. Their other businesses
+ * stay. A business they made has no first state to go back to, so it is removed and the visitor is back at Kedai Kopi Senja.
+ */
+export async function resetDemo(db: Database, actor: ActorScope, now = new Date()): Promise<IssuedSession & { created: boolean }> {
   if (!actor.isDemo) throw forbidden("Reset hanya tersedia di sesi demo.");
-  const fresh = await db.transaction(async (tx) => {
+  const { demo, created } = await db.transaction(async (tx) => {
     const [ws] = await tx
       .select({ presetKey: workspaces.presetKey, isDemo: workspaces.isDemo })
       .from(workspaces)
       .where(eq(workspaces.id, actor.workspaceId));
     if (!ws || !ws.isDemo || !ws.presetKey) throw notFound("Workspace demo");
     const people = await demoUsersOf(tx, actor.workspaceId);
+    const isOwn = ws.presetKey === OWN_BUSINESS;
+    const senja = isOwn && people ? await findDemo(tx, people.ownerId, "kedai-kopi-senja", now) : undefined;
     await deleteWorkspace(tx, actor.workspaceId);
+    if (senja && people) return { demo: { workspaceId: senja.workspaceId, outletId: senja.outletId, ...people }, created: false };
     // The users outlive the workspace only when they have another demo, and then they must keep it.
     const [kept] = people ? await tx.select({ id: users.id }).from(users).where(eq(users.id, people.ownerId)) : [];
-    return insertDemoWorkspace(tx, ws.presetKey as PresetKey, now, kept ? people : undefined);
+    return { demo: await insertDemoWorkspace(tx, isOwn ? "kedai-kopi-senja" : (ws.presetKey as PresetKey), now, kept ? people : undefined), created: true };
   });
-  return issue(fresh, actor.role);
+  return { ...(await issue(demo, actor.role)), created };
 }
 
 /**
