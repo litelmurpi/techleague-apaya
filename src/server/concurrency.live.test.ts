@@ -1,10 +1,11 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray, like } from "drizzle-orm";
-import { agentRuns, automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, poDrafts, promoPlans, purchaseOrders, rateLimits, reports, stockEpisodes, users, workspaces } from "@/db/schema";
+import { agentRuns, aiCredits, automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, poDrafts, promoPlans, purchaseOrders, rateLimits, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createRunStore, type PendingPlan } from "./agent-runs";
+import { createCreditLedger, MICRO } from "./ai-credits";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
 import { createDemoSession, DEMO_TTL_MS, purgeExpiredDemos, resetDemo } from "./demo";
@@ -242,6 +243,19 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const drafts = await db.select().from(poDrafts).where(eq(poDrafts.outletId, actor.outletId));
     expect(drafts.map((d) => d.status).sort()).toEqual(["PENDING", "SUPERSEDED"]);
     await db.delete(rateLimits).where(eq(rateLimits.bucket, `ai.run:user:${actor.userId}`));
+  });
+
+  it("twenty model calls at once never reserve more credits than the day has", async () => {
+    const account = `live-test:${crypto.randomUUID()}`;
+    const ledger = createCreditLedger(async () => db, { account, dailyCredits: 10, totalCredits: 100, turnCredits: 5 });
+    try {
+      const reserved = (await Promise.all(Array.from({ length: 20 }, () => ledger.reserve(3 * MICRO)))).filter((r) => r !== null);
+      expect(reserved).toHaveLength(3);
+      await Promise.all(reserved.map((r) => ledger.settle(r, MICRO)));
+      expect(await db.select().from(aiCredits).where(eq(aiCredits.account, account))).toMatchObject([{ dailyMicro: 3 * MICRO, totalMicro: 3 * MICRO }]);
+    } finally {
+      await db.delete(aiCredits).where(eq(aiCredits.account, account));
+    }
   });
 
   it("three cleanups at once delete each expired demo once, also while one of them is reset", async () => {

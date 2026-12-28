@@ -8,6 +8,7 @@ import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tool
 import type { ModelResolver } from "@/lib/ai/read-only";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { createRunStore } from "./agent-runs";
+import type { CreditLedger } from "./ai-credits";
 import { listAiChat } from "./ai-history";
 import { listChat } from "./chat-history";
 import { ApiError } from "./errors";
@@ -91,7 +92,15 @@ function assertAvailable(actor: ActorScope, resolve: ModelResolver) {
   throw unavailable("Chat AI belum diaktifkan di server ini.");
 }
 
-export function createAiChat(getDatabase: () => Promise<Database> = getDb, modelResolver: ModelResolver = createModelResolver(), clock = () => new Date()) {
+export function createAiChat(
+  getDatabase: () => Promise<Database> = getDb,
+  modelResolver: ModelResolver = createModelResolver(),
+  clock = () => new Date(),
+  /** The budget of a paid provider; left out when the models have none. */
+  credits?: Pick<CreditLedger, "hasRoom">
+) {
+  const hasCredits = async () => !credits || credits.hasRoom();
+
   /** One set of handlers per request: nothing of a conversation or an outlet stays in this process. */
   function handlersFor(db: Database, actor: ActorScope) {
     const artifactStore = createPromoArtifactStore(undefined, NOT_STORED_YET);
@@ -125,8 +134,9 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
 
   return {
     post: (request: Request) =>
-      handle(request, (chat, actor) => {
+      handle(request, async (chat, actor) => {
         assertAvailable(actor, modelResolver);
+        if (!(await hasCredits())) throw unavailable("Jatah AI untuk saat ini sudah habis.");
         return chat.postChat(request);
       }),
     /** The Chat HQ page: everything this person and the agents said, and whether the next message goes to the AI. */
@@ -134,7 +144,7 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
       handle(request, async (_, actor, db) => {
         const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
         const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
-        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) }, requestId(request));
+        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) && (await hasCredits()) }, requestId(request));
       }),
     run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
     messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),

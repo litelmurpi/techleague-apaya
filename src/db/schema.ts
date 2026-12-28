@@ -5,6 +5,7 @@ import {
   text,
   boolean,
   integer,
+  bigint,
   numeric,
   timestamp,
   jsonb,
@@ -222,6 +223,15 @@ export const agentRuns = pgTable(
 export const rateLimits = pgTable("rate_limits", {
   bucket: text("bucket").primaryKey(), // e.g. "ai.run:user:<id>"; an address only as a keyed hash
   hitsJson: jsonb("hits_json").$type<string[]>().notNull().default([]), // times inside the window, oldest first
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** What a paid model provider has used, in millionths of a credit. One row per provider account, so one UPDATE checks both limits and counts. */
+export const aiCredits = pgTable("ai_credits", {
+  account: text("account").primaryKey(), // the quota domain of the models, e.g. "kie:default"
+  day: date("day").notNull(), // the WIB day that `dailyMicro` counts
+  dailyMicro: bigint("daily_micro", { mode: "number" }).notNull(),
+  totalMicro: bigint("total_micro", { mode: "number" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
