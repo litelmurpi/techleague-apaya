@@ -323,6 +323,51 @@ it("leaves reports queued without Finance, drains across outlets past a retry an
   expect(calls).toBe(7);
 }, 30_000);
 
+it("overlapping crons do not spend attempts on reports while Finance is busy", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let i = 0; i < 3; i++) await scenario(database);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const generate = vi.fn(async () => {
+    started.resolve();
+    await release.promise;
+    return {
+      content: [{ type: "text" as const, text: "Ringkasan" }],
+      finishReason: { unified: "stop" as const, raw: undefined }, warnings: [],
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+    };
+  });
+  const model = new MockLanguageModelV4({ doGenerate: generate });
+  const pending: (() => Promise<unknown>)[] = [];
+  const h = createHandlers(async () => database, task => { pending.push(task); }, role => ({
+    role, provider: "mock", modelId: "mock", quotaDomain: "mock", model,
+  }));
+  const cron = () => h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+    headers: { authorization: "Bearer rahasia-uji" },
+  }));
+  const queue = () => database.select().from(jobs).where(eq(jobs.jobType, "DAILY_REPORT"));
+  expect((await Promise.all([cron(), cron()])).map(r => r.status)).toEqual([200, 200]);
+  expect(pending).toHaveLength(2);
+  const first = pending[0]();
+  try {
+    await started.promise;
+    await pending[1]();
+    const during = await queue();
+    expect(during.filter(j => j.state === "RUNNING" && j.attempt === 1)).toHaveLength(1);
+    expect(during.filter(j => j.state === "QUEUED" && j.attempt === 0)).toHaveLength(2);
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    release.resolve();
+    await first;
+  }
+  const done = await queue();
+  expect(done).toHaveLength(3);
+  expect(done.every(j => j.state === "COMPLETED" && j.attempt === 1)).toBe(true);
+  expect(generate).toHaveBeenCalledTimes(3);
+}, 30_000);
+
 it("waits for a short Finance cooldown and leaves other jobs unclaimed during a long one", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: wib("2026-12-25", "08:00") });
   vi.stubEnv("CRON_SECRET", "rahasia-uji");

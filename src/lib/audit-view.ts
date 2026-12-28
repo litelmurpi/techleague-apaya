@@ -26,6 +26,7 @@ const ACTION_LABEL: Record<string, string> = {
   PO_REVISE_DENIED: "Revisi draf ditolak",
   EVALUATION_RECORDED: "Evaluasi dicatat",
   EVALUATION_RECORD_DENIED: "Catat evaluasi ditolak",
+  BUSINESS_CREATED: "Usaha dibuat",
   ITEM_CREATED: "Komponen ditambahkan",
   ITEM_CREATE_DENIED: "Tambah komponen ditolak",
   ITEM_UPDATED: "Komponen diubah",

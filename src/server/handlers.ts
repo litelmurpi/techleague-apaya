@@ -5,15 +5,15 @@ import { createReportWorker } from "./report-worker";
 import { createStockWorker } from "./stock-worker";
 import { after } from "next/server";
 import { eq } from "drizzle-orm";
-import { isPresetKey } from "@/db/presets";
+import { OWN_BUSINESS, isPresetKey, type PresetKey } from "@/db/presets";
 import { getDb } from "@/db";
 import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
-import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
-import { createDemoSession, purgeExpiredDemos, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
+import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
@@ -32,6 +32,11 @@ type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
 /** List envelope from docs/api. Lists are short enough to return whole, so there is no next page yet. */
 const page = <T,>(items: T[]) => ({ items, nextCursor: null });
 
+function requirePreset(value: unknown): PresetKey {
+  if (isPresetKey(value)) return value;
+  throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
+}
+
 /** Public shape of "who am I". STAFF never receives margin or spending policy. */
 async function describeSession(db: Database, actor: ActorScope) {
   const [row] = await db
@@ -44,6 +49,8 @@ async function describeSession(db: Database, actor: ActorScope) {
     actor: { userId: actor.userId, role: actor.role, workspaceId: actor.workspaceId, outletId: actor.outletId },
     isDemo: actor.isDemo,
     workspace: { name: row.workspace.name, presetKey: row.workspace.presetKey, expiresAt: row.workspace.expiresAt?.toISOString() ?? null },
+    /** The business this visitor made, also while they look at another one. */
+    ownBusiness: await findOwnBusiness(db, actor),
     outlet: {
       id: row.outlet.id,
       name: row.outlet.name,
@@ -75,6 +82,7 @@ export function createHandlers(
   stockResolver = process.env.AI_STOCK_WORKER_ENABLED === "true" ? createModelResolver() : undefined
 ) {
   const reportLimiter = createQuotaLimiter();
+  let financeBusy = false;
   const route =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
     async (request, ctx) => {
@@ -109,14 +117,29 @@ export function createHandlers(
 
     demoCreate: route({ write: true }, async ({ request, db, rid }) => {
       const body = await readJson(request);
-      const presetKey = body.presetKey ?? "kedai-kopi-senja";
-      if (!isPresetKey(presetKey)) {
-        throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
-      }
-      return withDemo(db, await createDemoSession(db, presetKey), rid);
+      return withDemo(db, await createDemoSession(db, requirePreset(body.presetKey ?? "kedai-kopi-senja")), rid);
     }),
 
-    demoReset: authed({ write: true }, async ({ db, rid, actor }) => withDemo(db, await resetDemo(db, actor), rid)),
+    demoPreset: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { presetKey } = await readJson(request);
+      const { created, ...issued } = await switchDemoPreset(db, actor, presetKey === OWN_BUSINESS ? presetKey : requirePreset(presetKey));
+      return (created ? withDemo : withSession)(db, issued, rid);
+    }),
+
+    /** Also without a session: the visitor then starts with their own business. */
+    demoBusiness: route({ write: true }, async ({ request, db, rid }) => {
+      const input = readNewBusiness(await readJson(request));
+      const actor = await resolveActor(db, request).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      });
+      return withSession(db, await createOwnBusiness(db, actor, input), rid);
+    }),
+
+    demoReset: authed({ write: true }, async ({ db, rid, actor }) => {
+      const { created, ...issued } = await resetDemo(db, actor);
+      return (created ? withDemo : withSession)(db, issued, rid);
+    }),
 
     demoRole: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { role } = await readJson(request);
@@ -308,7 +331,12 @@ export function createHandlers(
             await new Promise<void>(resolve => setTimeout(resolve, wait));
             continue;
           }
-          const result = await worker.runOnce();
+          // Reserve Finance before the claim increments the attempt counter.
+          if (cooldownUntil && financeBusy) break;
+          if (cooldownUntil) financeBusy = true;
+          const result = await worker.runOnce().finally(() => {
+            if (cooldownUntil) financeBusy = false;
+          });
           if (result.state === "IDLE" || result.state === "BUSY") break;
         }
       });

@@ -105,8 +105,10 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 
 | Route | Behaviour as built |
 |---|---|
-| `POST /api/demo` | Body `{presetKey?}` (default `kedai-kopi-senja`). Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
-| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched. |
+| `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default), `kedai-kopi-pagi` or `toko-ritel-karya-lokal`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched, and so is the visitor's demo of another preset (§2.22). |
+| `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). `custom` is the business they made (§2.23). |
+| `POST /api/demo/business` | Demo, or no session yet. Makes the visitor's own empty business and moves the session to it (§2.23). |
 | `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
@@ -267,7 +269,7 @@ Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evalua
 
 For Ilyas: every revision queues its own job with `{periodStart, periodEndExclusive, revision}` and `allowedActions: ["persist_report"]`. In `src/lib/ai/jobs.ts` the `artifactKey` of a report now ends in `:r<revision>` from revision 2 on, so a corrected report gets its own artifact and `aiSummary`, and a retry of the same revision still gives the same one. Without `revision` the key is what it was. Please review this change.
 
-**Ilyas, worker follow-up on draft PR #30:** `AI_REPORT_WORKER_ENABLED=true` drains due daily or monthly report jobs under the same cutoff. If the Finance model cannot be resolved, the jobs stay queued without consuming attempts. Finance reads the stored figures of the exact outlet, period and revision independently of changes to purchasing policy. Transient report reads use normal job backoff. After a 429, Finance pauses claims while all configured model domains are cooling down. It waits within the 40-second claim window or leaves remaining jobs untouched until a later scheduler call. This cooldown is local to the server process. A 503 only delays the affected job. Both flags default off. The cron response reports the queue snapshot before the workers run. The daily deployment schedule is unchanged.
+**Ilyas, worker follow-up on draft PR #30:** `AI_REPORT_WORKER_ENABLED=true` drains due daily or monthly report jobs under the same cutoff. If the Finance model cannot be resolved, the jobs stay queued without consuming attempts. Finance reads the stored figures of the exact outlet, period and revision independently of changes to purchasing policy. Transient report reads use normal job backoff. After a 429, Finance pauses claims while all configured model domains are cooling down. It waits within the 40-second claim window or leaves remaining jobs untouched until a later scheduler call. This cooldown is local to the server process. Overlapping cron callbacks in the same server handler share one Finance slot. A busy callback skips the report claim before incrementing attempts. The active worker continues draining within its time limit. Ops runs independently. A 503 only delays the affected job. Both flags default off. The cron response reports the queue snapshot before the workers run. The daily deployment schedule is unchanged.
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
@@ -351,7 +353,7 @@ Status: **In review** on branch `feat/memory-insights` (stacked on `feat/chat-hi
 
 Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `posUnits` and `posCogsIdr`, because till sales keep their own HPP (§2.10), and a closed episode may carry `thresholdAtClose`, because the low-stock line moves with the recent use. All three are optional, existing input stays valid.
 
-Proposed, needs Azfa: at most the last 56 days count (`DEMAND_DAYS`), and the pattern covers the whole outlet, not each menu item.
+Agreed with Azfa's review of PR #19 (27 Dec): at most the last 56 closed days count (`DEMAND_DAYS`), and the pattern covers the whole outlet. A pattern per menu item needs its own sample and comes later. Because the subject is the workspace, `buildClosedLoopPromoContext` in `src/lib/ai/learning.ts` now asks for the insights of the menu item and of the outlet; before, it never found the pattern.
 
 Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox.
 
@@ -363,7 +365,7 @@ Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/p
 
 - **`beginRun(scope, input)`:** one short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model. A refusal is a value, not an error: `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`, `STALE_ACTION` or `RATE_LIMITED` with `retryAt`. A `clientMessageId` that is empty or too long throws the 400 of §2.2.
 - **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The id counts per outlet and user.
-- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Whether the price still holds against current costs is for the runtime to calculate.
+- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Turns count in the order they were reserved, so the late reply of an older run does not take the question over. Whether the price still holds against current costs is for the runtime to calculate.
 - **`finishRun(scope, run, reply, pendingPlan?)`:** stores the status, events, trace, refs, the reply and the open question together, or nothing. Call it before the client gets `run.finished`. It throws when the run already ended or its lease is over, and the first result stays. When it throws on a database error, the run is still `RUNNING` and may be finished again.
 - **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10.
 - **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is `NOT_FOUND` or null, like one that does not exist.
@@ -420,12 +422,13 @@ Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/p
 - **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
 - **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
 - **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
 
-Changed in Ilyas's files, needs Ilyas's review: `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
 
 Open, for Ilyas:
 - The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
-- `GET /api/chat/conversations/{id}/messages` returns `{conversationId, messages}`, while OpenAPI says `{items, nextCursor}`.
 
 The Chat HQ page uses it since §2.21.
 
@@ -446,7 +449,36 @@ Changed in Ilyas's files, needs Ilyas's review: when a price passes but another 
 
 Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
 
-Not built: steps appear after the run, not during it, because the runtime sends them together at the end.
+- **Live steps** (review of Azfa, 27 Dec): `agent.started` goes out when the model of an agent is asked, `tool.started` and `tool.completed` around each tool, all while the run is going on. Cards, text, `run.updated` and `run.finished` still wait for the commit. The page shows them as they arrive. A replay gives the same events in the same order.
+- **Two runs in one thread:** the price question belongs to the turn that was sent last, on the page as in the run store (§2.16). The card of an older run that is answered later has `closed: true`.
+
+For this, `src/lib/ai/progress.ts` is new, and `runtime.ts`, `finance.ts`, `read-only.ts` and `chat-service.ts` report to it. Needs Ilyas's review.
+
+### 2.22. Implemented by Sandy (27 Des 2026): Kedai Kopi Pagi and moving between the example businesses
+
+Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/pull/28)) on branch `feat/kedai-kopi-pagi` (stacked on §2.21). Code: `src/db/presets.ts`, `src/server/demo-history.ts`, `src/server/demo.ts`, `src/lib/demo-reset.ts`, `src/lib/session-role.ts`. No migration.
+
+- **Preset `kedai-kopi-pagi`** is preset B of PRD §8 (AT-15): own menu (7 items), recipes, stock, suppliers and five synthetic weeks of sales, with weekdays as the busy days. All data is fictional. 40 Americano Regular at Rp18.000: HPP Rp4.630, margin 74,28%, 420 g of beans short, one draft of Rp160.000. The retail preset stays as regression (AT-15R).
+- **`POST /api/demo/preset`** `{presetKey}`: returns the `Session` and a new cookie. The first visit creates that demo for the same two users; later visits find it again, so the business the visitor leaves keeps its plans, sales and orders. 400 for an unknown preset, 401 without a session, 403 outside a demo. Two clicks at once make one demo. Each demo has its own 24 hours.
+- **Reset** replaces only the business on screen.
+- **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
+- **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
+- **One menu per plan** (review of Azfa, 27 Dec): a message that names several menus or several quantities ("Siapkan 10 Latte dan 20 Kopi Susu") gets a question and stores nothing, in the rule-based chat, in automations and in the AI chat (`runtime.ts`, reason `ONE_MENU_PER_PLAN`; needs Ilyas's review). The quantity always belongs to the menu that is planned. AI validation for #28: HQ must match the parsed menu, quantity and price before delegating to Finance. Missing or conflicting inputs and ambiguous amounts return AWAITING_INPUT with a clarification, without a draft. The parser accepts “untuk 60 orang” as a quantity and “39.000 per porsi” as a unit price.
+
+A business the visitor makes is in §2.23.
+
+### 2.23. Implemented by Sandy (27 Des 2026): "Buat usaha sendiri" on the server
+
+Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/pull/29)) on branch `feat/own-business` (stacked on §2.22). Code: `src/server/demo.ts`, `src/server/business-data.ts` (`readNewBusiness`), `src/lib/session-role.ts`, `src/lib/demo-reset.ts`, `src/lib/workspace-store.tsx`. No migration: it is a demo workspace with `preset_key = 'custom'`. Before, this business existed only in the browser and was lost on a reload.
+
+- **`POST /api/demo/business`** `{name, businessType, marginMinPct, spendingLimitIdr}`: all required, only `spendingLimitIdr` may be null (no limit); same rules as `/api/policy`, name 3 to 60 characters. Returns the `Session` and a new cookie, as OWNER. 400 `INVALID_INPUT` with `fieldErrors`, 403 for STAFF and outside a demo, 409 `BUSINESS_EXISTS` when the visitor has one.
+- **With a demo session** the same two users own it, so the example shops stay. **Without a session** it starts one.
+- **It starts empty:** no menu, stock, suppliers, sales or synthetic history. The owner fills it with the routes of Data Usaha (§2.8). POS, Chat HQ, `/api/chat`, Persetujuan, Evaluasi, Otomasi, reports, tasks and the audit log then work on it like on every other outlet.
+- **One per visitor, for 24 hours** like every demo. **Reset** on it deletes it and returns to the visitor's Kedai Kopi Senja (a new one if there is none), after which a new business can be made. Reset on another shop leaves it alone.
+- **`GET /api/session`** gains `ownBusiness: {id, name, businessType} | null`, also while the visitor looks at another shop. The browser builds the list in the sidebar from it, so a reload keeps the business. `POST /api/demo/preset` accepts `custom` to return to it; 404 when there is none.
+- **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
+
+One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

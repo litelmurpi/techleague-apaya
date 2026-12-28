@@ -1,6 +1,7 @@
 import { generateText, isStepCount, tool } from "ai";
 import { marginInputSchema, type FixtureContext, type MarginInput } from "./context";
 import type { ResolvedAgentModel } from "./models";
+import { noProgress, type Progress } from "./progress";
 
 type MarginResult = ReturnType<FixtureContext["evaluateMargin"]>;
 type FinanceTrace = {
@@ -12,13 +13,14 @@ type FinanceTrace = {
   durationMs: number;
 };
 
-export async function runFinanceCheck(model: ResolvedAgentModel, context: FixtureContext, message: string, trustedInput?: MarginInput, abortSignal?: AbortSignal) {
+export async function runFinanceCheck(model: ResolvedAgentModel, context: FixtureContext, message: string, trustedInput?: MarginInput, abortSignal?: AbortSignal, progress: Progress = noProgress) {
   if (model.role !== "FINANCE" || context.agent !== "FINANCE") throw new Error("Finance access denied.");
   if (!message.trim() || message.length > 500) throw new Error("Message must contain 1–500 characters.");
 
   const trace: FinanceTrace[] = [];
   const results: MarginResult[] = [];
   const outlet = context.getOutletContext();
+  progress.agent("FINANCE", model.modelId);
 
   try {
     await generateText({
@@ -34,10 +36,13 @@ export async function runFinanceCheck(model: ResolvedAgentModel, context: Fixtur
               throw new Error("Finance delegation input mismatch.");
             }
             const started = Date.now();
+            const ended = progress.tool({ agent: "FINANCE", modelId: model.modelId, tool: "evaluate_margin" });
             const result = context.evaluateMargin(input);
+            const durationMs = Date.now() - started;
             results.push(result);
             trace.push({ agent: "FINANCE", provider: model.provider, modelId: model.modelId,
-              tool: "evaluate_margin", status: result.status, durationMs: Date.now() - started });
+              tool: "evaluate_margin", status: result.status, durationMs });
+            ended(result.status, durationMs);
             return result;
           },
         }),

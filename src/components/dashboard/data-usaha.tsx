@@ -51,7 +51,7 @@ function readable(...values: (number | null)[]): boolean {
 
 export function DataUsaha() {
   const { ws } = useWorkspace();
-  return ws.presetKey === "custom" ? <SimulatedData /> : <ServerData key={ws.id} />;
+  return <ServerData key={ws.id} />;
 }
 
 type Loaded = { session: Session; data: BusinessData | null };
@@ -151,7 +151,7 @@ function SimulatedData() {
 }
 
 function DataTabs(source: Source) {
-  const [tab, setTab] = useState<TabId>("offers");
+  const [tab, setTab] = useState<TabId>(source.data.items.length === 0 ? "items" : "offers"); // recipes need ingredients first
   return (
     <div className="mx-auto flex max-w-[1320px] flex-col gap-4">
       <div role="tablist" aria-label="Data usaha" className="d-scroll -mx-1 flex gap-1 overflow-x-auto px-1 pb-1">
