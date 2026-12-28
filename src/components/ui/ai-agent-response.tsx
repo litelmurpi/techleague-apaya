@@ -1,4 +1,5 @@
 "use client";
+// AI Agent Response oleh Hossain Jahed (@jahed), lisensi MIT: https://21st.dev/@jahed/components/ai-agent-response
 
 import * as React from "react";
 import { cn } from "@/lib/utils";

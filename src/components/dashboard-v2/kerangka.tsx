@@ -1,5 +1,6 @@
 "use client";
-// Rangka dashboard v2. Dasar tampilannya template Corbel (Code and Chill); isinya milik AI Headquarters.
+// Rangka dashboard v2. Diadaptasi dari Corbel, edisi gratis, oleh Code and Chill: https://codeandchill.store/templates/corbel
+// Lisensi: https://codeandchill.store/license. Rincian asal kode ada di README.md.
 /* eslint-disable react-hooks/refs -- daftar tombol memuat fungsi klik yang membaca ref; ref-nya sendiri tidak dibaca saat render */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
