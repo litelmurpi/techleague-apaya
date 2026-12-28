@@ -7,8 +7,8 @@ import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
-import { login } from "./auth";
-import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
+import { changePassword, getAccount, login, updateProfile } from "./auth";
+import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, renameBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
@@ -44,6 +44,8 @@ async function describeSession(db: Database, actor: ActorScope) {
   return {
     actor: { userId: actor.userId, role: actor.role, workspaceId: actor.workspaceId, outletId: actor.outletId },
     isDemo: actor.isDemo,
+    /** Null in a demo: those users have no email or password of their own. */
+    account: await getAccount(db, actor),
     workspace: { name: row.workspace.name, presetKey: row.workspace.presetKey, expiresAt: row.workspace.expiresAt?.toISOString() ?? null },
     /** The business this visitor made, also while they look at another one. */
     ownBusiness: await findOwnBusiness(db, actor),
@@ -151,6 +153,12 @@ export function createHandlers(
     }),
 
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
+
+    profileUpdate: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await updateProfile(db, actor, await readJson(request)), rid)),
+
+    passwordChange: authed({ write: true }, async ({ request, db, rid, actor }) => withSession(db, await changePassword(db, actor, await readJson(request)), rid)),
+
+    businessRename: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await renameBusiness(db, actor, await readJson(request)), rid)),
 
     planCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const body = await readJson(request);

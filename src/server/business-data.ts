@@ -1,5 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
-import { catalogOffers, inventoryItems, inventorySnapshots, offerComponents, outlets, supplierQuotes } from "@/db/schema";
+import { OWN_BUSINESS } from "@/db/presets";
+import { catalogOffers, inventoryItems, inventorySnapshots, offerComponents, outlets, supplierQuotes, workspaces } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import { exactQty } from "@/lib/number-input";
 import { formatPct, formatRupiah, normalizeQty, type BaseUnit, type InputUnit, type ItemKind } from "@/lib/umkm-engine";
@@ -29,9 +30,9 @@ const MAX_COMPONENTS = 30;
 // Input
 // ---------------------------------------------------------------------------
 
-const invalid = (field: string, message: string) => new ApiError(400, "INVALID_INPUT", message, { fieldErrors: { [field]: message } });
+export const invalid = (field: string, message: string) => new ApiError(400, "INVALID_INPUT", message, { fieldErrors: { [field]: message } });
 
-function textField(body: Body, field: string, label: string, min: number, max: number): string {
+export function textField(body: Body, field: string, label: string, min: number, max: number): string {
   const value = typeof body[field] === "string" ? (body[field] as string).trim().replace(/\s+/g, " ") : "";
   if (value.length < min || value.length > max) throw invalid(field, `${label} harus ${min} sampai ${max} karakter.`);
   return value;
@@ -458,6 +459,23 @@ export const readNewBusiness = (body: Body): NewBusiness => ({
   marginMinPct: marginOf(body),
   spendingLimitIdr: limitOf(body),
 });
+
+/** A new name for the caller's business. The example businesses keep theirs: the list of businesses knows them by it. */
+export async function renameBusiness(db: Database, actor: ActorScope, body: Body, now = new Date()): Promise<{ name: string }> {
+  await requireOwner(db, actor, "BUSINESS_RENAME", "POLICY");
+  const name = textField(body, "name", "Nama usaha", 3, 60);
+  return db.transaction(async (tx) => {
+    await lockOutlet(tx, actor.outletId);
+    const [before] = await tx.select().from(workspaces).where(eq(workspaces.id, actor.workspaceId)).for("update");
+    if (before.isDemo && before.presetKey !== OWN_BUSINESS) throw forbidden("Nama usaha contoh tidak bisa diganti. Buat usaha sendiri untuk memakai namamu.");
+    if (before.name === name) return { name };
+    await tx.update(workspaces).set({ name }).where(eq(workspaces.id, before.id));
+    // A business with one outlet has the same name twice; an outlet with a name of its own keeps it.
+    await tx.update(outlets).set({ name, updatedAt: now }).where(and(eq(outlets.workspaceId, before.id), eq(outlets.name, before.name)));
+    await writeAudit(tx, { actor, action: "BUSINESS_RENAMED", entityType: "outlet", entityId: actor.outletId, payload: { changes: changesOf([["nama", before.name, name]]) } });
+    return { name };
+  });
+}
 
 /** Margin and spending limits change here only, by the owner. No AI tool or chat message reaches this. */
 export async function updatePolicy(db: Database, actor: ActorScope, body: Body, now = new Date()) {

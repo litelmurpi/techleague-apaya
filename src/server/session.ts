@@ -1,6 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import { and, eq } from "drizzle-orm";
-import { memberships, workspaces } from "@/db/schema";
+import { memberships, users, workspaces } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import { unauthenticated } from "./errors";
 
@@ -30,11 +30,12 @@ export function secretKey(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-type SessionClaims = { uid: string; wid: string; oid: string };
+/** `sv` is the session version of the user. Tokens from before it existed count as 1. */
+type SessionClaims = { uid: string; wid: string; oid: string; sv?: number };
 
 /** The token carries only who and where. Role and demo status are re-read from the database on every request. */
 export async function signSession(claims: SessionClaims, nowMs = Date.now()): Promise<string> {
-  return new SignJWT({ wid: claims.wid, oid: claims.oid })
+  return new SignJWT({ wid: claims.wid, oid: claims.oid, sv: claims.sv ?? 1 })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(claims.uid)
     .setIssuedAt(Math.floor(nowMs / 1000))
@@ -46,7 +47,7 @@ export async function verifySession(token: string): Promise<SessionClaims | null
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string" || typeof payload.wid !== "string" || typeof payload.oid !== "string") return null;
-    return { uid: payload.sub, wid: payload.wid, oid: payload.oid };
+    return { uid: payload.sub, wid: payload.wid, oid: payload.oid, sv: typeof payload.sv === "number" ? payload.sv : 1 };
   } catch {
     return null;
   }
@@ -75,7 +76,7 @@ export function clearSessionCookieHeader(): string {
 
 /**
  * Resolves the caller or throws 401. The outlet in the token is a selector, never authority: the membership
- * must still exist, and an expired demo workspace no longer authenticates.
+ * must still exist, an expired demo workspace no longer authenticates, and a new password ends the older sessions.
  */
 export async function resolveActor(db: Executor, request: Request, now = new Date()): Promise<ActorScope> {
   const token = readCookie(request, SESSION_COOKIE);
@@ -87,8 +88,10 @@ export async function resolveActor(db: Executor, request: Request, now = new Dat
     .select({ role: memberships.role, isDemo: workspaces.isDemo, expiresAt: workspaces.expiresAt })
     .from(memberships)
     .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
+    .innerJoin(users, eq(users.id, memberships.userId))
     .where(
       and(
+        eq(users.sessionVersion, claims.sv ?? 1),
         eq(memberships.userId, claims.uid),
         eq(memberships.workspaceId, claims.wid),
         eq(memberships.outletId, claims.oid)

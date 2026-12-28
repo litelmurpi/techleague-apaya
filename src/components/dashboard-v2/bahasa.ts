@@ -73,6 +73,7 @@ const AKSI: Record<string, string> = {
   ITEM_CREATED: "Bahan ditambahkan", ITEM_CREATE_DENIED: "Tambah bahan ditolak", ITEM_UPDATED: "Bahan diubah", ITEM_UPDATE_DENIED: "Ubah bahan ditolak",
   OFFER_CREATED: "Menu ditambahkan", OFFER_CREATE_DENIED: "Tambah menu ditolak", OFFER_UPDATED: "Menu diubah", OFFER_UPDATE_DENIED: "Ubah menu ditolak",
   QUOTE_CREATED: "Supplier ditambahkan", QUOTE_CREATE_DENIED: "Tambah supplier ditolak", QUOTE_UPDATED: "Harga supplier diubah", QUOTE_UPDATE_DENIED: "Ubah supplier ditolak",
+  BUSINESS_RENAMED: "Nama usaha diganti", BUSINESS_RENAME_DENIED: "Ganti nama usaha ditolak",
   POLICY_UPDATED: "Batas usaha diubah", POLICY_UPDATE_DENIED: "Ubah batas ditolak",
   AUTOMATION_UPDATED: "Jadwal laporan diubah", AUTOMATION_UPDATE_DENIED: "Ubah jadwal ditolak", AUTOMATION_RUN_DENIED: "Jalankan jadwal ditolak",
   TASK_CREATED: "Tugas dikirim ke staf", SALE_COMMITTED: "Penjualan kasir", SALE_VOIDED: "Transaksi dibatalkan", STOCK_RECEIVED: "Barang datang",

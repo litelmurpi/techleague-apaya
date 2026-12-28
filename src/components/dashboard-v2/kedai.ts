@@ -13,9 +13,12 @@ import type { AuditEvent, BusinessType, ChatMessage, PoDraft, PresetKey, Purchas
 export type { Actor, AgentKey, AuditEvent, BusinessType, Card, ChatMessage, OpenPlan, PlanStatus, PoDraft, PromoPlan, Role, Route, TraceStep } from "@/lib/workspace-model";
 
 /* ── jawaban server ── */
+export type Akun = { name: string; email: string };
 export type Sesi = {
   actor: { role: Role; userId: string };
   isDemo: boolean;
+  /** null di sesi demo: akunnya tidak punya email dan password. */
+  account: Akun | null;
   workspace: { name: string; presetKey: PresetKey | null; expiresAt: string | null };
   ownBusiness: { id: string; name: string; businessType: BusinessType } | null;
   outlet: { id: string; name: string; businessType: BusinessType };

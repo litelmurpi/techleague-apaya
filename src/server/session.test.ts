@@ -42,7 +42,7 @@ async function status(promise: Promise<unknown>): Promise<number> {
 describe("session cookie", () => {
   it("round-trips a signed token and rejects a tampered one", async () => {
     const token = await signSession({ uid: "u", wid: "w", oid: "o" });
-    expect(await verifySession(token)).toEqual({ uid: "u", wid: "w", oid: "o" });
+    expect(await verifySession(token)).toEqual({ uid: "u", wid: "w", oid: "o", sv: 1 });
     const [h, p, sig] = token.split(".");
     expect(await verifySession(`${h}.${p}.${sig.slice(0, -2)}xx`)).toBeNull();
     expect(await verifySession("not-a-jwt")).toBeNull();

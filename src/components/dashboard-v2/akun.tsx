@@ -29,24 +29,26 @@ export function GantiAkun({ sesi, toast }: { sesi: Sesi; toast: (t: string) => v
     window.addEventListener("pointerdown", luar); window.addEventListener("keydown", esc);
     return () => { window.removeEventListener("pointerdown", luar); window.removeEventListener("keydown", esc); };
   }, [buka]);
-  const aku = AKUN.find((a) => a.role === role)!;
+  const aku = { ...AKUN.find((a) => a.role === role)!, ...(sesi.account ? { nama: sesi.account.name } : {}) };
   const jalankan = async (kerja: ReturnType<typeof pintu.gantiAkun>, pesan: string) => { setBuka(false); setSibuk(true); const r = await kerja; setSibuk(false); toast(r.ok ? pesan : r.message); };
   const ganti = (a: (typeof AKUN)[number]) => (a.role === role ? setBuka(false) : void jalankan(pintu.gantiAkun(a.role), `Sekarang sebagai ${a.nama}`));
   const pindah = (w: { key: string; nama: string }) => (w.key === dibuka ? setBuka(false) : void jalankan(pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`));
 
   return (
     <div ref={akar} className="relative">
-      <button ref={tombol} type="button" className="rk-akun" aria-haspopup="true" aria-expanded={buka} aria-label={`Ganti akun, sekarang ${aku.nama}`} disabled={sibuk} onClick={() => setBuka((x) => !x)}>
+      <button ref={tombol} type="button" className="rk-akun" aria-haspopup="true" aria-expanded={buka} aria-label={sesi.account ? `Akun ${aku.nama}` : `Ganti akun, sekarang ${aku.nama}`} disabled={sibuk} onClick={() => setBuka((x) => !x)}>
         <span className="rk-foto" data-peran={role} aria-hidden="true">{inisial(aku.nama)}</span><span className="max-sm:hidden lg:max-[1200px]:hidden">{aku.nama}</span>
       </button>
       <AnimatePresence>
         {buka ? (
           <motion.div className="cb-float absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] rounded-[22px] p-2" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={{ duration: 0.22 }}>
+            {sesi.account ? <p className="px-3 py-2"><b className="block truncate font-semibold">{sesi.account.name}</b><span className="cb-muted block truncate text-[12.5px]">{sesi.account.email}</span></p> : <>
             <p className="cb-muted px-3 pb-1 pt-2 text-[12.5px] font-medium">Ganti akun</p>
             <ul>{AKUN.map((a) => <li key={a.role}><button type="button" className="rk-baris py-2.5!" aria-current={a.role === role ? "true" : undefined} onClick={() => ganti(a)}><span className="rk-foto" data-peran={a.role} aria-hidden="true">{inisial(a.nama)}</span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{a.nama}</b><span className="cb-muted text-[12.5px]">{a.jabatan}</span></span>{a.role === role ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
             <p className="cb-muted px-3 pb-1 pt-3 text-[12.5px] font-medium">Usaha</p>
             <ul>{usaha.map((w) => <li key={w.key}><button type="button" className="rk-baris py-2.5!" aria-current={w.key === dibuka ? "true" : undefined} onClick={() => pindah(w)}><Store size={17} className="cb-muted flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate font-medium">{w.nama}</span>{w.key === dibuka ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
             {role === "OWNER" && !sesi.ownBusiness ? <button type="button" className="rk-baris py-2.5! font-medium" onClick={() => { setBuka(false); setForm(Date.now()); }}><Plus size={17} className="cb-muted flex-none" aria-hidden="true" />Buat usaha sendiri</button> : null}
+            </>}
           </motion.div>
         ) : null}
       </AnimatePresence>

@@ -111,6 +111,7 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 | `POST /api/demo/business` | Demo, or no session yet. Makes the visitor's own empty business and moves the session to it (§2.23). |
 | `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
+| `PATCH /api/auth/profile`, `POST /api/auth/password`, `PATCH /api/business` | Own account and the name of the business (§2.24). |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
 | `GET /api/drafts`, `/api/purchase-orders`, `/api/audit` | OWNER only (STAFF 403), scoped to the session outlet. |
 | `POST /api/drafts/{id}/approve` | Body `{version}`: the `planVersion` of the draft on screen. Missing is 400; any other version is 409 `VERSION_CONFLICT` with `currentVersion`, also after the PO exists. One transaction: lock outlet row, lock draft row, check the version, 409 `IDEMPOTENCY_CONFLICT` if the key belongs to another draft (also when this draft has a PO), return the existing PO if there is one, 409 `INVALID_STATE` unless `PENDING`, recompute the source snapshot and 409 `STALE` (draft marked `STALE`, `details.diff` lists the changes) from `expiresAt` on (`now >= expiresAt`) or on any change to composition, cost, stock, supplier quotes, margin or spending limit; otherwise insert the PO (`PO-YYYYMMDD-NNNN`, per outlet and WIB day), mark the draft `EXECUTED`, write the audit row. Stock never changes. Response `data` is the PO plus `replayed`. |
@@ -475,6 +476,17 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 - **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
+
+### 2.24. Implemented by Sandy (28 Des 2026): own account and the name of the business
+
+Status: **Proposal pending review**, stacked on [PR #34](https://github.com/litelmurpi/techleague-apaya/pull/34). Interface proposed by Ilyas in the review of that PR. Code: `src/server/auth.ts`, `src/server/business-data.ts` (`renameBusiness`), migration `0014_account_session_version`.
+
+- **`PATCH /api/auth/profile`** `{name?, email?, currentPassword?}` for either role. Another email needs the current password: 422 `WRONG_PASSWORD`, 409 `EMAIL_TAKEN`. The audit log names the changed fields, not the address.
+- **`POST /api/auth/password`** `{currentPassword, newPassword}` (8 to 128 characters). It ends every other session of that person and returns the `Session` with a new cookie. Sessions carry `users.session_version`; tokens from before the migration count as version 1, so nobody is signed out by it.
+- **Guessing:** 15 checks of the current password per person per hour, one count for both routes, then 429 `RATE_LIMITED`. `POST /api/auth/login` has no limit yet.
+- **Demo accounts** have no email or password, so both routes answer 403 and the forms are hidden. The login page keeps opening the demo (decision of Sandy, 28 Dec), so the forms are only reachable with an account that was put in the database.
+- **`PATCH /api/business`** `{name}` (3 to 60 characters), OWNER only. The example businesses keep their name (403); the business a visitor made and real businesses can be renamed. An outlet with the same name follows, one with a name of its own keeps it.
+- **`GET /api/session`** gains `account: {name, email} | null`, null in a demo.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
