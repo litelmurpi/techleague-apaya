@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, Megaphone, MessageSquare, PackagePlus, Search, Truck, Wallet } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, Megaphone, MessageSquare, PackagePlus, Search, ShoppingBasket, Truck, Wallet } from "lucide-react";
 import { formatRupiah } from "./mesin/umkm-engine";
 import type { PoDraft, Workspace } from "./mesin/workspace-model";
 import { pintu, useKirim } from "./pintu";
@@ -53,8 +53,11 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
     <div className="rk @container">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PilihPeriode ws={ws} value={periode} onChange={setPeriode} now={now} />
-        <p className="cb-muted text-[13px]">Data contoh, {rentang(u)}</p>
-        <button type="button" className="cb-btn max-sm:hidden" disabled={!u.transaksi} onClick={() => { ekspor(ws, u); toast("Ringkasan diunduh"); }}><Download size={16} aria-hidden="true" />Ekspor</button>
+        <p className="cb-muted text-[13px]">{rentang(u)}</p>
+        <div className="flex gap-2">
+          <button type="button" className="cb-btn" onClick={() => onGo("kasir")}><ShoppingBasket size={16} aria-hidden="true" />Buka kasir</button>
+          <button type="button" className="cb-btn max-sm:hidden" disabled={!u.transaksi} onClick={() => { ekspor(ws, u); toast("Ringkasan diunduh"); }}><Download size={16} aria-hidden="true" />Ekspor</button>
+        </div>
       </div>
       <div className="grid grid-cols-12 gap-4 max-sm:gap-3">
         <Kotak i={0} label="Brief HQ" className="col-span-12 flex flex-col p-6 max-sm:p-5 @[900px]:col-span-8">
@@ -71,7 +74,7 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
         <Kotak i={1} label="Perlu keputusan" className="col-span-12 flex flex-col p-5 @[900px]:col-span-4">
           <Judul icon={ClipboardCheck} extra={antre.length ? <span className="rk-hitung">{antre.length}</span> : null}>Perlu keputusan</Judul>
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={d ? d.id + d.status : "kosong"} className="mt-3 flex flex-1 flex-col" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10, transition: { duration: 0.18 } }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}>
+            <motion.div key={d?.id ?? "kosong"} className="mt-3 flex flex-1 flex-col" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10, transition: { duration: 0.18 } }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}>
               {d ? <KartuDraf d={d} ws={ws} onPanel={onPanel} toast={toast} /> : (
                 <div className="rk-dalam grid flex-1 place-content-center justify-items-center gap-3 p-5 text-center">
                   <CircleCheck size={26} className="text-[var(--cb-up)]" aria-hidden="true" /><p className="font-semibold">Semua sudah diputuskan</p>
@@ -118,7 +121,7 @@ function KartuDraf({ d, ws, onPanel, toast }: { d: PoDraft; ws: Workspace; onPan
       <div className="mt-auto grid grid-cols-2 gap-2">
         {bisa ? <button type="button" className="cb-btn cb-btn-ink" disabled={sibuk} onClick={async () => { if (await kirim(() => pintu.setujui(d.id))) toast(`Belanja ${bahan(d)} disetujui`); }}><Check size={16} aria-hidden="true" />Setujui</button>
           : <button type="button" className="cb-btn cb-btn-ink" onClick={() => onPanel(tanpaSupplier ? { type: "supplier", itemId: d.unsourced[0].itemId, draftId: d.id } : { type: "po", id: d.id })}><PackagePlus size={16} aria-hidden="true" />{tanpaSupplier ? "Isi supplier" : "Perbaiki"}</button>}
-        <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id: d.id })}><Search size={16} aria-hidden="true" />Tinjau</button>
+        <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id: d.id })}><Search size={16} aria-hidden="true" />Tinjau draf PO</button>
       </div>
     </div>
   );
@@ -250,4 +253,3 @@ function IsiUang({ ws, periode, onClose }: { ws: Workspace; periode: Periode; on
     </>
   );
 }
-

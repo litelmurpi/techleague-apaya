@@ -7,7 +7,7 @@ import { Trash2, X, type LucideIcon } from "lucide-react";
 import type { Periode } from "./penjualan";
 import type { AgentKey } from "./mesin/workspace-model";
 
-export type Tujuan = "chat" | "approvals" | "promo" | "data" | "automations" | "laporan" | "tugas-staf" | "audit";
+export type Tujuan = "chat" | "kasir" | "approvals" | "promo" | "data" | "automations" | "laporan" | "tugas-staf" | "audit";
 export type Panel = { type: "po"; id: string } | { type: "supplier"; itemId: string; draftId?: string } | { type: "uang"; periode?: Periode } | null;
 export const persen = (n: number, d = 0) => `${(Math.abs(n) * 100).toFixed(d).replace(".", ",")}%`;
 

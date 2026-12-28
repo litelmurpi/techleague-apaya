@@ -103,7 +103,7 @@ function FormPesanan({ p, onClose }: { p: Pesanan; onClose: (pesan?: string) => 
       <KepalaPanel id="stok-panel" judul="Barang datang" sub={p.po.poNumber} onClose={() => onClose()} />
       <div className="cb-scroll grid flex-1 content-start gap-4 overflow-y-auto px-6 pb-6 max-sm:px-5">
         {baris.map((b) => <div key={b.itemId} className="cb-well grid gap-3 rounded-[20px] p-4"><p className="flex justify-between gap-3"><b className="font-semibold">{b.nama}</b><span className="cb-muted">Ditunggu {formatQty(b.sisa, b.unit)}</span></p><Jumlah label="Yang datang" satuan={BESAR[b.unit].nama} value={isi[b.itemId]} onChange={(v) => setIsi((x) => ({ ...x, [b.itemId]: v }))} /></div>)}
-        <Isian label="Catatan"><input name="catatan" className="cb-input h-12!" maxLength={150} placeholder="Boleh dikosongkan" /></Isian>
+        <Isian label="Catatan"><input name="catatan" className="cb-input h-12!" maxLength={150} placeholder="Lengkap, kemasan utuh" /></Isian>
       </div>
       <Kaki galat={galat} sibuk={sibuk} />
     </form>

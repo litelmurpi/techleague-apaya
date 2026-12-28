@@ -12,7 +12,7 @@ import { ramah } from "./bahasa";
 const inisial = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase()).join("");
 const MILIK_SENDIRI = "ws-custom-";
 
-export function GantiAkun({ role, ws, usaha, pemilik, staf, toast }: { role: Role; ws: Workspace; usaha: Workspace[]; pemilik: string; staf: string; toast: (t: string) => void }) {
+export function GantiAkun({ role, ws, usaha, pemilik, staf, toast, onGanti }: { role: Role; ws: Workspace; usaha: Workspace[]; pemilik: string; staf: string; toast: (t: string) => void; onGanti: (r: Role) => void }) {
   const [buka, setBuka] = useState(false);
   const [form, setForm] = useState(0);
   const [hapus, setHapus] = useState<Workspace | null>(null);
@@ -26,7 +26,7 @@ export function GantiAkun({ role, ws, usaha, pemilik, staf, toast }: { role: Rol
   }, [buka]);
   const akun: { role: Role; nama: string; jabatan: string }[] = [{ role: "OWNER", nama: pemilik, jabatan: "Pemilik" }, { role: "STAFF", nama: staf, jabatan: "Staf" }];
   const aku = akun.find((a) => a.role === role)!;
-  const ganti = async (a: (typeof akun)[number]) => { setBuka(false); if (a.role === role) return; const r = await pintu.gantiAkun(a.role); toast(r.ok ? `Masuk sebagai ${a.nama}, ${a.jabatan}` : r.message); };
+  const ganti = async (a: (typeof akun)[number]) => { setBuka(false); if (a.role === role) return; const r = await pintu.gantiAkun(a.role); if (r.ok) onGanti(a.role); toast(r.ok ? `Masuk sebagai ${a.nama}, ${a.jabatan}` : r.message); };
   const pindah = async (w: Workspace) => { setBuka(false); if (w.id === ws.id) return; const r = await pintu.pindahUsaha(w.id); toast(r.ok ? `Pindah ke ${w.name}` : r.message); };
 
   return (

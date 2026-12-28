@@ -297,7 +297,7 @@ export type Workspace = {
   createdAt: number;
 };
 
-export type ActionResult = { ok: boolean; status: 200 | 201 | 400 | 403 | 404 | 409; message: string; poNumber?: string };
+export type ActionResult = { ok: boolean; status: 200 | 201 | 400 | 403 | 404 | 409 | 422; message: string; poNumber?: string };
 
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 export const AUTOMATION_RUN_LIMIT = 200;

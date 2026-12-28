@@ -2,14 +2,14 @@
 // Tugas staf. Staf mengerjakan dan melaporkan hasil hitung; Pemilik mengirim tugas dan memutuskan koreksinya.
 
 import { useState, type FormEvent } from "react";
-import { Check, CircleCheck, ClipboardList, History, Plus, Send } from "lucide-react";
+import { Check, CircleCheck, ClipboardList, History, Plus, RotateCcw, Send } from "lucide-react";
 import { formatQty } from "./mesin/umkm-engine";
 import type { Workspace } from "./mesin/workspace-model";
 import { Isian, Judul, KepalaPanel, Kosong, Kotak, PanelKanan } from "./bagian";
 import { kapital, waktuTeks } from "./bahasa";
 import { BESAR, desimal, keAngka } from "./data-view";
 import { pintu, useKirim } from "./pintu";
-import { bedaHitung, type TugasStaf } from "./operasional";
+import { bedaHitung, tindakHitung, type TugasStaf } from "./operasional";
 
 export function TugasStafView({ ws, isOwner, toast }: { ws: Workspace; isOwner: boolean; toast: (t: string) => void }) {
   const [form, setForm] = useState<{ t?: TugasStaf; kunci: number } | null>(null);
@@ -21,7 +21,6 @@ export function TugasStafView({ ws, isOwner, toast }: { ws: Workspace; isOwner: 
   const buka = semua.filter((t) => !t.selesaiAt), selesai = semua.filter((t) => t.selesaiAt).sort((a, b) => b.selesaiAt! - a.selesaiAt!);
   const bahan = (t: TugasStaf) => ws.items.find((b) => b.id === t.itemId);
   const tutup = (pesan?: string) => { setForm(null); if (pesan) toast(pesan); };
-  const samakan = async (t: TugasStaf) => { const r = await pintu.koreksiStok({ itemId: t.itemId!, jadi: t.hitung!, alasan: `Hasil hitung staf: ${t.catatan}`, tugasId: t.id }); toast(r.message || "Stok disamakan"); };
 
   return (
     <div className="rk grid items-start gap-4 lg:grid-cols-2">
@@ -44,7 +43,7 @@ export function TugasStafView({ ws, isOwner, toast }: { ws: Workspace; isOwner: 
               {b && t.hitung !== undefined ? <p className={bedaHitung(t) ? "font-semibold text-[var(--cb-warn)]" : ""}>Dihitung {formatQty(t.hitung, b.baseUnit)}, tercatat {t.tercatat == null ? "belum ada" : formatQty(t.tercatat, b.baseUnit)}</p> : null}
               <p className="cb-muted text-[13px] [overflow-wrap:anywhere]">{t.catatan}. {kapital(waktuTeks(t.selesaiAt!, now))}</p>
             </div>
-            {isOwner && b && bedaHitung(t) ? <button type="button" className="cb-btn" onClick={() => void samakan(t)}><Check size={16} aria-hidden="true" />Samakan stok</button> : t.beres ? <span className="rk-status">Stok disamakan</span> : null}
+            {isOwner && b && tindakHitung(ws, t) ? <TindakHitung t={t} nama={b.name} tindak={tindakHitung(ws, t)!} toast={toast} /> : t.beres ? <span className="rk-status">Stok disamakan</span> : null}
           </li>
         ); })}</ul> : <Kosong icon={History} teks="Belum ada tugas yang selesai" />}
         {selesai.length > banyak ? <button type="button" className="cb-btn mx-auto mt-3 flex!" onClick={() => setBanyak((n) => n + 8)}><Plus size={16} aria-hidden="true" />Tampilkan lagi</button> : null}
@@ -53,6 +52,21 @@ export function TugasStafView({ ws, isOwner, toast }: { ws: Workspace; isOwner: 
       <PanelKanan buka={!!form} onClose={() => tutup()} judulId="tugas-staf-panel">
         {isi?.t ? <FormSelesai key={isi.kunci} t={isi.t} ws={ws} onClose={tutup} /> : isi ? <FormBuat key={isi.kunci} ws={ws} onClose={tutup} /> : null}
       </PanelKanan>
+    </div>
+  );
+}
+
+/** Selama stok belum bergerak, hasil hitung bisa langsung dipakai. Setelah itu harus dihitung ulang. */
+function TindakHitung({ t, nama, tindak, toast }: { t: TugasStaf; nama: string; tindak: "SAMAKAN" | "ULANG"; toast: (t: string) => void }) {
+  const { sibuk, galat, kirim } = useKirim();
+  const samakan = tindak === "SAMAKAN";
+  const jalankan = async () => {
+    if (await kirim(() => (samakan ? pintu.koreksiStok({ itemId: t.itemId!, jadi: t.hitung!, alasan: `Hasil hitung staf: ${t.catatan}`, tugasId: t.id }) : pintu.buatTugas({ judul: `Hitung ulang ${nama}`, itemId: t.itemId })))) toast(samakan ? "Stok disamakan" : "Tugas dikirim ke staf");
+  };
+  return (
+    <div className="grid justify-items-end gap-1.5 max-sm:w-full max-sm:justify-items-stretch">
+      <button type="button" className="cb-btn" disabled={sibuk} onClick={() => void jalankan()}>{samakan ? <Check size={16} aria-hidden="true" /> : <RotateCcw size={16} aria-hidden="true" />}{samakan ? "Samakan stok" : "Minta hitung ulang"}</button>
+      {galat ? <p role="alert" className="max-w-[260px] text-[13px] font-semibold text-[var(--cb-down)]">{galat}</p> : samakan ? null : <p className="cb-muted text-[12.5px]">Stok sudah berubah sejak dihitung</p>}
     </div>
   );
 }

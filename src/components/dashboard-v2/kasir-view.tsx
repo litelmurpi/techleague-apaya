@@ -13,11 +13,12 @@ import { pintu, useKirim } from "./pintu";
 const UANG = [20_000, 50_000, 100_000];
 type Umum = { ws: Workspace; toast: (t: string) => void };
 
-export function KasirView({ ws, toast }: Umum) {
+export function KasirView({ ws, isOwner, toast }: Umum & { isOwner: boolean }) {
   const [tab, setTab] = useState<"jual" | "transaksi">("jual");
   return (
     <div className="rk grid gap-4">
-      <div className="max-sm:w-full sm:w-max"><Tab label="Bagian kasir" value={tab} onChange={setTab} items={[{ id: "jual", label: "Pesanan baru" }, { id: "transaksi", label: "Transaksi" }]} /></div>
+      {/* Pemilik melihat dan membatalkan transaksi di Laporan, jadi di sini cukup pesanan baru. */}
+      {isOwner ? null : <div className="max-sm:w-full sm:w-max"><Tab label="Bagian kasir" value={tab} onChange={setTab} items={[{ id: "jual", label: "Pesanan baru" }, { id: "transaksi", label: "Transaksi" }]} /></div>}
       {/* Pesanan tetap terpasang supaya keranjang tidak hilang saat melihat transaksi. */}
       <div hidden={tab !== "jual"}><Jual ws={ws} toast={toast} /></div>
       {tab === "transaksi" ? <Transaksi ws={ws} isOwner={false} toast={toast} /> : null}

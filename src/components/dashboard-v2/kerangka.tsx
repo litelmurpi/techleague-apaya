@@ -1,13 +1,15 @@
 "use client";
-// Rangka dashboard v2. Dasar tampilannya template Corbel (Code and Chill); isinya milik AI Headquarters.
-/* eslint-disable react-hooks/set-state-in-effect, react-hooks/refs */
+// Rangka dashboard v2. Diadaptasi dari Corbel, edisi gratis, oleh Code and Chill: https://codeandchill.store/templates/corbel
+// Lisensi: https://codeandchill.store/license. Rincian asal kode ada di README.md.
+/* eslint-disable react-hooks/refs */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
-import { Bell, ChartColumn, Check, ClipboardList, Clock, Mail, LayoutGrid, MessageSquare, Moon, MoreHorizontal, Package, Plus, Settings, ShoppingBasket, ShoppingCart, Store, Sun, Users, X, Zap, type LucideIcon } from "lucide-react";
+import { Bell, ChartColumn, Check, ClipboardList, Clock, LayoutGrid, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Settings, ShoppingBasket, ShoppingCart, Sun, Users, X, Zap, type LucideIcon } from "lucide-react";
 
 import { GantiAkun } from "./akun";
+import { FormPassword, FormProfil } from "./akun-form";
 import { KasirView } from "./kasir-view";
 import { KabarView, LaporanView } from "./laporan-view";
 import { kabarBaru } from "./operasional";
@@ -15,7 +17,7 @@ import { StokView } from "./stok-view";
 import { TugasStafView } from "./tugas-staf-view";
 import { PanelRingkasan, RingkasanView, TanyaHQ } from "./ringkasan-view";
 import { useCeritaDemo } from "./demo";
-import { Gaya, type Panel } from "./bagian";
+import { Gaya, Konfirmasi, type Panel } from "./bagian";
 import { TugasHalaman } from "./tugas-view";
 import { ChatView } from "./chat-view";
 import { PersetujuanView } from "./persetujuan-view";
@@ -23,7 +25,7 @@ import { PromoView } from "./promo-view";
 import { DataView } from "./data-view";
 import { RiwayatView } from "./riwayat-view";
 import { useAutomationScheduler } from "./mesin/workspace-store";
-import { pintu, useKedai } from "./pintu";
+import { pintu, useKedai, useKirim } from "./pintu";
 
 type Palet = "mono" | "pastel" | "ocean" | "sage";
 type Tema = "light" | "dark";
@@ -33,12 +35,7 @@ const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
 /* calm: no overshoot anywhere */
 const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const initialsOf = (name: string) =>
-  name.replace(/&/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("");
 
-const OWNER = "Rina Pratama";
-
-interface Member { initials: string; name: string; hue: number }
 
 /* =========================================================================
    Styles: tokens per palette and theme, the tiles, a few keyframes.
@@ -54,7 +51,7 @@ const STYLE = `
   --cb-text:#14202a;--cb-muted:#4c5a65;--cb-faint:#5f6d78;
   --cb-primary:#2a6f9a;
   --cb-pill:#14202a;--cb-on-pill:#f3f7f8;--cb-dock:#14202a;--cb-on-dock:#f3f7f8;
-  --cb-sky:#a9d2f1;--cb-mint:#a7e1ca;--cb-coral:#f6b4a3;--cb-sat:1;
+  --cb-sky:#a9d2f1;--cb-mint:#a7e1ca;--cb-coral:#f6b4a3;
   --cb-hatch:rgba(42,111,154,.22);--cb-hatch-bg:rgba(42,111,154,.05);
   --cb-up:#22735c;--cb-up-soft:#d5eee4;--cb-down:#b1412a;--cb-down-soft:#f8e1da;
   --cb-warn:#85580a;--cb-warn-soft:#f5ead2;
@@ -89,7 +86,7 @@ const STYLE = `
   --cb-primary:#121212;
   --cb-pill:#121212;--cb-on-pill:#f6f6f4;--cb-dock:#121212;--cb-on-dock:#f6f6f4;
   --cb-sky:#121212;--cb-mint:#ffffff;--cb-coral:#d2d2cd;
-  --cb-hatch:rgba(0,0,0,.16);--cb-hatch-bg:rgba(0,0,0,.035);--cb-sat:0;
+  --cb-hatch:rgba(0,0,0,.16);--cb-hatch-bg:rgba(0,0,0,.035);
 }
 .cb[data-palette="mono"][data-theme="dark"]{
   --cb-bg:#0b0b0b;--cb-mesh-a:rgba(255,255,255,.05);--cb-mesh-b:rgba(255,255,255,.025);--cb-mesh-c:rgba(255,255,255,.035);
@@ -140,9 +137,6 @@ const STYLE = `
 .cb-input{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;transition:box-shadow .2s}
 .cb-input::placeholder{color:var(--cb-faint)}
 .cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
-.cb-av{display:inline-grid;place-items:center;flex:none;border-radius:50%;font-weight:700;letter-spacing:.02em;
-  background:hsl(var(--h) calc(62% * var(--cb-sat)) 88%);color:hsl(var(--h) calc(45% * var(--cb-sat)) 24%)}
-.cb[data-theme="dark"] .cb-av{background:hsl(var(--h) calc(32% * var(--cb-sat)) 28%);color:hsl(var(--h) calc(80% * var(--cb-sat)) 88%)}
 .cb-hatch{background:repeating-linear-gradient(-45deg,var(--cb-hatch) 0 2px,transparent 2px 7px),var(--cb-hatch-bg)}
 .cb-mesh i{position:absolute;border-radius:50%;filter:blur(60px);opacity:.95}
 .cb-mesh i:nth-child(1){width:62vmax;height:62vmax;left:-18vmax;top:-24vmax;background:radial-gradient(closest-side,var(--cb-mesh-a),transparent);animation:cb-drift-a 26s ease-in-out infinite alternate}
@@ -192,18 +186,6 @@ function Logo({ className = "" }: { className?: string }) {
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
       <path d="M4.5 3.5h15v4.2h-4.6v4.4h-4.4v4.4H6.6v4h-2.1z" fill="currentColor" />
     </svg>
-  );
-}
-
-function Avatar({ m, size }: { m: Member; size: number }) {
-  return (
-    <span
-      className="cb-av"
-      style={{ ["--h" as string]: String(m.hue), width: size, height: size, fontSize: size <= 28 ? 11 : 12 } as CSSProperties}
-      aria-hidden="true"
-    >
-      {m.initials}
-    </span>
   );
 }
 
@@ -371,31 +353,7 @@ function RiseTitle({ text }: { text: string }) {
   );
 }
 
-/* =========================================================================
-   Settings: the template's own page. Profile with Appearance (theme and the
-   four palettes, applied at once), Store, Notifications and Team. Profile,
-   Store and Notifications edit a draft; a save bar rises with Save and
-   Discard. Appearance and Team act straight away.
-   ========================================================================= */
-type SetTab = "profile" | "store" | "notifications" | "team";
-const SET_TABS: { id: SetTab; label: string }[] = [
-  { id: "profile", label: "Profil" },
-  { id: "store", label: "Outlet" },
-  { id: "notifications", label: "Notifikasi" },
-  { id: "team", label: "Tim" },
-];
-type NotifyKey = "orders" | "stock" | "messages" | "weekly" | "marketing";
-const NOTIFY: { id: NotifyKey; label: string; desc: string }[] = [
-  { id: "stock", label: "Stok Kritis", desc: "Saat bahan baku turun di bawah batas minimum restok." },
-  { id: "orders", label: "Draf PO", desc: "Setiap draf PO dari Agen Ops yang menunggu persetujuan owner." },
-  { id: "weekly", label: "Laporan Harian", desc: "Omzet, margin dan stok, setiap hari pukul 22.30 WIB." },
-  { id: "messages", label: "Evaluasi Promo", desc: "Ringkasan hasil promo setelah periode promo selesai." },
-  { id: "marketing", label: "Kabar AI Headquarters", desc: "Fitur dan tips baru, sekitar sebulan sekali." },
-];
-const ZONES: [string, string][] = [
-  ["Asia/Jakarta", "WIB, Jakarta"], ["Asia/Makassar", "WITA, Makassar"], ["Asia/Jayapura", "WIT, Jayapura"],
-];
-const ROLES = ["Manajer Outlet", "Barista", "Kasir", "Ops", "Finance", "Viewer"];
+/* ── Pengaturan: tampilan, dan nama usaha untuk Pemilik ── */
 /** The palettes on offer; each swatch shows its four tile colours. */
 const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
   { id: "mono", label: "Mono", sw: ["#121212", "#ffffff", "#e2e2de", "#a6a6a1"] },
@@ -403,49 +361,9 @@ const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
   { id: "ocean", label: "Ocean", sw: ["#173f5f", "#9fcbef", "#9fdce0", "#8fc6d6"] },
   { id: "sage", label: "Sage", sw: ["#234a3a", "#bfe0c4", "#ece2a8", "#e9c9a7"] },
 ];
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-interface Shop { street: string; city: string; hours: string }
-interface SetDraft {
-  name: string; email: string; store: string; currency: string; timezone: string;
-  notify: Record<NotifyKey, boolean>;
-  shops: { main: Shop; harbor: Shop };
-}
-interface Mate { name: string; email: string; role: string; hue: number; pending?: boolean }
-
-function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${on ? "bg-[var(--cb-pill)]" : "bg-[var(--cb-line-2)]"}`}
-    >
-      <motion.span
-        aria-hidden="true"
-        className={`block h-[22px] w-[22px] rounded-full shadow-[0_1px_3px_rgba(0,0,0,.2)] ${on ? "bg-[var(--cb-on-pill)]" : "bg-white"}`}
-        initial={false}
-        animate={{ x: on ? 20 : 0 }}
-        transition={{ duration: 0.4, ease: CALM }}
-      />
-    </button>
-  );
-}
-
-function Field({ label, children, hint, err, wide = false }: { label: string; children: ReactNode; hint?: string; err?: string | null; wide?: boolean }) {
-  return (
-    <label className={`grid min-w-0 gap-1.5 ${wide ? "sm:col-span-2" : ""}`}>
-      <span className="cb-muted text-[12.5px] font-semibold">{label}</span>
-      {children}
-      {err ? <span className="text-[12px] font-semibold text-[var(--cb-down)]">{err}</span> : hint ? <span className="cb-faint text-[12px]">{hint}</span> : null}
-    </label>
-  );
-}
-
-function SetCard({ i, title, sub, children }: { i: number; title: string; sub: string; children: ReactNode }) {
+function SetCard({ i, title, children }: { i: number; title: string; children: ReactNode }) {
   return (
     <motion.section
       aria-label={title}
@@ -454,24 +372,16 @@ function SetCard({ i, title, sub, children }: { i: number; title: string; sub: s
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.7, ease: CALM, delay: 0.05 + i * 0.07 }}
     >
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-          <p className="cb-faint mt-0.5 text-[13px]">{sub}</p>
-        </div>
-      </header>
+      <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
       {children}
     </motion.section>
   );
 }
 
-function Row({ title, desc, children, id }: { title: string; desc: string; children: ReactNode; id?: string }) {
+function Row({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-      <span className="grid min-w-0 flex-1 basis-[220px] gap-px">
-        <b id={id} className="font-semibold">{title}</b>
-        <small className="cb-faint text-[12.5px]">{desc}</small>
-      </span>
+      <b id={id} className="min-w-0 flex-1 basis-[220px] font-semibold">{title}</b>
       {children}
     </div>
   );
@@ -530,275 +440,60 @@ function PalettePicker({ value, onChange }: { value: Palet; onChange: (p: Palet)
   );
 }
 
-const INPUT = "cb-input";
-
-function SettingsView({ theme, palette, onTheme, onPalette, owner, store, onSave, toast, team }: {
-  theme: Tema; palette: Palet;
+function SettingsView({ theme, palette, onTheme, onPalette, toast }: {
+  theme: Tema; palette: Palet; toast: (t: string) => void;
   onTheme: (t: Tema, el?: HTMLElement | null) => void; onPalette: (p: Palet) => void;
-  owner: string; store: string; onSave: (v: { name: string; store: string }) => void;
-  toast: (t: string) => void; team: Member[];
 }) {
-  const { ws, usaha, role } = useKedai()!;
-  const [tab, setTab] = useState<SetTab>("profile");
-  const seed = useCallback((): SetDraft => ({
-    name: owner, email: "rina@kedaikopisenja.id", store, currency: "IDR", timezone: "Asia/Jakarta",
-    notify: { orders: true, stock: true, messages: true, weekly: true, marketing: false },
-    shops: {
-      main: { street: "Jl. Jend. Sudirman No. 45", city: "Jakarta Pusat 10220", hours: "Setiap hari, 07.00 – 22.00" },
-      harbor: { street: "Jl. Kemang Raya No. 12", city: "Jakarta Selatan 12730", hours: "Setiap hari, 08.00 – 23.00" },
-    },
-  }), [owner, store]);
-  const [saved, setSaved] = useState<SetDraft>(seed);
-  const [draft, setDraft] = useState<SetDraft>(seed);
-  const [errs, setErrs] = useState<{ email?: string; store?: string }>({});
-  /* a new name or store from outside (the props) resets both copies */
-  useEffect(() => {
-    setSaved((s) => ({ ...s, name: owner, store }));
-    setDraft((d) => ({ ...d, name: owner, store }));
-  }, [owner, store]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const set = <K extends keyof SetDraft>(k: K, v: SetDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const setShop = (k: "main" | "harbor", f: keyof Shop, v: string) => setDraft((d) => ({ ...d, shops: { ...d.shops, [k]: { ...d.shops[k], [f]: v } } }));
-
-  const save = () => {
-    const e: { email?: string; store?: string } = {};
-    if (!EMAIL_RE.test(draft.email.trim())) e.email = "Masukkan email seperti nama@kedai.id";
-    if (!draft.store.trim()) e.store = "Nama usaha wajib diisi";
-    setErrs(e);
-    if (e.email || e.store) {
-      const go = e.email ? "profile" : "store";
-      setTab(go);
-      toast("Periksa kolom yang ditandai");
-      window.setTimeout(() => document.getElementById(e.email ? "cb-set-email" : "cb-set-store")?.focus(), 80);
-      return;
-    }
-    const next = { ...draft, name: draft.name.trim() || saved.name, email: draft.email.trim(), store: draft.store.trim() };
-    setSaved(next);
-    setDraft(next);
-    onSave({ name: next.name, store: next.store });
-    toast("Pengaturan disimpan");
-  };
-  const discard = () => { setDraft(saved); setErrs({}); toast("Perubahan dibatalkan"); };
-
-  /* team: acts at once */
-  const [mates, setMates] = useState<Mate[]>(() => [
-    { name: owner, email: "rina@kedaikopisenja.id", role: "Owner", hue: 206 },
-    ...team.slice(1).map((m, i) => ({ name: m.name, email: `${m.name.split(" ")[0]?.toLowerCase() ?? "tim"}@kedaikopisenja.id`, role: ROLES[[1, 2, 3, 4][i] ?? 5] ?? "Viewer", hue: m.hue })),
-  ]);
-  useEffect(() => { setMates((ms) => ms.map((m, i) => (i === 0 ? { ...m, name: owner } : m))); }, [owner]);
-  const [invite, setInvite] = useState({ email: "", role: "Barista" });
-  const [invErr, setInvErr] = useState<string | null>(null);
-  const SEATS = 10;
-  const sendInvite = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const v = invite.email.trim().toLowerCase();
-    const msg = !EMAIL_RE.test(v) ? "Masukkan email seperti nama@kedai.id" : mates.some((m) => m.email.toLowerCase() === v) ? "Orang ini sudah ada di tim" : mates.length >= SEATS ? `Paket Anda punya ${SEATS} kursi` : null;
-    setInvErr(msg);
-    if (msg) return;
-    setMates((ms) => [...ms, { name: v, email: v, role: invite.role, hue: 40 + ms.length * 47, pending: true }]);
-    setInvite({ email: "", role: "Barista" });
-    toast(`Undangan dikirim ke ${v}`);
-  };
-  const pending = mates.filter((m) => m.pending).length;
-
+  const { ws, role, akun } = useKedai()!;
+  const aku = akun[role];
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- muat penuh, supaya data usaha di memori ikut hilang
+  const keluar = async () => { const r = await pintu.keluar(); if (r.ok) window.location.assign("/login"); else toast(r.message); };
   return (
     <div className="grid gap-4 pb-2">
-      <div className="cb-noscroll -mx-1 overflow-x-auto px-1 py-0.5">
-        <Segmented<SetTab> items={role === "STAFF" ? SET_TABS.slice(0, 1) : SET_TABS} value={role === "STAFF" ? "profile" : tab} onChange={setTab} label="Bagian pengaturan" tabs />
-      </div>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={tab}
-          role="tabpanel"
-          aria-label={SET_TABS.find((t) => t.id === tab)?.label}
-          className="grid gap-4"
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6, transition: { duration: 0.18 } }}
-          transition={{ duration: 0.45, ease: CALM }}
-        >
-          {tab === "profile" && (
-            <>
-              <div className="cb-pane flex flex-wrap items-center gap-2 p-4">
-                <b className="mr-auto">Simulasi peran</b>
-                {(["OWNER", "STAFF"] as const).map(option => (
-                  <button key={option} aria-pressed={role === option} className={role === option ? "cb-btn cb-btn-ink" : "cb-btn"}
-                    onClick={() => void pintu.gantiAkun(option)}>{option === "OWNER" ? "Pemilik" : "Staf"}</button>
-                ))}
-              </div>
-              <SetCard i={0} title="Profil Anda" sub="Tampilan Anda bagi tim dan di catatan persetujuan PO.">
-                <div className="flex items-center gap-3.5">
-                  <Avatar m={{ initials: initialsOf(draft.name) || "MR", name: draft.name, hue: 206 }} size={56} />
-                  <span className="grid min-w-0"><b className="truncate text-[16px] font-semibold">{draft.name || " "}</b><small className="cb-faint text-[12.5px]">Owner · {saved.store}</small></span>
-                </div>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <Field label="Nama lengkap"><input className={INPUT} value={draft.name} maxLength={60} autoComplete="name" onChange={(e) => set("name", e.target.value)} /></Field>
-                  <Field label="Email" err={errs.email}>
-                    <input id="cb-set-email" className={INPUT} type="email" value={draft.email} autoComplete="email" aria-invalid={!!errs.email}
-                      onChange={(e) => { set("email", e.target.value); if (errs.email && EMAIL_RE.test(e.target.value.trim())) setErrs((x) => ({ ...x, email: undefined })); }} />
-                  </Field>
-                  <Field label="Peran" hint="Hanya owner lain yang dapat mengubah ini."><input className={`${INPUT} cb-muted`} value="Owner" readOnly aria-readonly="true" /></Field>
-                </div>
-              </SetCard>
-              <SetCard i={1} title="Tampilan" sub="Langsung berlaku di perangkat ini.">
-                <Row title="Tema" desc="Tema gelap lebih nyaman untuk shift malam.">
-                  <Segmented<Tema>
-                    items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
-                    value={theme}
-                    label="Tema"
-                    onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
-                  />
-                </Row>
-                <div className="border-t border-[var(--cb-line)] pt-4">
-                  <Row id="cb-set-pal" title="Warna" desc="Hitam-putih secara bawaan. Warna status tetap bermakna sama di setiap palet.">
-                    <PalettePicker value={palette} onChange={onPalette} />
-                  </Row>
-                </div>
-              </SetCard>
-            </>
-          )}
-
-          {tab === "store" && (
-            <>
-              <div className="cb-pane flex flex-wrap items-center gap-3 p-4">
-                <label className="flex-1">Workspace
-                  <select className="cb-input" value={ws.id} onChange={event => void pintu.pindahUsaha(event.target.value)}>
-                    {usaha.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-                  </select>
-                </label>
-                <button className="cb-btn" onClick={() => {
-                  if (window.confirm("Pulihkan semua workspace demo ke data awal?")) void pintu.pulihkanDemo();
-                }}>Reset demo</button>
-              </div>
-              <SetCard i={0} title="Detail usaha" sub="Tampil di struk, PO dan bilah atas.">
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <Field label="Nama usaha" err={errs.store} wide>
-                    <input id="cb-set-store" className={INPUT} value={draft.store} maxLength={40} aria-invalid={!!errs.store}
-                      onChange={(e) => { set("store", e.target.value); if (errs.store && e.target.value.trim()) setErrs((x) => ({ ...x, store: undefined })); }} />
-                  </Field>
-                  <Field label="Mata uang">
-                    <select className={INPUT} value={draft.currency} onChange={(e) => set("currency", e.target.value)}>
-                      <option value="IDR">Rupiah (IDR)</option>
-                    </select>
-                  </Field>
-                  <Field label="Zona waktu">
-                    <select className={INPUT} value={draft.timezone} onChange={(e) => set("timezone", e.target.value)}>
-                      {ZONES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </Field>
-                </div>
-              </SetCard>
-              <SetCard i={1} title="Outlet" sub="Lokasi kedai dan tujuan pengiriman PO.">
-                <div className="grid gap-4 md:grid-cols-2">
-                  {([["main", "Outlet Sudirman"], ["harbor", "Outlet Kemang"]] as const).map(([k, name]) => (
-                    <fieldset key={k} className="grid min-w-0 gap-3 rounded-[16px] bg-[var(--cb-glass-2)] p-3.5 shadow-[inset_0_0_0_1px_var(--cb-line)]">
-                      <legend className="sr-only">{name}</legend>
-                      <b className="flex items-center gap-2 text-[14px] font-semibold"><Store size={16} aria-hidden="true" className="cb-muted" />{name}</b>
-                      <Field label="Alamat"><input className={INPUT} value={draft.shops[k].street} onChange={(e) => setShop(k, "street", e.target.value)} /></Field>
-                      <Field label="Kota dan kode pos"><input className={INPUT} value={draft.shops[k].city} onChange={(e) => setShop(k, "city", e.target.value)} /></Field>
-                      <Field label="Jam buka"><input className={INPUT} value={draft.shops[k].hours} onChange={(e) => setShop(k, "hours", e.target.value)} /></Field>
-                    </fieldset>
-                  ))}
-                </div>
-              </SetCard>
-            </>
-          )}
-
-          {tab === "notifications" && (
-            <SetCard i={0} title="Kirimi saya notifikasi" sub="Dikirim ke email di profil Anda.">
-              <ul className="m-0 grid list-none p-0">
-                {NOTIFY.map((n) => (
-                  <li key={n.id} className="border-b border-[var(--cb-line)] py-3.5 first:pt-0 last:border-b-0 last:pb-0">
-                    <Row title={n.label} desc={n.desc}>
-                      <Switch on={draft.notify[n.id]} label={n.label} onChange={(v) => set("notify", { ...draft.notify, [n.id]: v })} />
-                    </Row>
-                  </li>
-                ))}
-              </ul>
-            </SetCard>
-          )}
-
-          {tab === "team" && (
-            <SetCard i={0} title="Tim" sub={`${mates.length} dari ${SEATS} kursi terpakai · ${pending} menunggu`}>
-              <div className="cb-well h-2 overflow-hidden rounded-full" role="img" aria-label={`${mates.length} dari ${SEATS} kursi terpakai`}>
-                <motion.span className="block h-full origin-left rounded-full bg-[var(--cb-primary)]" initial={{ scaleX: 0 }} animate={{ scaleX: mates.length / SEATS }} transition={{ duration: 0.8, ease: CALM }} />
-              </div>
-              <form onSubmit={sendInvite} noValidate className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,180px)_auto] sm:items-start">
-                <Field label="Undang lewat email" err={invErr}>
-                  <input className={INPUT} type="email" placeholder="nama@kedaikopisenja.id" value={invite.email} aria-invalid={!!invErr} autoComplete="off" onChange={(e) => { setInvite((x) => ({ ...x, email: e.target.value })); if (invErr) setInvErr(null); }} />
-                </Field>
-                <Field label="Peran">
-                  <select className={INPUT} value={invite.role} onChange={(e) => setInvite((x) => ({ ...x, role: e.target.value }))}>
-                    {ROLES.map((r) => <option key={r}>{r}</option>)}
-                  </select>
-                </Field>
-                <button type="submit" className="cb-btn cb-btn-ink sm:mt-[25px]"><Plus size={16} aria-hidden="true" />Undang</button>
-              </form>
-              <ul className="m-0 grid list-none gap-0 p-0">
-                <AnimatePresence initial={false}>
-                  {mates.map((m, i) => {
-                    const you = i === 0;
-                    return (
-                      <motion.li
-                        key={m.email}
-                        layout
-                        className="flex flex-wrap items-center gap-3 border-b border-[var(--cb-line)] py-3 last:border-b-0"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, transition: { duration: 0.2 } }}
-                        transition={{ duration: 0.45, ease: CALM }}
-                      >
-                        {m.pending
-                          ? <span className="cb-well grid h-9 w-9 flex-none place-items-center rounded-full" aria-hidden="true"><Mail size={16} /></span>
-                          : <Avatar m={{ initials: initialsOf(m.name) || "MR", name: m.name, hue: m.hue }} size={36} />}
-                        <span className="grid min-w-0 flex-1 basis-[160px]">
-                          <b className="truncate font-semibold">{m.pending ? m.email : m.name}{you ? <span className="cb-well ml-2 rounded-full px-2 py-0.5 text-[11px]">Anda</span> : null}</b>
-                          <small className="cb-faint truncate text-[12.5px]">{m.pending ? "Undangan menunggu" : m.email}</small>
-                        </span>
-                        {you ? (
-                          <span className="cb-muted text-[13px] font-semibold">Owner</span>
-                        ) : (
-                          <span className="flex items-center gap-1.5">
-                            <label>
-                              <span className="sr-only">Peran untuk {m.name}</span>
-                              <select className={`${INPUT} h-9 w-[150px] text-[13px]`} value={m.role} onChange={(e) => { const r = e.target.value; setMates((ms) => ms.map((x) => (x.email === m.email ? { ...x, role: r } : x))); toast(`${m.pending ? m.email : m.name} kini ${r}`); }}>
-                                {ROLES.map((r) => <option key={r}>{r}</option>)}
-                              </select>
-                            </label>
-                            <button type="button" aria-label={m.pending ? `Batalkan undangan ${m.email}` : `Hapus ${m.name}`} onClick={() => { setMates((ms) => ms.filter((x) => x.email !== m.email)); toast(m.pending ? "Undangan dibatalkan" : `${m.name} dihapus`); }} className="cb-muted grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)] hover:text-[var(--cb-text)]">
-                              <X size={16} aria-hidden="true" />
-                            </button>
-                          </span>
-                        )}
-                      </motion.li>
-                    );
-                  })}
-                </AnimatePresence>
-              </ul>
-            </SetCard>
-          )}
-        </motion.div>
-      </AnimatePresence>
-
-      {/* the save bar: rises while the draft differs */}
-      <AnimatePresence>
-        {dirty && (
-          <motion.div
-            role="region"
-            aria-label="Perubahan belum disimpan"
-            className="cb-float sticky bottom-[96px] z-20 flex items-center gap-2 rounded-full p-1.5 pl-4 lg:bottom-3"
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 30, transition: { duration: 0.25 } }}
-            transition={{ duration: 0.5, ease: CALM }}
-          >
-            <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">Ada perubahan yang belum disimpan</span>
-            <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm" onClick={discard}>Batal</button>
-            <button type="button" className="cb-btn cb-btn-ink cb-btn-sm" onClick={save}>Simpan</button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <SetCard i={0} title="Profil"><FormProfil key={role + aku.email} akun={aku} toast={toast} /></SetCard>
+      <SetCard i={1} title="Password"><FormPassword key={role} akun={aku} toast={toast} /></SetCard>
+      <SetCard i={2} title="Tampilan">
+        <Row title="Tema">
+          <Segmented<Tema>
+            items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
+            value={theme}
+            label="Tema"
+            onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+          />
+        </Row>
+        <div className="border-t border-[var(--cb-line)] pt-4">
+          <Row id="cb-set-pal" title="Warna"><PalettePicker value={palette} onChange={onPalette} /></Row>
+        </div>
+      </SetCard>
+      {role === "OWNER" ? <FormNamaUsaha key={ws.id + ws.name} nama={ws.name} toast={toast} /> : null}
+      <button type="button" className="cb-btn h-12! justify-self-start max-sm:w-full" onClick={() => void keluar()}><LogOut size={16} aria-hidden="true" />Keluar dari akun</button>
     </div>
+  );
+}
+
+function FormNamaUsaha({ nama, toast }: { nama: string; toast: (t: string) => void }) {
+  const [isi, setIsi] = useState(nama);
+  const [tanya, setTanya] = useState(false);
+  const { sibuk, galat, setGalat, kirim } = useKirim();
+  const simpan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (isi.trim().length < 3) return setGalat("Isi nama usahanya, minimal 3 huruf.");
+    if (await kirim(() => pintu.namaUsaha(isi.trim()))) toast("Nama usaha tersimpan");
+  };
+  return (
+    <SetCard i={3} title="Usaha">
+      <form onSubmit={simpan} noValidate className="flex flex-wrap items-end gap-3">
+        <label className="grid min-w-0 flex-1 basis-[240px] gap-1.5"><span className="text-[13px] font-medium">Nama usaha</span><input className="cb-input h-12!" value={isi} maxLength={60} aria-invalid={!!galat} onChange={(e) => { setIsi(e.target.value); setGalat(""); }} /></label>
+        <button type="submit" className="cb-btn cb-btn-ink h-12!" disabled={sibuk || isi.trim() === nama}>{sibuk ? "Menyimpan" : "Simpan"}</button>
+      </form>
+      {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+      <div className="border-t border-[var(--cb-line)] pt-4">
+        <Row title="Kembalikan ke data awal"><button type="button" className="cb-btn" onClick={() => setTanya(true)}>Kembalikan</button></Row>
+      </div>
+      <Konfirmasi buka={tanya} judul="Kembalikan ke data awal?" aksi="Kembalikan" onBatal={() => setTanya(false)} onYa={async () => { const r = await pintu.pulihkanDemo(); setTanya(false); toast(r.ok ? "Data kembali ke awal" : r.message); }}>
+        Semua penjualan, stok, promo, dan pengaturan yang kamu ubah akan hilang.
+      </Konfirmasi>
+    </SetCard>
   );
 }
 
@@ -820,12 +515,12 @@ const PAGES: Record<View, { id: View; label: string; icon: LucideIcon; alamat: s
   automations: { id: "automations", label: "Tugas", icon: Zap, alamat: "tugas" },
   settings: { id: "settings", label: "Pengaturan", icon: Settings, alamat: "pengaturan" },
 };
-/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Satu fungsi tidak muncul di dua akun. */
+/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Kasir juga boleh dibuka Pemilik (PRD), lewat tombol di Ringkasan. */
 const MENU_PERAN: Record<"OWNER" | "STAFF", View[]> = {
   OWNER: ["dashboard", "chat", "approvals", "promo", "laporan", "automations", "data"],
   STAFF: ["kasir", "stok", "tugas-staf", "chat"],
 };
-const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["tugas-staf", "audit", "kabar", "settings"], STAFF: ["settings"] };
+const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["kasir", "tugas-staf", "audit", "kabar", "settings"], STAFF: ["settings"] };
 function MoreSheet({ view, onGo, onClose, triggerRef, nama, isi }: { nama: (v: View) => string; isi: View[]; view: View; onGo: (v: View) => void; onClose: () => void; triggerRef: RefObject<HTMLButtonElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => { onClose(); triggerRef.current?.focus(); }, [onClose, triggerRef]);
@@ -916,7 +611,6 @@ export function Kerangka() {
   const mainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<Tema>("light");
   const [palette, setPalette] = useState<Palet>("mono");
-  const [ownerName, setOwnerName] = useState(OWNER);
   const kedai = useKedai();
   useAutomationScheduler();
   const mengisiDemo = useCeritaDemo(kedai?.ws);
@@ -929,14 +623,6 @@ export function Kerangka() {
   const [moreSheet, setMoreSheet] = useState(false);
   const sheetBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeSheet = useCallback(() => setMoreSheet(false), []);
-
-  const team: Member[] = useMemo(() => [
-    { initials: initialsOf(ownerName) || "MR", name: ownerName, hue: 206 },
-    { initials: "SW", name: "Sari Wulandari", hue: 162 },
-    { initials: "DS", name: "Dimas Saputra", hue: 12 },
-    { initials: "BN", name: "Bayu Nugroho", hue: 181 },
-    { initials: "AL", name: "Ayu Lestari", hue: 330 },
-  ], [ownerName]);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -1078,7 +764,7 @@ export function Kerangka() {
             </div>
             <div className="flex items-center gap-2.5 justify-self-end">
               {role === "OWNER" && <TanyaHQ ws={ws} onPanel={setPanel} onGo={go} />}
-              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={ownerName} staf={team[1].name} toast={toast} />
+              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={kedai.akun.OWNER.nama} staf={kedai.akun.STAFF.nama} toast={toast} onGanti={(r) => go(MENU_PERAN[r][0])} />
             </div>
           </motion.header>
 
@@ -1102,7 +788,7 @@ export function Kerangka() {
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={lihat} className={lihat === "chat" ? "flex min-h-0 flex-col lg:flex-1" : undefined} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
                 {(lihat === "dashboard" ? <RingkasanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
-                  : lihat === "kasir" ? <KasirView key={ws.id} ws={ws} toast={toast} />
+                  : lihat === "kasir" ? <KasirView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} toast={toast} />
                   : lihat === "stok" ? <StokView key={ws.id} ws={ws} toast={toast} />
                   : lihat === "tugas-staf" && role === "STAFF" ? <TugasStafView key={ws.id} ws={ws} isOwner={false} toast={toast} />
                   : lihat === "chat" ? <ChatView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} onPanel={setPanel} onGo={go} />
@@ -1119,14 +805,7 @@ export function Kerangka() {
                     palette={palette}
                     onTheme={setThemeTo}
                     onPalette={setPalette}
-                    owner={ownerName}
-                    store={storeName}
-                    onSave={({ name, store }) => {
-                      setOwnerName(name);
-                      if (store !== ws.name) void pintu.namaUsaha(store);
-                    }}
                     toast={toast}
-                    team={team}
                   />
                 )}
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { approveDraft, presetKedaiKopiSenja, runHq, updateOffer, type Workspace } from "./mesin/workspace-model";
 import { tanyaAsisten } from "./asisten-staf";
 import { kedaiPagi, pakaiDataOri } from "./data-ori";
-import { aturLaporan, bukuStok, buatTugas, daftarKabar, daftarLaporan, jadwalBerikut, kabarBaru, koreksiStok, pantauan, pesananTerbuka, polaPekan, selesaikanTugas, terimaBarang } from "./operasional";
+import { aturLaporan, bukuStok, buatTugas, daftarKabar, daftarLaporan, jadwalBerikut, kabarBaru, koreksiStok, pantauan, pesananTerbuka, polaPekan, selesaikanTugas, terimaBarang, tindakHitung } from "./operasional";
 import { batalkan, jual } from "./penjualan";
 
 const now = Date.parse("2026-12-28T10:00:00+07:00");
@@ -17,12 +17,13 @@ describe("barang datang", () => {
     w = approveDraft(w, d.id, { ...O, idempotencyKey: "a" }).ws;
     const [p] = pesananTerbuka(w);
     expect(p.baris[0]).toMatchObject({ itemId: "oat", dipesan: 10_000, sisa: 10_000 });
-    expect(terimaBarang(w, { poId: p.po.id, isi: { oat: 12_000 }, alasan: "" }, S).result.status).toBe(409);
-    w = terimaBarang(w, { poId: p.po.id, isi: { oat: 6_500 }, alasan: "" }, S).ws;
+    expect(terimaBarang(w, { poId: p.po.id, isi: { oat: 6_500 }, alasan: "" }, S).result.status).toBe(400);
+    expect(terimaBarang(w, { poId: p.po.id, isi: { oat: 12_000 }, alasan: "sesuai pesanan" }, S).result.status).toBe(409);
+    w = terimaBarang(w, { poId: p.po.id, isi: { oat: 6_500 }, alasan: "sesuai pesanan" }, S).ws;
     expect([stok(w, "oat"), pesananTerbuka(w)[0].baris[0].sisa]).toEqual([11_500, 3_500]);
-    w = terimaBarang(w, { poId: p.po.id, isi: { oat: 3_500 }, alasan: "" }, S).ws;
+    w = terimaBarang(w, { poId: p.po.id, isi: { oat: 3_500 }, alasan: "sesuai pesanan" }, S).ws;
     expect([stok(w, "oat"), pesananTerbuka(w).length]).toEqual([15_000, 0]);
-    expect(terimaBarang(w, { poId: p.po.id, isi: { oat: 1 }, alasan: "" }, S).result.status).toBe(409);
+    expect(terimaBarang(w, { poId: p.po.id, isi: { oat: 1 }, alasan: "sesuai pesanan" }, S).result.status).toBe(409);
   });
   it("di luar pesanan butuh keterangan dan angka yang masuk akal", () => {
     const w = kedai();
@@ -69,6 +70,22 @@ describe("tugas staf", () => {
     w = koreksiStok(w, { itemId: "teh", jadi: 550, alasan: "hasil staf", tugasId: t.id }, O).ws;
     expect(stok(w, "teh")).toBe(550);
     expect(daftarKabar(w, now).find((k) => k.id === t.id)).toMatchObject({ tunggu: false });
+  });
+  it("hasil hitung tidak menimpa penjualan yang terjadi sesudahnya", () => {
+    let w = buatTugas(kedai(), { judul: "Hitung susu", itemId: "susu" }, O).ws;
+    const id = w.staffTasks!.at(-1)!.id, tugas = () => w.staffTasks!.find((t) => t.id === id)!;
+    w = selesaikanTugas(w, id, { catatan: "sudah dihitung", hitung: 7000 }, S).ws;
+    expect(tindakHitung(w, tugas())).toBe("SAMAKAN");
+    w = jual(w, { "kopi-susu-senja": 2 }, S).ws;
+    const sisa = stok(w, "susu");
+    expect(tindakHitung(w, tugas())).toBe("ULANG");
+    const h = koreksiStok(w, { itemId: "susu", jadi: 7000, alasan: "hasil staf", tugasId: id }, O);
+    expect([h.result.status, stok(h.ws, "susu")]).toEqual([409, sisa]);
+    w = buatTugas(w, { judul: "Hitung ulang Susu Segar", itemId: "susu" }, O).ws;
+    expect(tindakHitung(w, tugas())).toBeNull();
+  });
+  it("koreksi dengan angka yang sama ditolak", () => {
+    expect(koreksiStok(kedai(), { itemId: "susu", jadi: stok(kedai(), "susu")!, alasan: "hitung fisik" }, O).result.status).toBe(400);
   });
 });
 

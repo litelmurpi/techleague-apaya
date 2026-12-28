@@ -32,7 +32,7 @@ export function terimaBarang(input: Workspace, { poId, isi, alasan }: { poId?: s
   const masuk = Object.entries(isi).filter(([, q]) => q !== 0);
   if (!masuk.length) return gagal(input, "Isi jumlah barang yang datang.");
   if (masuk.some(([, q]) => !(q > 0) || !Number.isFinite(q))) return gagal(input, "Jumlahnya harus lebih dari 0.");
-  if (!poId && alasan.trim().length < 3) return gagal(input, "Tulis dari mana barangnya, minimal 3 huruf.");
+  if (alasan.trim().length < 3) return gagal(input, poId ? "Tulis catatannya, minimal 3 huruf." : "Tulis dari mana barangnya, minimal 3 huruf.");
   const pesanan = poId ? pesananTerbuka(ws).find((p) => p.po.id === poId) : undefined;
   if (poId && !pesanan) return gagal(input, "Pesanan ini sudah diterima semua.", 409);
   for (const [id, q] of masuk) {
@@ -60,10 +60,12 @@ export function koreksiStok(input: Workspace, { itemId, jadi, alasan, tugasId }:
   const ws = structuredClone(input);
   const b = ws.items.find((x) => x.id === itemId);
   if (!b) return gagal(input, "Bahan tidak ditemukan.", 404);
+  const t = ws.staffTasks?.find((x) => x.id === tugasId);
+  if (t && t.tercatat !== b.stock) return gagal(input, "Stok sudah berubah sejak dihitung. Minta staf menghitung ulang.", 409);
+  if (b.stock === bulat(jadi)) return gagal(input, "Angkanya sama dengan stok sekarang.");
   const delta = bulat(jadi - (b.stock ?? 0));
   b.stock = bulat(jadi);
   if (delta) (ws.stockMoves ??= []).push({ id: `mutasi-${++ws.seq}`, at: now, jenis: "KOREKSI", itemId, delta, alasan: alasan.trim(), oleh: role });
-  const t = ws.staffTasks?.find((x) => x.id === tugasId);
   if (t) t.beres = true;
   catat(ws, now, role, "STOCK_ADJUSTED", b.name, `Jadi ${formatQty(b.stock, b.baseUnit)}. ${alasan.trim()}`);
   pantauStok(ws, now);
@@ -141,6 +143,12 @@ export function selesaikanTugas(input: Workspace, id: string, { catatan, hitung 
   return sukses(ws, "Tugas selesai.");
 }
 export const bedaHitung = (t: TugasStaf) => t.hitung !== undefined && t.hitung !== t.tercatat && !t.beres;
+/** Tindakan Pemilik atas hasil hitung yang berbeda. Kalau stok sudah bergerak (ada penjualan atau barang datang), angkanya tidak berlaku lagi. */
+export function tindakHitung(ws: Workspace, t: TugasStaf): "SAMAKAN" | "ULANG" | null {
+  // Satu bahan hanya punya satu tugas terbuka, jadi tugas bahan ini yang lebih baru berarti hitungan ini sudah diganti.
+  if (!bedaHitung(t) || ws.staffTasks?.findLast((x) => x.itemId === t.itemId)?.id !== t.id) return null;
+  return ws.items.find((b) => b.id === t.itemId)?.stock === t.tercatat ? "SAMAKAN" : "ULANG";
+}
 
 /* ── laporan ── */
 export type Laporan = Rangkum & { id: string; jenis: JenisLaporan; dari: string; sampai: string; at: number; hari: number; hariTercatat: number; diulang: boolean };
@@ -196,7 +204,7 @@ export function daftarKabar(ws: Workspace, now: number): Kabar[] {
     ...Object.entries(ws.lowStock ?? {}).flatMap(([id, at]): Kabar[] => { const s = stok.get(id); return s ? [{ id: `stok-${id}`, jenis: "STOK", judul: `${s.nama} ${s.status === "HABIS" ? "habis" : "menipis"}`, isi: s.status === "HABIS" ? "Tugas periksa sudah dikirim ke staf" : `Tersisa ${formatQty(s.stok ?? 0, s.unit)}, cukup sekitar ${Math.max(1, Math.floor(s.hariLagi ?? 1))} hari`, tunggu: true, at }] : []; }),
     ...drafTerbuka(ws).map((d): Kabar => ({ id: d.id, jenis: "BELANJA", judul: `Belanja ${bahan(d)}`, isi: `Untuk ${d.offerName}${d.items.length ? `, ${formatRupiah(d.totalIdr)}` : ""}. ${d.status === "PENDING" ? "Menunggu persetujuanmu" : d.status === "STALE" ? "Datanya berubah, hitung ulang dulu" : "Tertahan, periksa alasannya"}`, tunggu: true, at: d.createdAt, draftId: d.id })),
     ...daftarLaporan(ws, now).map((l): Kabar => ({ id: l.id, jenis: "LAPORAN", judul: `Laporan ${judulLaporan(l)}`, isi: `Omzet ${formatRupiah(l.omzet)}, laba kotor ${formatRupiah(l.laba)}`, tunggu: false, at: l.at })),
-    ...(ws.staffTasks ?? []).filter((t) => t.selesaiAt).map((t): Kabar => ({ id: t.id, jenis: "TUGAS", judul: `Selesai: ${t.judul}`, isi: `${t.hitung !== undefined ? `Dihitung ${formatQty(t.hitung, satuan(ws, t.itemId!))}, tercatat ${t.tercatat == null ? "belum ada" : formatQty(t.tercatat, satuan(ws, t.itemId!))}. ` : ""}${t.catatan}`, tunggu: bedaHitung(t), at: t.selesaiAt! })),
+    ...(ws.staffTasks ?? []).filter((t) => t.selesaiAt).map((t): Kabar => ({ id: t.id, jenis: "TUGAS", judul: `Selesai: ${t.judul}`, isi: `${t.hitung !== undefined ? `Dihitung ${formatQty(t.hitung, satuan(ws, t.itemId!))}, tercatat ${t.tercatat == null ? "belum ada" : formatQty(t.tercatat, satuan(ws, t.itemId!))}. ` : ""}${t.catatan}`, tunggu: tindakHitung(ws, t) !== null, at: t.selesaiAt! })),
   ].sort((a, b) => b.at - a.at);
 }
 export const kabarBaru = (ws: Workspace, now: number) => daftarKabar(ws, now).filter((k) => k.at > (ws.inboxSeenAt ?? 0)).length;

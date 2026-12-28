@@ -5,9 +5,9 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type F
 import { useReducedMotion } from "motion/react";
 import { ArrowUp, Check, BadgeCheck, Calculator, CircleAlert, ClipboardCheck, CornerDownRight, Database, History, Image as ImageIcon, Package, PackagePlus, Scale, Search, ShieldCheck, Square, Tags, SquarePen, Store, TrendingUp, Truck, type LucideIcon } from "lucide-react";
 import { formatQty, formatRupiah } from "./mesin/umkm-engine";
-import type { AgentKey, Card, ChatMessage, Route, Workspace } from "./mesin/workspace-model";
+import type { AgentKey, Card, ChatMessage, PoDraft, Route, Workspace } from "./mesin/workspace-model";
 import type { PilihanHarga } from "./chat-hq";
-import { pintu, type BalasanChat } from "./pintu";
+import { pintu, useKirim, type BalasanChat } from "./pintu";
 import { PosterSvg } from "@/components/dashboard/poster";
 import { Markdown, StreamingText, ThinkingState, type TraceNode } from "@/components/ui/ai-agent-response";
 import { draftsForCard, threadMessages, threadNeedsAction } from "./mesin/hq-chat-model";
@@ -234,6 +234,22 @@ function Baris({ icon: Icon, ok = true, judul, isi, children }: { icon: typeof P
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3.5"><Icon size={18} className={`flex-none ${ok ? "text-[var(--cb-up)]" : "text-[var(--cb-warn)]"}`} aria-hidden="true" /><div className="min-w-[180px] flex-1"><p className="font-semibold">{judul}</p>{isi ? <p className="cb-muted text-[13px]">{isi}</p> : null}</div>{children}</div>;
 }
 
+/** Penolakan tetap terlihat di barisnya walau status belanja ikut berubah, misalnya jadi perlu dihitung ulang. */
+function BarisBelanja({ d, onPanel }: { d: PoDraft; onPanel: (p: Panel) => void }) {
+  const { sibuk, galat, kirim } = useKirim();
+  const s = STATUS_BELANJA[d.status], buka = terbuka(d);
+  return (
+    <Baris icon={ClipboardCheck} ok={d.status === "PENDING" || d.status === "EXECUTED"} judul={d.items.length ? `Belanja ${bahan(d)} ${formatRupiah(d.totalIdr)}` : `${bahan(d)} belum punya supplier`} isi={buka ? (d.items.length ? `${d.supplierName}, dikirim ${Math.max(...d.items.map((x) => x.leadTimeDays))} hari` : undefined) : s.teks}>
+      {buka ? <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
+        <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id: d.id })}>Tinjau draf PO</button>
+        {d.status === "PENDING" ? <button type="button" className="cb-btn cb-btn-ink" disabled={sibuk} onClick={() => void kirim(() => pintu.setujui(d.id))}><Check size={16} aria-hidden="true" />{sibuk ? "Menyetujui" : "Setujui"}</button> : null}
+        {d.unsourced.length ? <button type="button" className="cb-btn cb-btn-ink" onClick={() => onPanel({ type: "supplier", itemId: d.unsourced[0].itemId, draftId: d.id })}><PackagePlus size={16} aria-hidden="true" />Isi supplier</button> : null}
+      </div> : null}
+      {galat ? <p role="alert" className="basis-full font-semibold text-[var(--cb-down)]">{ramah(galat)}</p> : null}
+    </Baris>
+  );
+}
+
 function Hasil({ c, ws, isOwner, aktif, onHarga, onPanel, onGo }: { c: Card; ws: Workspace; isOwner: boolean; aktif: boolean; onHarga: (c: HargaCard | GantiCard, h: number) => void; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   switch (c.type) {
     case "margin":
@@ -243,15 +259,7 @@ function Hasil({ c, ws, isOwner, aktif, onHarga, onPanel, onGo }: { c: Card; ws:
       return <Baris icon={Package} ok={!kurang.length} judul={kurang.length ? `Kurang ${kurang.map((l) => `${l.name} ${formatQty(l.shortage, l.baseUnit)}`).join(", ")}` : `Bahan cukup untuk ${c.targetQty} ${c.offerName}`} isi={kurang.length ? kurang.map((l) => `Ada ${formatQty(l.stock ?? 0, l.baseUnit)}, perlu ${formatQty(l.need, l.baseUnit)}`).join(". ") : undefined} />;
     }
     case "approval":
-      return <>{draftsForCard(ws, c.draftIds).map((id) => { const d = ws.drafts.find((x) => x.id === id); if (!d) return null; const s = STATUS_BELANJA[d.status]; const buka = terbuka(d); return (
-        <Baris key={id} icon={ClipboardCheck} ok={d.status === "PENDING" || d.status === "EXECUTED"} judul={d.items.length ? `Belanja ${bahan(d)} ${formatRupiah(d.totalIdr)}` : `${bahan(d)} belum punya supplier`} isi={buka ? (d.items.length ? `${d.supplierName}, dikirim ${Math.max(...d.items.map((x) => x.leadTimeDays))} hari` : undefined) : s.teks}>
-          {buka ? <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
-            <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id })}>Tinjau</button>
-            {d.status === "PENDING" ? <button type="button" className="cb-btn cb-btn-ink" onClick={() => void pintu.setujui(id)}><Check size={16} aria-hidden="true" />Setujui</button> : null}
-            {d.unsourced.length ? <button type="button" className="cb-btn cb-btn-ink" onClick={() => onPanel({ type: "supplier", itemId: d.unsourced[0].itemId, draftId: id })}><PackagePlus size={16} aria-hidden="true" />Isi supplier</button> : null}
-          </div> : null}
-        </Baris>
-      ); })}</>;
+      return <>{draftsForCard(ws, c.draftIds).map((id) => { const d = ws.drafts.find((x) => x.id === id); return d ? <BarisBelanja key={id} d={d} onPanel={onPanel} /> : null; })}</>;
     case "poster": {
       const p = ws.posters.find((x) => x.id === c.posterId);
       return p ? <div className="flex items-center gap-4 px-4 py-3.5"><div className="w-[74px] flex-none overflow-hidden rounded-[10px]"><PosterSvg poster={p} /></div><div className="min-w-0 flex-1"><p className="font-semibold">{p.status === "CURRENT" ? "Poster siap dipakai" : "Poster versi lama"}</p><button type="button" className="cb-btn mt-2" onClick={() => onGo("promo")}><ImageIcon size={16} aria-hidden="true" />Buka promo</button></div></div> : null;

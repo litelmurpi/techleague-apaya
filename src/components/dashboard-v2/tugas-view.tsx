@@ -47,12 +47,12 @@ export function TugasHalaman({ ws, awal, onPanel, onGo, toast }: { ws: Workspace
   return (
     <div className="grid gap-4">
       <div className="max-sm:w-full sm:w-max"><Tab label="Bagian tugas" value={tab} onChange={setTab} items={[{ id: "otomatis", label: "Otomatis", jumlah: ws.automations.filter((j) => j.active).length }, { id: "staf", label: "Untuk staf", jumlah: buka }]} /></div>
-      {tab === "otomatis" ? <TugasView ws={ws} onPanel={onPanel} onGo={onGo} /> : <TugasStafView ws={ws} isOwner toast={toast} />}
+      {tab === "otomatis" ? <TugasView ws={ws} onPanel={onPanel} onGo={onGo} toast={toast} /> : <TugasStafView ws={ws} isOwner toast={toast} />}
     </div>
   );
 }
 
-function TugasView({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
+function TugasView({ ws, onPanel, onGo, toast }: { ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void; toast: (t: string) => void }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(t); }, []);
   const [form, setForm] = useState<{ job?: AutomationJob; jenis?: Jenis; kunci: number } | null>(null);
@@ -73,7 +73,7 @@ function TugasView({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Panel) =
         <div className={`col-span-12 grid gap-4 max-sm:gap-3 ${riwayat.length ? "@[980px]:col-span-8" : ""}`}>
           {ws.automations.length ? <AnimatePresence initial={false}>{ws.automations.map((job, i) => (
             <motion.div key={job.id} layout="position" exit={{ opacity: 0, transition: { duration: 0.18 } }}>
-              <KartuTugas i={i} job={job} ws={ws} now={waktu} terakhir={riwayat.find((r) => r.jobId === job.id)} onUbah={() => buka(job)} onPanel={onPanel} onGo={onGo} />
+              <KartuTugas i={i} job={job} ws={ws} now={waktu} terakhir={riwayat.find((r) => r.jobId === job.id)} onUbah={() => buka(job)} onPanel={onPanel} onGo={onGo} toast={toast} />
             </motion.div>
           ))}</AnimatePresence> : <Kotak label="Pilih tugas pertama" className="p-5"><Judul icon={ListChecks}>Pilih tugas pertama</Judul><div className="mt-3"><DaftarPilihan onPilih={(j) => buka(undefined, j)} /></div></Kotak>}
         </div>
@@ -88,13 +88,13 @@ function TugasView({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Panel) =
       </div>
 
       <PanelKanan buka={!!form} onClose={() => setForm(null)} judulId={ID}>
-        {isi ? <FormTugas key={isi.kunci} job={isi.job} jenisAwal={isi.jenis} ws={ws} onClose={() => setForm(null)} onGo={onGo} /> : null}
+        {isi ? <FormTugas key={isi.kunci} job={isi.job} jenisAwal={isi.jenis} ws={ws} onClose={() => setForm(null)} onGo={onGo} toast={toast} /> : null}
       </PanelKanan>
     </div>
   );
 }
 
-function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo }: { i: number; job: AutomationJob; ws: Workspace; now: number; terakhir?: AutomationRun; onUbah: () => void; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
+function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo, toast }: { i: number; job: AutomationJob; ws: Workspace; now: number; terakhir?: AutomationRun; onUbah: () => void; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void; toast: (t: string) => void }) {
   const judul = judulTugas(job);
   const next = job.active ? nextAutomationSlot(job, now) : null;
   const draf = terakhir ? drafTerbuka(ws).find((d) => terakhir.draftIds.includes(d.id)) : undefined;
@@ -124,7 +124,7 @@ function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo }: { i: n
         <p className="cb-muted flex items-center gap-1.5 text-[13px]">{next !== null ? <><Clock size={15} aria-hidden="true" />Berikutnya {waktuTeks(next, now)}</> : <><Power size={15} aria-hidden="true" />Sedang mati</>}</p>
         <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
           <button type="button" className="cb-btn" aria-label={`Ubah ${judul}`} onClick={onUbah}><Pencil size={15} aria-hidden="true" />Ubah</button>
-          <button type="button" className="cb-btn" aria-label={`Coba sekarang ${judul}`} onClick={() => void pintu.jalankanOtomatis(job.id)}><Play size={15} aria-hidden="true" />Coba sekarang</button>
+          <button type="button" className="cb-btn" aria-label={`Coba sekarang ${judul}`} onClick={() => void pintu.jalankanOtomatis(job.id).then((r) => toast(r.ok ? "Selesai dijalankan" : ramah(r.message)))}><Play size={15} aria-hidden="true" />Coba sekarang</button>
         </div>
       </footer>
     </Kotak>
@@ -140,7 +140,7 @@ function DaftarPilihan({ onPilih }: { onPilih: (j: Jenis) => void }) {
   );
 }
 
-function FormTugas({ job, jenisAwal, ws, onClose, onGo }: { job?: AutomationJob; jenisAwal?: Jenis; ws: Workspace; onClose: () => void; onGo: (v: Tujuan) => void }) {
+function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: AutomationJob; jenisAwal?: Jenis; ws: Workspace; onClose: () => void; onGo: (v: Tujuan) => void; toast: (t: string) => void }) {
   const awal = job ? parsePrompt(job.prompt, ws.offers) : null;
   const bawaan = (j?: Jenis): { judul: string; jam: string; hari: Hari } => (j === "TULIS" ? { judul: "Tulis sendiri", jam: "08:00", hari: "daily" } : PILIHAN.find((p) => p.id === j) ?? PILIHAN[0]);
   const hargaMenu = (id: string) => String(ws.plans.findLast((p) => p.offerId === id)?.priceIdr ?? ws.offers.find((o) => o.id === id)?.priceIdr ?? "");
@@ -192,7 +192,7 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo }: { job?: AutomationJob;
     if (jenis === "OPS" && Number(jumlah) < 1) return setGalat("Isi jumlah porsi, minimal 1.");
     if (perluMenu && Number(harga) < 1) return setGalat("Isi harga jualnya.");
     const input: AutomationInput = { name: tulis ? kapital(tulisan.trim()).slice(0, 60) : job?.name ?? `${judul}${offer && perluMenu ? ` ${offer.name}` : ""}`, ...jadwal, note: note || undefined, time: jam, agent: jenis, destination, prompt };
-    if (await kirim(() => pintu.simpanOtomatis(job?.id, input))) onClose();
+    if (await kirim(() => pintu.simpanOtomatis(job?.id, input))) { toast("Tugas tersimpan"); onClose(); }
   }
 
   return (

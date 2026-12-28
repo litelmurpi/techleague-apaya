@@ -14,7 +14,9 @@ import {
   type Workspace
 } from "./workspace-model";
 
+export type Akun = { nama: string; email: string };
 type AppState = {
+  akun: Record<Role, Akun>;
   role: Role;
   activeId: string;
   workspaces: Workspace[];
@@ -22,6 +24,7 @@ type AppState = {
 
 function initialState(now: number): AppState {
   return {
+    akun: { OWNER: { nama: "Rina Pratama", email: "rina@kedaikopisenja.id" }, STAFF: { nama: "Sari Wulandari", email: "sari@kedaikopisenja.id" } },
     role: "OWNER",
     activeId: "ws-kopi-senja",
     workspaces: [presetKedaiKopiSenja(now), presetTokoRitelKaryaLokal(now)],
@@ -70,6 +73,11 @@ export const actions = {
     commit({ ...s, workspaces: s.workspaces.map((w) => (w.id === ws.id ? nextWs : w)) });
     return result;
   },
+  /** Mengubah profil akun yang sedang masuk. */
+  setAkun(akun: Akun) {
+    const s = load();
+    commit({ ...s, akun: { ...s.akun, [s.role]: akun } });
+  },
   setRole(role: Role) {
     commit({ ...load(), role });
   },
@@ -98,7 +106,7 @@ export const actions = {
   },
   reset() {
     const s = load();
-    commit({ ...initialState(Date.now()), role: s.role });
+    commit({ ...initialState(Date.now()), role: s.role, akun: s.akun });
   },
 };
 
