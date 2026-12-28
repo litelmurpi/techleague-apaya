@@ -55,7 +55,7 @@ export function useServerData<T>(fetcher: (session: Session) => Promise<T>) {
   async function startDemo() {
     setLoad({ state: "loading" });
     try {
-      await startDemoSession(ws.presetKey === "custom" ? {} : { presetKey: ws.presetKey });
+      await startDemoSession({ presetKey: ws.presetKey });
     } catch (e) {
       return setLoad({ state: "error", message: messageOf(e) });
     }

@@ -1,0 +1,144 @@
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { getDb } from "@/db";
+import { chatMessages } from "@/db/schema";
+import type { Database } from "@/db/types";
+import { createChatHandlers } from "@/lib/ai/chat-service";
+import { createModelResolver } from "@/lib/ai/models";
+import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tools";
+import type { ModelResolver } from "@/lib/ai/read-only";
+import { formatRupiah } from "@/lib/umkm-engine";
+import { createRunStore } from "./agent-runs";
+import { listAiChat } from "./ai-history";
+import { listChat } from "./chat-history";
+import { ApiError } from "./errors";
+import { assertSameOrigin, fail, ok, requestId } from "./http";
+import { loadMemory } from "./memory";
+import { listPromos } from "./pos";
+import { runBuckets } from "./rate-limit";
+import { resolveActor, type ActorScope } from "./session";
+import { listTasks } from "./tasks";
+
+// `/api/chat`: the AI runtime (src/lib/ai, Ilyas) on the session, the data and the storage of this server.
+
+/** These write into memory only, so the chat would report work that no page shows. Offer them once they reach a service. */
+const NOT_STORED_YET = ["complete_staff_task", "prepare_po_draft"];
+
+/** The user's messages before this turn, oldest first. The turn itself is already stored when a run loads its data. */
+async function recentRequests(db: Database, threadId: string): Promise<string[]> {
+  const rows = await db
+    .select({ text: chatMessages.text })
+    .from(chatMessages)
+    .where(and(eq(chatMessages.conversationId, threadId), isNull(chatMessages.agent)))
+    .orderBy(desc(chatMessages.seq))
+    .limit(4);
+  return rows.slice(1).reverse().map((r) => r.text);
+}
+
+/** What the staff tools read: the promos the till can sell and the tasks of the outlet, as the pages show them. */
+async function staffArtifacts(db: Database, actor: ActorScope) {
+  const { workspaceId, outletId } = actor;
+  const [promos, tasks] = await Promise.all([listPromos(db, actor), listTasks(db, actor)]);
+  return {
+    posters: promos.items.map((p): PosterRecord => ({
+      id: p.planId,
+      workspaceId,
+      outletId,
+      planId: p.planId,
+      planVersion: p.version,
+      offerId: p.offerId,
+      priceIdr: p.priceIdr,
+      status: "ACTIVE",
+      copy: { headline: `Promo ${p.offerName}`, priceLabel: formatRupiah(p.priceIdr), offerName: p.offerName, promoPeriod: "Tanpa tanggal selesai" },
+      svg: "",
+      pngBase64: "",
+      mimeType: "image/png",
+      width: 0,
+      height: 0,
+      sourceRefs: [],
+      createdAt: "",
+    })),
+    tasks: tasks.map((t) => ({
+      id: t.id,
+      workspaceId,
+      outletId,
+      assigneeId: actor.userId, // a task is for everyone of the outlet
+      title: t.title,
+      ...(t.item ? { itemId: t.item.itemId } : {}),
+      status: t.status,
+      createdAt: t.createdAt,
+    })),
+  };
+}
+
+const unavailable = (message: string) => new ApiError(503, "AI_UNAVAILABLE", message);
+
+/** Why the models of this role cannot be used, or null. */
+function modelProblem(actor: ActorScope, resolve: ModelResolver): string | null {
+  try {
+    for (const role of actor.role === "STAFF" ? (["STAFF"] as const) : (["HQ", "FINANCE", "OPS"] as const)) resolve(role);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Refused before a run is reserved, so it costs no quota. */
+function assertAvailable(actor: ActorScope, resolve: ModelResolver) {
+  if (!actor.isDemo) throw unavailable("Chat AI baru tersedia untuk sesi demo."); // the context reader accepts synthetic data only
+  const problem = modelProblem(actor, resolve);
+  if (!problem) return;
+  console.error("AI chat has no model:", problem);
+  throw unavailable("Chat AI belum diaktifkan di server ini.");
+}
+
+export function createAiChat(getDatabase: () => Promise<Database> = getDb, modelResolver: ModelResolver = createModelResolver(), clock = () => new Date()) {
+  /** One set of handlers per request: nothing of a conversation or an outlet stays in this process. */
+  function handlersFor(db: Database, actor: ActorScope) {
+    const artifactStore = createPromoArtifactStore(undefined, NOT_STORED_YET);
+    const store = createRunStore(db);
+    return createChatHandlers({
+      resolveActor: () => ({ actorId: actor.userId, workspaceId: actor.workspaceId, outletId: actor.outletId, role: actor.role }),
+      chatStore: store,
+      artifactStore,
+      modelResolver,
+      clock,
+      runBuckets: (_, request) => runBuckets(actor, request),
+      getOpenPlan: store.getOpenPlan,
+      async loadMemory(scope, { threadId }) {
+        if (actor.role === "STAFF") Object.assign(artifactStore.state, await staffArtifacts(db, actor));
+        const memory = await loadMemory(db, scope, { actor, threadId }, clock());
+        return memory && { ...memory, recentRequests: await recentRequests(db, threadId) };
+      },
+    });
+  }
+
+  async function handle(request: Request, run: (chat: ReturnType<typeof handlersFor>, actor: ActorScope, db: Database) => Promise<Response>): Promise<Response> {
+    try {
+      if (request.method !== "GET") assertSameOrigin(request);
+      const db = await getDatabase();
+      const actor = await resolveActor(db, request, clock());
+      return await run(handlersFor(db, actor), actor, db);
+    } catch (error) {
+      return fail(error, requestId(request));
+    }
+  }
+
+  return {
+    post: (request: Request) =>
+      handle(request, (chat, actor) => {
+        assertAvailable(actor, modelResolver);
+        return chat.postChat(request);
+      }),
+    /** The Chat HQ page: everything this person and the agents said, and whether the next message goes to the AI. */
+    history: (request: Request) =>
+      handle(request, async (_, actor, db) => {
+        const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
+        const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
+        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) }, requestId(request));
+      }),
+    run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
+    messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),
+  };
+}
+
+export const aiChat = createAiChat();

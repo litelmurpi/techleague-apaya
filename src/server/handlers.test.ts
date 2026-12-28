@@ -47,6 +47,21 @@ async function startDemo() {
 }
 
 describe("HTTP layer", () => {
+  it("POST /api/demo/preset moves the session to the other coffee shop and refuses an unknown one", async () => {
+    const { cookie, draftId } = await startDemo();
+    const move = (presetKey: unknown, from = cookie) => h.demoPreset(req("/api/demo/preset", { method: "POST", cookie: from, body: { presetKey } }));
+    const res = await move("kedai-kopi-pagi");
+    expect(res.status).toBe(200);
+    expect((await json(res)).data).toMatchObject({ workspace: { presetKey: "kedai-kopi-pagi" }, outlet: { name: "Kedai Kopi Pagi" } });
+    const pagi = cookieOf(res);
+    expect((await json(await h.draftsList(req("/api/drafts", { cookie: pagi })))).data.items).toEqual([]);
+    expect((await json(await h.draftsList(req("/api/drafts", { cookie: cookieOf(await move("kedai-kopi-senja", pagi)) })))).data.items[0].id).toBe(draftId);
+
+    expect((await move("toko-lain")).status).toBe(400);
+    expect((await move(undefined)).status).toBe(400);
+    expect((await move("kedai-kopi-pagi", "")).status).toBe(401);
+  });
+
   it("POST /api/demo sets an HttpOnly cookie and GET /api/session describes the owner", async () => {
     const res = await h.demoCreate(req("/api/demo", { method: "POST", body: {} }));
     expect(res.status).toBe(200);

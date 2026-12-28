@@ -3,21 +3,30 @@ import { currentSession } from "./session-role";
 import type { ChatMessage } from "./workspace-model";
 import { actions } from "./workspace-store";
 
-let latest: Promise<void> | null = null;
+/** `ai`: the next message can go to the AI. Otherwise the rule-based chat answers. */
+export type ChatHistory = { presetKey: string | null; items: ChatMessage[]; ai: boolean };
 
-async function read(isLatest: () => boolean): Promise<void> {
-  const { actor, workspace } = await currentSession();
-  const items = actor.role === "OWNER" ? (await api<{ items: ChatMessage[] }>("/api/plans/chat")).items : [];
-  if (isLatest()) actions.mergeServerChat(workspace.presetKey, items);
+let latest: Promise<boolean> | null = null;
+
+/** The stored conversations of this person in this role. */
+export async function readChatHistory(): Promise<ChatHistory> {
+  const { workspace } = await currentSession();
+  return { presetKey: workspace.presetKey, ...(await api<{ items: ChatMessage[]; ai: boolean }>("/api/plans/chat")) };
+}
+
+async function read(isLatest: () => boolean): Promise<boolean> {
+  const { presetKey, items, ai } = await readChatHistory();
+  if (isLatest()) actions.mergeServerChat(presetKey, items);
+  return ai;
 }
 
 /**
- * Brings the stored conversations of this owner into the matching browser workspace. Staff have none.
+ * Brings the stored conversations into the matching browser workspace and tells whether the AI chat is on.
  * A load overtaken by a newer one changes nothing and ends together with it.
  */
-export function loadChatHistory(): Promise<void> {
-  const run: Promise<void> = read(() => latest === run).then(
-    () => (latest === run ? undefined : latest!),
+export function loadChatHistory(): Promise<boolean> {
+  const run: Promise<boolean> = read(() => latest === run).then(
+    (ai) => (latest === run ? ai : latest!),
     (e) => {
       if (latest === run) throw e;
       return latest!;

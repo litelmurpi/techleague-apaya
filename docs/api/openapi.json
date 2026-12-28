@@ -396,7 +396,13 @@
                 "type": "object",
                 "properties": {
                   "presetKey": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "kedai-kopi-senja",
+                      "kedai-kopi-pagi",
+                      "toko-ritel-karya-lokal"
+                    ],
+                    "default": "kedai-kopi-senja"
                   },
                   "customFixtureRef": {
                     "$ref": "#/components/schemas/Id"
@@ -554,6 +560,177 @@
             }
           }
         }
+      }
+    },
+    "/api/demo/preset": {
+      "post": {
+        "operationId": "switch_demo_preset",
+        "summary": "Switch demo business",
+        "tags": [
+          "Session"
+        ],
+        "description": "Demo workspaces only (403 otherwise). Moves the session to the visitor's demo of another preset, in the same role (AT-15). The first visit creates it; the demo they leave keeps its data. Added by Sandy on 27 Des 2026. `custom` returns to the business the visitor made (404 when there is none).",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "presetKey": {
+                    "type": "string",
+                    "enum": [
+                      "kedai-kopi-senja",
+                      "kedai-kopi-pagi",
+                      "toko-ritel-karya-lokal",
+                      "custom"
+                    ]
+                  }
+                },
+                "required": [
+                  "presetKey"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/demo/business": {
+      "post": {
+        "operationId": "create_own_business",
+        "summary": "Create own business",
+        "tags": [
+          "Session"
+        ],
+        "description": "Makes the visitor's own empty business and moves the session to it as OWNER. Starts a demo session when there is none. One per visitor (409 BUSINESS_EXISTS), for 24 hours. 403 for STAFF and outside a demo. Added by Sandy on 27 Des 2026.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 60
+                  },
+                  "businessType": {
+                    "type": "string",
+                    "enum": [
+                      "FNB",
+                      "RETAIL",
+                      "BAKERY",
+                      "OTHER"
+                    ]
+                  },
+                  "marginMinPct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 99.99
+                  },
+                  "spendingLimitIdr": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "null = no limit"
+                  }
+                },
+                "required": [
+                  "name",
+                  "businessType",
+                  "marginMinPct",
+                  "spendingLimitIdr"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/api/catalog": {
@@ -2164,6 +2341,129 @@
       }
     },
     "/api/inventory/receipts": {
+      "get": {
+        "operationId": "list_open_orders",
+        "summary": "Purchase orders that still wait for goods",
+        "tags": [
+          "POS"
+        ],
+        "description": "Oldest first, with what has arrived of each line. An order leaves the list when every line is complete. Quantities only for both roles; supplierName is added for OWNER. Send poRef in POST to record a delivery.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "poRef": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "poNumber": {
+                                "type": "string"
+                              },
+                              "orderedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "supplierName": {
+                                "type": "string",
+                                "description": "OWNER only."
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "itemId": {
+                                      "$ref": "#/components/schemas/Id"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "enum": [
+                                        "g",
+                                        "ml",
+                                        "pcs"
+                                      ]
+                                    },
+                                    "ordered": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    },
+                                    "received": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    },
+                                    "remaining": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "itemId",
+                                    "name",
+                                    "unit",
+                                    "ordered",
+                                    "received",
+                                    "remaining"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "poRef",
+                              "poNumber",
+                              "orderedAt",
+                              "lines"
+                            ]
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
       "post": {
         "operationId": "receive_inventory",
         "summary": "Receive inventory",
@@ -2862,7 +3162,7 @@
                           "items": {
                             "$ref": "#/components/schemas/BusinessInsight"
                           },
-                          "description": "Owner-authorized current insights, and historical only when explicitly labeled."
+                          "description": "The active insight of each subject, whatever period was asked for: CURRENT, or INSUFFICIENT_DATA with a null value. Only days with a recorded sale count; coverage = counted days / days in the period. Empty until the first closed day was calculated. Historical rows are not returned."
                         }
                       },
                       "required": [
@@ -2873,7 +3173,8 @@
                         "granularity",
                         "series",
                         "products",
-                        "stock"
+                        "stock",
+                        "insights"
                       ]
                     },
                     "requestId": {
@@ -3641,10 +3942,11 @@
         "tags": [
           "Promo & approval"
         ],
-        "description": "OWNER only, and only the caller's own threads. The newest 200 messages, oldest first, as POST returned them.",
+        "description": "Only the caller's own threads in this role. The newest 200 rule-based and the newest 200 AI messages, oldest first. STAFF have AI threads only. ai tells whether the next message can go to POST /api/chat.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
-          "OWNER"
+          "OWNER",
+          "STAFF"
         ],
         "x-priority": "P0",
         "responses": {
@@ -3660,15 +3962,23 @@
                       "properties": {
                         "items": {
                           "type": "array",
-                          "maxItems": 200,
                           "items": {
                             "type": "object"
                           },
-                          "description": "ChatMessage in src/lib/workspace-model.ts, oldest first."
+                          "description": "ChatMessage in src/lib/workspace-model.ts, oldest first. AI turns carry ai: {conversationId, runId}."
+                        },
+                        "nextCursor": {
+                          "type": "null"
+                        },
+                        "ai": {
+                          "type": "boolean",
+                          "description": "True when this session is a demo and the models of the role are configured."
                         }
                       },
                       "required": [
-                        "items"
+                        "items",
+                        "nextCursor",
+                        "ai"
                       ]
                     },
                     "requestId": {
@@ -3685,9 +3995,6 @@
           },
           "401": {
             "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
           },
           "503": {
             "$ref": "#/components/responses/Error503"
@@ -5394,7 +5701,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Server binds actor/outlet/role; clientMessageId dedupes runs. HQ owner P0, personal/multi-mention P1, staff target enforced server-side. 500 chars, 45s/8-step/15 runs/hour targets. No raw prompts or financial trace to staff. Structured action revalidates plan state and current data.",
+        "description": "Server binds actor/outlet/role. clientMessageId dedupes per outlet and user. Repeating the same payload returns the saved run with no new quota charge; changing the payload or conversation returns IDEMPOTENCY_CONFLICT (409). HQ owner P0, personal/multi-mention P1, staff target enforced server-side. 500 chars, 45s/8-step/15 runs/hour targets. No raw prompts or financial trace to staff. Structured action revalidates active menu, latest margin and open plan state. A stale choice is 409 STALE_ACTION; a changed replacement target is 409 PLAN_CHANGED. Result events are sent after run persistence.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -5486,7 +5793,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Thread scoped to authorized actor and outlet; cross-thread retrieval remains isolated.",
+        "description": "Thread scoped to authorized actor and outlet; cross-thread retrieval remains isolated. Oldest message first, at most the newest 200; nextCursor is always null until paging is needed.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -5559,14 +5866,6 @@
         },
         "parameters": [
           {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -5584,7 +5883,7 @@
         "tags": [
           "Chat"
         ],
-        "description": "Recover persisted, role-scoped run after stream disconnect; same clientMessageId cannot duplicate logical run. Only allowed role-scoped context references; no cross-thread or financial leakage to staff.",
+        "description": "Recover an actor-, role-, and outlet-scoped run after disconnect. A run still RUNNING after its two-minute lease becomes FAILED with replayable events. Only allowed role-scoped context references are returned.",
         "x-owner": "Ilyas",
         "x-roles": [
           "OWNER",
@@ -5652,7 +5951,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",
@@ -5698,6 +5997,16 @@
                           "type": "integer",
                           "minimum": 0,
                           "description": "New reports."
+                        },
+                        "demosDeleted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Expired demo workspaces deleted in this run."
+                        },
+                        "failedDemos": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Expired demos that could not be deleted; the next run tries again."
                         }
                       },
                       "required": [
@@ -5705,7 +6014,9 @@
                         "jobsCreated",
                         "failedOutlets",
                         "queue",
-                        "reportsCreated"
+                        "reportsCreated",
+                        "demosDeleted",
+                        "failedDemos"
                       ]
                     },
                     "requestId": {
@@ -5953,6 +6264,35 @@
           },
           "demo": {
             "type": "boolean"
+          },
+          "ownBusiness": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The business this visitor made, also while they look at another one.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "businessType": {
+                "type": "string",
+                "enum": [
+                  "FNB",
+                  "RETAIL",
+                  "BAKERY",
+                  "OTHER"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "businessType"
+            ]
           }
         },
         "required": [
@@ -5961,7 +6301,8 @@
           "workspaceId",
           "outlets",
           "activeOutlet",
-          "demo"
+          "demo",
+          "ownBusiness"
         ]
       },
       "RecipeComponent": {
@@ -7437,6 +7778,10 @@
           "id": {
             "$ref": "#/components/schemas/Id"
           },
+          "runId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The run this turn or reply belongs to."
+          },
           "agent": {
             "anyOf": [
               {
@@ -7461,13 +7806,48 @@
             "items": {
               "$ref": "#/components/schemas/SourceRef"
             }
+          },
+          "cards": {
+            "type": "array",
+            "description": "Result cards of a reply, filtered for the role.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cardId": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "typedPayload": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "sourceRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceRef"
+                  }
+                }
+              },
+              "required": [
+                "cardId",
+                "kind",
+                "typedPayload",
+                "sourceRefs"
+              ]
+            }
           }
         },
         "required": [
           "id",
+          "runId",
+          "agent",
           "text",
           "status",
-          "createdAt"
+          "createdAt",
+          "resultRefs",
+          "cards"
         ]
       },
       "ChatRun": {

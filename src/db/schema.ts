@@ -12,13 +12,14 @@ import {
   uniqueIndex,
   index,
   date,
+  doublePrecision,
 } from "drizzle-orm/pg-core";
 
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
   isDemo: boolean("is_demo").notNull().default(false),
-  presetKey: text("preset_key"), // e.g., 'kedai-kopi-senja' | 'toko-ritel-karya-lokal'
+  presetKey: text("preset_key"), // e.g., 'kedai-kopi-senja' | 'kedai-kopi-pagi' | 'toko-ritel-karya-lokal' | 'custom' (made by the visitor)
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -180,18 +181,48 @@ export const promoArtifacts = pgTable("promo_artifacts", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const agentRuns = pgTable("agent_runs", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  outletId: uuid("outlet_id")
-    .notNull()
-    .references(() => outlets.id, { onDelete: "cascade" }),
-  promoPlanId: uuid("promo_plan_id").references(() => promoPlans.id, { onDelete: "set null" }),
-  prompt: text("prompt").notNull(),
-  modelId: text("model_id").notNull(),
-  status: text("status").notNull().default("RUNNING"), // RUNNING | AWAITING_INPUT | COMPLETED | FAILED
-  stepCount: integer("step_count").notNull().default(0),
-  latencyMs: integer("latency_ms"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+/** One message to the AI chat, from its reservation before the first model call to its result. */
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // OWNER | STAFF, as it was when the run began
+    clientMessageId: text("client_message_id").notNull(),
+    requestHash: text("request_hash").notNull(),
+    promoPlanId: uuid("promo_plan_id").references(() => promoPlans.id, { onDelete: "set null" }),
+    prompt: text("prompt").notNull(),
+    modelId: text("model_id"), // null until a model answered
+    status: text("status").notNull().default("RUNNING"), // RUNNING | AWAITING_INPUT | COMPLETED | FAILED
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(), // still RUNNING after this = its server is gone
+    eventsJson: jsonb("events_json").notNull().default([]), // the SSE events, for a replay
+    traceJson: jsonb("trace_json").notNull().default([]),
+    resultRefsJson: jsonb("result_refs_json").notNull().default([]),
+    pendingJson: jsonb("pending_json"), // the price choice that is still open, with what is needed to calculate it again
+    stepCount: integer("step_count").notNull().default(0),
+    latencyMs: integer("latency_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("agent_runs_message_unique").on(table.outletId, table.userId, table.clientMessageId),
+    index("agent_runs_conversation_idx").on(table.conversationId, table.createdAt),
+  ]
+);
+
+/** Attempts per person and per network address. Tied to no outlet on purpose: "Reset demo" must not give a new quota. */
+export const rateLimits = pgTable("rate_limits", {
+  bucket: text("bucket").primaryKey(), // e.g. "ai.run:user:<id>"; an address only as a keyed hash
+  hitsJson: jsonb("hits_json").$type<string[]>().notNull().default([]), // times inside the window, oldest first
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const agentToolTraces = pgTable("agent_tool_traces", {
@@ -348,7 +379,10 @@ export const saleLines = pgTable(
     unitHppIdr: integer("unit_hpp_idr").notNull(),
     recipeJson: jsonb("recipe_json").notNull(), // HppLine[] per unit sold
   },
-  (table) => [uniqueIndex("sale_lines_sale_line_unique").on(table.saleId, table.lineNo)]
+  (table) => [
+    uniqueIndex("sale_lines_sale_line_unique").on(table.saleId, table.lineNo),
+    index("sale_lines_offer_idx").on(table.offerId), // deleting a demo looks up the lines of each menu item
+  ]
 );
 
 /** A manual stock change (goods received or correction); its rows in stock_movements carry the quantities. */
@@ -394,6 +428,7 @@ export const stockMovements = pgTable(
     index("stock_movements_outlet_seq_idx").on(table.outletId, table.seq),
     index("stock_movements_item_seq_idx").on(table.inventoryItemId, table.seq),
     index("stock_movements_sale_idx").on(table.saleId),
+    index("stock_movements_operation_idx").on(table.operationId), // the same for each stock operation
   ]
 );
 
@@ -514,6 +549,9 @@ export const stockEpisodes = pgTable(
     requiredBaseUnit: numeric("required_base_unit", { precision: 14, scale: 4 }).notNull(),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    // The balance that ended it and the line it had to pass, which moves with the recent use.
+    closedAvailableBaseUnit: numeric("closed_available_base_unit", { precision: 14, scale: 4 }),
+    closedThresholdBaseUnit: numeric("closed_threshold_base_unit", { precision: 14, scale: 4 }),
     // The last event of the check that opened or closed it.
     openedByEventId: uuid("opened_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
     closedByEventId: uuid("closed_by_event_id").references(() => businessEvents.id, { onDelete: "set null" }),
@@ -599,6 +637,50 @@ export const reports = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
+);
+
+/**
+ * What the outlet's own data taught, as calculated evidence (`BusinessInsight` in src/lib/ai/memory.ts). A row is never
+ * rewritten: other figures or a later period give a new row, and only `status` and `staleBy` of the old one change.
+ * Promo outcomes and stock episodes are not copied here, campaign_evaluations and stock_episodes already hold them.
+ */
+export const businessInsights = pgTable(
+  "business_insights",
+  {
+    id: text("id").primaryKey(), // from the scope, identity and revision
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // WEEKDAY_WEEKEND_DEMAND
+    subjectType: text("subject_type").notNull(), // workspace | offer
+    subjectId: text("subject_id").notNull(),
+    periodStart: date("period_start").notNull(),
+    periodEndExclusive: date("period_end_exclusive").notNull(),
+    metricVersion: text("metric_version").notNull(),
+    revision: integer("revision").notNull(),
+    status: text("status").notNull(), // CURRENT | INSUFFICIENT_DATA | SUPERSEDED | STALE
+    method: text("method").notNull(),
+    valueJson: jsonb("value_json"), // null = too little data, never a guess
+    unit: text("unit").notNull(),
+    sampleCount: integer("sample_count").notNull(),
+    coverage: doublePrecision("coverage").notNull(),
+    sourceKind: text("source_kind").notNull(), // actual | synthetic
+    sourceRefs: jsonb("source_refs").notNull(),
+    sourceHash: text("source_hash").notNull(), // the same figures give the same hash
+    asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+    supersedesId: text("supersedes_id"),
+    staleBy: jsonb("stale_by"), // the correction that made it wrong
+    producerRunId: text("producer_run_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("business_insights_revision_unique").on(
+      table.outletId, table.kind, table.subjectType, table.subjectId, table.metricVersion, table.periodStart, table.periodEndExclusive, table.revision
+    ),
+    uniqueIndex("business_insights_current_unique")
+      .on(table.outletId, table.kind, table.subjectType, table.subjectId, table.metricVersion)
+      .where(sql`${table.status} in ('CURRENT', 'INSUFFICIENT_DATA')`),
+  ]
 );
 
 /** One thread of one user with one agent. Nobody else reads it. */

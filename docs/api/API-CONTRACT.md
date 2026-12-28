@@ -105,8 +105,10 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 
 | Route | Behaviour as built |
 |---|---|
-| `POST /api/demo` | Body `{presetKey?}` (default `kedai-kopi-senja`). Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
-| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched. |
+| `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default), `kedai-kopi-pagi` or `toko-ritel-karya-lokal`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched, and so is the visitor's demo of another preset (§2.22). |
+| `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). `custom` is the business they made (§2.23). |
+| `POST /api/demo/business` | Demo, or no session yet. Makes the visitor's own empty business and moves the session to it (§2.23). |
 | `POST /api/demo/role` | **New.** Demo only. Body `{role: "OWNER" \| "STAFF"}` re-issues the cookie as that user of the same workspace, so server-side role enforcement can be shown (AT-09). |
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/login`, `/logout` | scrypt password check for real accounts; demo users can never sign in with a password. Uniform 401 for unknown email and wrong password. |
@@ -125,7 +127,7 @@ Decisions taken while building (please object if you disagree):
 - **CSRF:** writes with an `Origin` header that does not match the host are 403 `BAD_ORIGIN`.
 - **Suppliers** are still identified by name within an outlet (there is no suppliers table). `supplierId` in the engine equals `supplierName`.
 - **Plan creation:** `POST /api/plans` for the owner (§2.4). `createPlan` in `src/server/plans.ts` is the persistence the AI tool `prepare_po_draft` should call (Ilyas): it runs the deterministic engine, writes nothing unless margin and data pass, and creates one draft per supplier with `sourceDataHash`, snapshot and TTL (`PO_DRAFT_TTL_MS`, default 24 h).
-- **Not built yet:** rate limiting (15 runs per hour), memory/insight persistence, `GET /api/plans/[id]`.
+- **Not built yet:** `GET /api/plans/[id]`. The storage of the limit of 15 AI runs per hour is in §2.16.
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
@@ -147,7 +149,7 @@ Rules other builders rely on:
 - **`applyMovements` in `src/server/stock.ts` is the only code that changes stock.** The latest `balance_after` per item equals `inventory_snapshots.stock_base_unit`.
 - **Outbox:** `business_events` gets `SALE_COMMITTED`, `SALE_VOIDED`, `STOCK_RECEIVED` or `STOCK_ADJUSTED` in the same transaction. The dispatcher of §2.9 reads it.
 - **A sale changes stock, so an open PO draft that uses the same ingredient becomes `STALE`** on approval (PRD §6). Demo scripts should approve before selling, or recalculate.
-- **Demo history:** a new Senja demo starts with two synthetic weeks (one until §2.6) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
+- **Demo history:** a new Senja demo starts with five synthetic weeks (one until §2.6, two until §2.15) of sales and stock movements that ends at the PRD §8 stock. Rows have `is_synthetic = true` and create no outbox events.
 
 Agreed with Azfa, 25 Dec: void and adjustment are OWNER only, receipts are open to STAFF; manual discounts are refused, the promo price comes from an approved plan; low stock is derived (§2.6), no threshold is stored. A receipt with `poRef` is checked against a PO of the same outlet and capped at the ordered quantity.
 
@@ -172,7 +174,7 @@ Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `fea
 
 Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/audit-log-and-demo-reset`).
 
-- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `jobs` and `insights` follow with the dispatcher and Ilyas's insights.
+- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `insights` is described in §2.15; `jobs` is not returned yet.
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is days since the first recorded sale / days in the period, shown as "cakupan pencatatan POS"; it assumes the till is used every day from then on. Insights (AT-23) need closed days that were really observed. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
@@ -244,7 +246,7 @@ Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/ev
 - **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
 - **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
 
-Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; `PROMO_OUTCOME` insights are not written yet, and the recommendations are still computed in the browser.
+Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; the outcome also reaches the agents through §2.15, and the recommendations are still computed in the browser.
 
 ### 2.11. Implemented by Sandy (24 Des 2026): report schedules and the Otomasi page
 
@@ -255,7 +257,7 @@ Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evalua
 - **One report per period (AT-20):** the same figures give the report that already exists. If a sale of a reported period is voided, the dispatcher adds a revision; the list shows the latest one.
 - **Coverage:** `observedDays` of `days`. A period without any recorded day gives no report: `lastResult` is `NO_DATA`.
 - **Missed slots** are caught up, at most the last seven per schedule.
-- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment.
+- **When they run:** `GET /api/cron/dispatch` runs all outlets and adds `reportsCreated` to its answer. `vercel.json` calls it once a day at 00.00 UTC (07.00 WIB), which every Vercel plan allows; Azfa agreed to this as the baseline on 25 Dec. It needs `CRON_SECRET` in the deployment. The same call deletes expired demos (§2.17).
 - **Reading writes nothing:** `GET /api/automations` and `GET /api/reports` only return what is stored. A new demo gets the daily report of its last slot when it is created, because its sales history is older than the visit.
 
 | Route | Body and result |
@@ -317,14 +319,14 @@ For Ilyas: an `ops_finding` of a `STOCK_CRITICAL` job shows up here by itself on
 Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbox`). Code: `src/server/chat-history.ts`, `src/lib/chat-history.ts`, migration `0010_chat_history` (`chat_conversations`, `chat_messages`).
 
 - **What is stored:** the owner's message and the reply with its steps and cards, in the same transaction as the plan and drafts of that turn. A repeated `clientMessageId` stores nothing again.
-- **`GET /api/plans/chat`:** OWNER, staff get 403. `items`: the newest 200 messages over all threads, oldest first, in the same shape as `messages` of the `POST`.
+- **`GET /api/plans/chat`** (extended in §2.21)**:** OWNER, staff get 403. `items`: the newest 200 messages over all threads, oldest first, in the same shape as `messages` of the `POST`.
 - **Isolation:** one thread per agent for each user and outlet. Another owner of the same outlet does not see it, and gets no reply of it by sending the same `clientMessageId`: the id counts per person.
 - **After a lost answer:** the page keeps the id across a reload. If the repeated message turns out to be answered already, the page says so and stops; asking it again as a new message is a separate button. One click is one request.
 - **Figures in old cards** are those of that moment. The status of a draft is read live, and picking a price from an old card is calculated again.
 - **Deletion:** "Reset demo" and the removal of expired demos delete conversations with the outlet.
 - **Not stored:** the browser simulation of a custom business or another preset.
 
-**Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. They do not show up in `GET /api/plans/chat`.
+**Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. Since §2.21 they show up in `GET /api/plans/chat`.
 
 | `StoredMessage` in `chat-service.ts` | Column |
 | --- | --- |
@@ -332,7 +334,148 @@ Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbo
 | `agent` | `agent`, null = the user |
 | `cards`, `resultRefs` | inside `content_json` |
 
-Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` (events, trace, pending action) and the per-hour limit have no table yet. For STAFF, `route` needs a value that Ilyas picks.
+Still open: `createChatStore` is synchronous, so it has to accept promises before it can use a database. `StoredRun` and the per-hour limit are in §2.16. For STAFF, `route` is `STAFF` (agreed 25 Dec).
+
+### 2.15. Implemented by Sandy (25 Des 2026): stored memory and business insights
+
+Status: **In review** on branch `feat/memory-insights` (stacked on `feat/chat-history`). Code: `src/server/memory.ts`, migration `0011_business_insights`. Covers the storage side of AT-22, AT-23 and AT-24.
+
+- **What is stored where:** only calculated insights are new (`business_insights`, the fields of the insight store in §4). Promo outcomes are read from `campaign_evaluations`, shortages from `stock_episodes`, conversations from `chat_messages`. Nothing is kept twice.
+- **`WEEKDAY_WEEKEND_DEMAND`:** calculated by `computeWeekdayWeekendDemand` when the daily report schedule runs, from committed POS sales on closed local days. Only days with at least one recorded sale count, also when that sale was voided (rule of Azfa, PR #9). A day without one may be a closed shop as well as a quiet day, so it is left out and lowers `coverage`, not the average. This is stricter than the coverage of the dashboard (§2.6). Fewer than 28 counted days give `INSUFFICIENT_DATA` with `value: null`. While the daily schedule is off, no new insight is made.
+- **One active row per subject:** a later period or other figures put a new row in its place, and the old one becomes `SUPERSEDED` with its figures unchanged. The same figures add nothing.
+- **Correction:** a void in the period is processed by the dispatcher. It calculates the insight once more in the same transaction and writes the void in `staleBy` of the old row. A reader therefore never meets a `STALE` current insight.
+- **`GET /api/dashboard/analytics`:** adds `insights`, the active row of each subject, whatever period was asked for. OWNER only, staff get 403. Ringkasan shows it as "Pola akhir pekan dan hari kerja".
+
+**For Ilyas:** `loadMemory(db, scope, thread?)` returns `{store, readFixture}`, or null when the outlet is not in that workspace. `store` is the existing `MemoryStore` filled from the database, so its role rules hold and `getContextForTask`, `getRelatedContext` and `buildClosedLoopPromoContext` work on it unchanged. `readFixture` gives the current cost, stock, quotes and policy. Load it for each run or job. What a run writes into the store is **not** saved: evaluations go through `recordEvaluation`, demand and episodes are written by the server. The runner and `/api/chat` do not call it yet; that needs an async `loadScope`.
+
+Changed in `src/lib/ai/memory.ts`, needs Ilyas's review: an outcome may carry `posUnits` and `posCogsIdr`, because till sales keep their own HPP (§2.10), and a closed episode may carry `thresholdAtClose`, because the low-stock line moves with the recent use. All three are optional, existing input stays valid.
+
+Agreed with Azfa's review of PR #19 (27 Dec): at most the last 56 closed days count (`DEMAND_DAYS`), and the pattern covers the whole outlet. A pattern per menu item needs its own sample and comes later. Because the subject is the workspace, `buildClosedLoopPromoContext` in `src/lib/ai/learning.ts` now asks for the insights of the menu item and of the outlet; before, it never found the pattern.
+
+Not covered: the context reader accepts synthetic data only, so for a real outlet `readFixture` is refused with `INVALID_FIXTURE`. `PROMO_OUTCOME` and `STOCK_SHORTAGE_EPISODE` are not returned as `insights` over HTTP; the owner sees them in Evaluasi, Otomasi and Inbox.
+
+### 2.16. Implemented by Sandy (25 Des 2026): reserving an AI run and its quota
+
+Status: **In review** ([PR #20](https://github.com/litelmurpi/techleague-apaya/pull/20)) on branch `feat/agent-runs` (stacked on `feat/memory-insights`). Code: `src/server/agent-runs.ts`, `src/server/rate-limit.ts`, migration `0012_agent_runs`. No route uses it yet, so no public HTTP behaviour changed.
+
+`createRunStore(db)` is the `ChatStore` of `src/lib/ai/chat-service.ts` in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21): `getConversation`, `getRun`, `beginRun`, `finishRun`, with the same scope `{workspaceId, outletId, actorId, actorRole}` and the same results. Pass it as `chatStore`.
+
+- **`beginRun(scope, input)`:** one short transaction under the outlet lock, before any model is called, stores the run, the user's turn and the quota, or nothing. Only `isNew: true` may call a model. A refusal is a value, not an error: `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`, `STALE_ACTION` or `RATE_LIMITED` with `retryAt`. A `clientMessageId` that is empty or too long throws the 400 of §2.2.
+- **Repeat:** the same id and payload gives the existing run and costs no quota. `RUNNING` means answer 409 `RUN_IN_PROGRESS`; any other status means replay `run.events`. The id counts per outlet and user.
+- **Price choice:** `selection` must match plan, version and one of the options of the question that the last turn of the thread ended on. The result then carries `resumePlan`, the plan as `finishRun` stored it, so the choice also works after a restart. A claimed choice, or any newer message, closes the question. Turns count in the order they were reserved, so the late reply of an older run does not take the question over. Whether the price still holds against current costs is for the runtime to calculate.
+- **`finishRun(scope, run, reply, pendingPlan?)`:** stores the status, events, trace, refs, the reply and the open question together, or nothing. Call it before the client gets `run.finished`. It throws when the run already ended or its lease is over, and the first result stays. When it throws on a database error, the run is still `RUNNING` and may be finished again.
+- **`pendingPlan` is for the server only:** a run shows `pendingAction` with the plan id, version and options. `budgetIdr` and `replaces` are optional fields for the rules agreed on PR #10.
+- **Isolation:** a conversation has `source = 'AI'` and `route` `HQ` (owner) or `STAFF`. A conversation or run of another user, role or outlet is `NOT_FOUND` or null, like one that does not exist.
+- **Lost server:** a run still `RUNNING` after its lease of two minutes ends as `FAILED` the next time somebody asks for it, with a reply in the thread and events to replay. It is not run again; the user sends a new message.
+- **Quota:** 15 runs in any 60 minutes, per user. A demo also counts per network address, because "Reset demo" makes a new user: pass `buckets: runBuckets(actor, request)` in the input. Without `buckets` only the user counts. The limit is fixed here, so `limit` and `windowMs` of the caller are not used. The address is kept only as a keyed hash; the table hangs on no outlet, so a reset does not clear it.
+
+Proposed, needs Ilyas: `buckets` in `BeginRunInput`.
+Proposed, needs the team: visitors behind one address (a shared Wi-Fi) share the 15 runs of a demo, as PRD §7 says "per sesi/IP".
+
+Storing the promo plan and PO drafts of a run: §2.19.
+
+### 2.17. Implemented by Sandy (26 Des 2026): cleanup of expired demos
+
+Status: **In review** ([PR #22](https://github.com/litelmurpi/techleague-apaya/pull/22)) on branch `feat/demo-cleanup` (stacked on `feat/agent-runs`). Code: `purgeExpiredDemos` in `src/server/demo.ts`, migration `0013_demo_cleanup_indexes`.
+
+- **When:** `GET /api/cron/dispatch` deletes them after the events and reports of all outlets, and adds `demosDeleted` and `failedDemos` to its answer. The session of a demo ends after 24 hours; its data goes with the next daily run, so at most 48 hours after "Coba Demo".
+- **What:** demo workspaces past `expires_at`, with everything in them, and their users when they belong to no other workspace. A real workspace is never deleted. Quota rows older than an hour go too.
+- **One transaction per demo, oldest first:** a demo that fails is logged and tried again the next day, and does not keep the others. A run that is cut off keeps what it did.
+- **Two new indexes** (`sale_lines.offer_id`, `stock_movements.operation_id`): without them each deletion read these tables in full. This also made "Reset demo" slower with every other demo in the database.
+
+### 2.18. Implemented by Sandy (26 Des 2026): receiving goods of a PO
+
+Status: **In review** ([PR #23](https://github.com/litelmurpi/techleague-apaya/pull/23)) on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/pos`. No migration.
+
+- **`GET /api/inventory/receipts` (new, proposed):** the POs of the outlet that still wait for goods, oldest first: `{poRef, poNumber, orderedAt, lines: [{itemId, name, unit, ordered, received, remaining}]}`. An order leaves the list when every line is complete.
+- **Roles:** OWNER and STAFF, because both may receive goods (§2.3). No price or total for either; `supplierName` is added for OWNER only. `GET /api/purchase-orders` stays OWNER only.
+- **UI:** "Menunggu barang datang" lists the orders. "Catat barang datang" fills in what is left, the user corrects it, and one `POST /api/inventory/receipts` with `poRef` records it. 0 means not arrived. The form for goods without a PO warns when an open order still waits for that item, so a delivery is not counted twice.
+
+Proposed, needs Azfa: staff see the PO number and quantities, but not the supplier.
+
+Not built: closing an order that will never be complete. It stays in the list.
+
+### 2.19. Implemented by Sandy (26 Des 2026): the plan and PO drafts of an AI run
+
+Status: **In review** ([PR #24](https://github.com/litelmurpi/techleague-apaya/pull/24)) on branch `feat/chat-plan-storage` (stacked on `feat/receive-purchase-order`). Code: `src/server/agent-runs.ts`, `storeChatPlan` in `src/server/plans.ts`. No migration, and no public HTTP behaviour changed: `/api/chat` does not use this store yet.
+
+- **`getOpenPlan(actor, offerId)`** of `createRunStore(db)`: the newest plan of a menu the owner can still decide on, as `{planId, version, targetQty, priceIdr}`, or null. Pass it as `getOpenPlan` of the chat handlers in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21). Null for staff.
+- **`finishRun(scope, run, reply, pendingPlan?, plan?)`:** with `plan = {offerId, targetQty, priceIdr, budgetIdr, replaces}` a `COMPLETED` run of an owner also stores the promo plan and one PO draft per supplier, in the transaction that stores the reply and the run. The drafts wait in Persetujuan; nothing is approved.
+- **Calculated again:** margin, stock and totals come from the data of that moment, not from the snapshot the model worked on. A price below margin or an inactive menu is 409 `STALE_ACTION` or `OFFER_INACTIVE`. Over the budget or the spending limit the draft is stored as `BLOCKED`, like any other plan.
+- **Replacing:** `replaces` must be the plan that is open now, or null when none is, otherwise 409 `PLAN_CHANGED`. Only that plan is superseded, with its undecided drafts. The rule-based Chat HQ uses the same function.
+- **After a refusal** nothing is stored, `run` and `reply` are as the caller made them, and the run is still `RUNNING`, so the runtime can store its failure.
+- **What the client sees:** after the commit `run` and `reply` hold what was stored: one `PO_DRAFT` card per supplier with the id, version and total of the row, the figures of the `pricing` and `stock` cards, the plan id of the poster, `resultRefs` and the reply text. Send `run.events` only after `finishRun` returns. A replay and a reload give the same.
+
+Needs Ilyas (asked in the [review of PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21#pullrequestreview-6513964887)): pass `plan` for a completed promo run.
+Not built: the poster is kept in the card only, there is no `promo_artifacts` row for it.
+
+### 2.20. Implemented by Sandy (26 Des 2026): `/api/chat` on the session and the database
+
+Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/pull/25)) on branch `feat/chat-api-session` (stacked on `feat/chat-plan-storage`, with [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21) at `14cb880` merged in). Code: `src/server/ai-chat.ts`. No migration.
+
+- **Routes:** `POST /api/chat`, `GET /api/chat/runs/{id}` and `GET /api/chat/conversations/{id}/messages` now use the session cookie, the run store (§2.16, §2.19), `loadMemory` (§2.15), the quota per user and address, and `getOpenPlan`. A finished promo run is a plan with drafts in Persetujuan.
+- **No state in the process:** each request gets its own handlers, so a restart or a second server changes nothing. The last three messages of the user in the thread come from the database.
+- **Off:** without a configured model for the role, or for an outlet that is not a demo, `POST` answers 503 `AI_UNAVAILABLE` before a run is reserved, so it costs no quota. The rule-based `/api/plans/chat` is unchanged and still serves the Chat HQ page.
+- **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
+- **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
+- **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
+
+Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+
+Open, for Ilyas:
+- The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
+
+The Chat HQ page uses it since §2.21.
+
+### 2.21. Implemented by Sandy (26 Des 2026): the Chat HQ page on `/api/chat`
+
+Status: **In review** ([PR #26](https://github.com/litelmurpi/techleague-apaya/pull/26)) on branch `feat/chat-page-ai` (stacked on §2.20, with Wasima's `feat/frontend-integration` at `02e29f9` merged in). Code: `src/server/ai-history.ts`, `src/lib/ai-chat-view.ts`, `src/lib/chat-client.ts`, `chat-workspace.tsx`. No migration.
+
+- **Which chat answers:** the server decides. `GET /api/plans/chat` now also returns `ai: boolean`: true when the session is a demo and the models of the role are configured. Then a message goes to `POST /api/chat`, otherwise to the rules as before. There is no `NEXT_PUBLIC_CHAT_API` flag.
+- **When the AI does not answer** (a failed run, or the hourly limit), nothing is stored and the owner can press "Jawab tanpa AI", which sends the same message to the rules. Such replies are labelled "Berbasis aturan, tanpa AI". A 503 `AI_UNAVAILABLE` goes to the rules at once.
+- **`GET /api/plans/chat`:** OWNER and STAFF, each only their own threads in that role. `items` holds the rule-based and the AI turns, oldest first, as `ChatMessage`; AI turns carry `ai: {conversationId, runId}`. STAFF only have AI turns. Before, STAFF got 403. This replaces the thread ids in `sessionStorage`, so a reload or another device shows the same conversation.
+- **Price question:** an open one has `question: {conversationId, planId, version}` on its card, for the `SELECT_PRICE` action. An answered one has `closed: true`.
+- **Threads:** a new conversation belongs to the agent of `target` (`HQ`, `FINANCE`, `OPS`, `CREATIVE`), to `HQ` for several agents, and to `STAFF` for staff.
+- **Results of a specialist** (sales, stock, recipe, tasks, forecast and so on) are shown as rows, because the runtime writes no sentence about them.
+- **STAFF without the AI:** the sidebar has "Asisten Staf" for staff. The rules only plan promos, so without configured models the page says that the assistant is off and points to POS and Tugas.
+- **Lost connection:** the page follows the run with `GET /api/chat/runs/{id}` until it ends.
+
+Changed in Ilyas's files, needs Ilyas's review: when a price passes but another plan of that menu is open, the run now ends with a `SELECT_PRICE` question for that one price and `replaces` in the pending plan (`runtime.ts`), and the reply says so. A plan held by the budget, a missing supplier or an unknown stock now names the reason (`chat-service.ts`).
+
+Changed from Wasima's branch, needs Wasima's review: the stream parser, card mapping and error texts are kept; `use-server-chat.ts` and `server-cards.tsx` are gone, because history and PO drafts come from the server.
+
+- **Live steps** (review of Azfa, 27 Dec): `agent.started` goes out when the model of an agent is asked, `tool.started` and `tool.completed` around each tool, all while the run is going on. Cards, text, `run.updated` and `run.finished` still wait for the commit. The page shows them as they arrive. A replay gives the same events in the same order.
+- **Two runs in one thread:** the price question belongs to the turn that was sent last, on the page as in the run store (§2.16). The card of an older run that is answered later has `closed: true`.
+
+For this, `src/lib/ai/progress.ts` is new, and `runtime.ts`, `finance.ts`, `read-only.ts` and `chat-service.ts` report to it. Needs Ilyas's review.
+
+### 2.22. Implemented by Sandy (27 Des 2026): Kedai Kopi Pagi and moving between the example businesses
+
+Status: **In review** ([PR #28](https://github.com/litelmurpi/techleague-apaya/pull/28)) on branch `feat/kedai-kopi-pagi` (stacked on §2.21). Code: `src/db/presets.ts`, `src/server/demo-history.ts`, `src/server/demo.ts`, `src/lib/demo-reset.ts`, `src/lib/session-role.ts`. No migration.
+
+- **Preset `kedai-kopi-pagi`** is preset B of PRD §8 (AT-15): own menu (7 items), recipes, stock, suppliers and five synthetic weeks of sales, with weekdays as the busy days. All data is fictional. 40 Americano Regular at Rp18.000: HPP Rp4.630, margin 74,28%, 420 g of beans short, one draft of Rp160.000. The retail preset stays as regression (AT-15R).
+- **`POST /api/demo/preset`** `{presetKey}`: returns the `Session` and a new cookie. The first visit creates that demo for the same two users; later visits find it again, so the business the visitor leaves keeps its plans, sales and orders. 400 for an unknown preset, 401 without a session, 403 outside a demo. Two clicks at once make one demo. Each demo has its own 24 hours.
+- **Reset** replaces only the business on screen.
+- **Pages** follow the session: switching in the sidebar calls the route first and then reloads the page data, and a reload shows the business of the session. Before, the switcher changed the browser only, so POS, Persetujuan and Audit Log kept showing the old shop.
+- **Quantity in the rule-based chat:** the number right before a menu name now counts as the quantity ("40 Americano Regular"), also without "paket" or "cup".
+- **One menu per plan** (review of Azfa, 27 Dec): a message that names several menus or several quantities ("Siapkan 10 Latte dan 20 Kopi Susu") gets a question and stores nothing, in the rule-based chat, in automations and in the AI chat (`runtime.ts`, reason `ONE_MENU_PER_PLAN`; needs Ilyas's review). The quantity always belongs to the menu that is planned. AI validation for #28: HQ must match the parsed menu, quantity and price before delegating to Finance. Missing or conflicting inputs and ambiguous amounts return AWAITING_INPUT with a clarification, without a draft. The parser accepts “untuk 60 orang” as a quantity and “39.000 per porsi” as a unit price.
+
+A business the visitor makes is in §2.23.
+
+### 2.23. Implemented by Sandy (27 Des 2026): "Buat usaha sendiri" on the server
+
+Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/pull/29)) on branch `feat/own-business` (stacked on §2.22). Code: `src/server/demo.ts`, `src/server/business-data.ts` (`readNewBusiness`), `src/lib/session-role.ts`, `src/lib/demo-reset.ts`, `src/lib/workspace-store.tsx`. No migration: it is a demo workspace with `preset_key = 'custom'`. Before, this business existed only in the browser and was lost on a reload.
+
+- **`POST /api/demo/business`** `{name, businessType, marginMinPct, spendingLimitIdr}`: all required, only `spendingLimitIdr` may be null (no limit); same rules as `/api/policy`, name 3 to 60 characters. Returns the `Session` and a new cookie, as OWNER. 400 `INVALID_INPUT` with `fieldErrors`, 403 for STAFF and outside a demo, 409 `BUSINESS_EXISTS` when the visitor has one.
+- **With a demo session** the same two users own it, so the example shops stay. **Without a session** it starts one.
+- **It starts empty:** no menu, stock, suppliers, sales or synthetic history. The owner fills it with the routes of Data Usaha (§2.8). POS, Chat HQ, `/api/chat`, Persetujuan, Evaluasi, Otomasi, reports, tasks and the audit log then work on it like on every other outlet.
+- **One per visitor, for 24 hours** like every demo. **Reset** on it deletes it and returns to the visitor's Kedai Kopi Senja (a new one if there is none), after which a new business can be made. Reset on another shop leaves it alone.
+- **`GET /api/session`** gains `ownBusiness: {id, name, businessType} | null`, also while the visitor looks at another shop. The browser builds the list in the sidebar from it, so a reload keeps the business. `POST /api/demo/preset` accepts `custom` to return to it; 404 when there is none.
+- **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
+
+One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
@@ -347,6 +490,14 @@ Still open: `createChatStore` is synchronous, so it has to accept promises befor
 }
 ```
 Owner P0 HQ (target default HQ); Staff server enforces staff mode regardless of client, reject owner-only targeting; P1 `PERSONAL` exactly one specialist, `MULTI_MENTION` distinct 2–3. Thread isolation is the provisional default, subject to team review. Continuation from pricing card uses structured action `{type:"SELECT_PRICE",planId,version,priceIdr}` instead of free text authority; server revalidates plan, state and current costs. Include conversation ID+clientMessageId and idempotency; user message <=500 chars. Provider chosen at server role config, not request.
+
+**Local snapshot evidence (PR #18 preparation).** The async adapter saves the server-only pending plan with the awaiting run. On SELECT_PRICE, the adapter checks actor/conversation, current plan version and offered price while reserving the turn. A stale or already claimed selection returns 409. The runtime re-reads outlet context before continuing. Retrying a finished turn with the same clientMessageId replays stored SSE. Neon plan/run persistence and atomic plan/draft finalization are pending.
+
+**Run reservation (PR #20 contract, local mock).** `beginRun` returns the run and whether it is new. The reservation and quota check happen together before model execution. `clientMessageId` is unique per outlet and user. Retrying the same payload, including a first message without `conversationId`, returns the original run without another quota charge. Reusing that ID with a different payload or conversation returns `409 IDEMPOTENCY_CONFLICT`. `getRun` is actor-, role-, and outlet-scoped. A run still `RUNNING` after two minutes is finalized as `FAILED` with replayable events. The database adapter and shared plan/draft transaction remain pending.
+
+**Chat memory loading (PR #19 contract, local mock).** After reserving a new run, the chat handler calls the async loader with its authenticated workspace and outlet plus the resolved conversation and actor. The loader returns `{store, readFixture}` and that run uses the snapshot for both current outlet facts and scoped knowledge. Stored run replay bypasses memory lookup. The Senja mock verifies refreshed stock and that a second conversation does not inherit the first conversation's chat history. The database implementation, persisted conversation recall, and support for actual outlet data remain to be integrated.
+
+**PR #21 review follow-up (local mock).** Price resume revalidates the selected offer and margin using current outlet data. A normal POS stock change alone does not invalidate the choice. Unavailable offers or prices that no longer meet margin return `409 STALE_ACTION`. A changed open-plan reference returns `409 PLAN_CHANGED`. The server-only pending plan can carry the owner’s explicit `budgetIdr` and the versioned `replaces` reference supplied by the trusted repository. A transient Ops failure keeps the price question open for a new turn. The adapter passes trusted `runBuckets` values to reservation and checks all buckets together. The SSE handler prepares result events for `finishRun`, then sends them only once persistence succeeds. A failed final write gets a failure reply and no result cards on replay. Atomic persistence of business plan/PO data and deployment IP attribution remain integration work.
 
 Response proposal streaming SSE typed event envelopes (same structured DTOs can be adapted to AI SDK stream), field common `{type,runId,seq,createdAt}`; negotiate transport/AI SDK framing with Wasima. Before start regular HTTP error; after start error event+terminal status. Sequence monotonic per run, stable traceId per actual tool step. Example:
 ```text

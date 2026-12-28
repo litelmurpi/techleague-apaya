@@ -9,8 +9,11 @@ import {
 } from "./schema";
 import type { Executor } from "./types";
 
-export const PRESET_KEYS = ["kedai-kopi-senja", "toko-ritel-karya-lokal"] as const;
+export const PRESET_KEYS = ["kedai-kopi-senja", "kedai-kopi-pagi", "toko-ritel-karya-lokal"] as const;
 export type PresetKey = (typeof PRESET_KEYS)[number];
+
+/** `workspaces.preset_key` of a business the visitor made. Not a preset: it starts empty. */
+export const OWN_BUSINESS = "custom";
 
 export function isPresetKey(value: unknown): value is PresetKey {
   return typeof value === "string" && (PRESET_KEYS as readonly string[]).includes(value);
@@ -48,7 +51,7 @@ type Preset = {
 };
 
 // Synthetic fixtures from PRD §8. Paket Wisuda HPP = 300 ml x 24 + 3.800 + 1.500 = Rp12.500.
-const PRESETS: Record<PresetKey, Preset> = {
+export const PRESETS: Record<PresetKey, Preset> = {
   "kedai-kopi-senja": {
     workspaceName: "Kedai Kopi Senja (Demo)",
     outletName: "Kedai Kopi Senja",
@@ -167,6 +170,40 @@ const PRESETS: Record<PresetKey, Preset> = {
           { item: "Cup & Kemasan Paket", qty: "1" },
         ],
       },
+    ],
+  },
+  // PRD §8 preset B (AT-15): Americano Regular HPP = 18 g x 160 + 150 ml x 1 + 100 g x 1 + 1.500 = Rp4.630, beans short on purpose.
+  "kedai-kopi-pagi": {
+    workspaceName: "Kedai Kopi Pagi (Demo)",
+    outletName: "Kedai Kopi Pagi",
+    businessType: "FNB",
+    spendingLimitIdr: 300_000,
+    items: [
+      { name: "Biji Kopi", kind: "RAW_MATERIAL", unit: "g", cost: "160.0000", stock: "300" },
+      { name: "Air Mineral", kind: "RAW_MATERIAL", unit: "ml", cost: "1.0000", stock: "30000" },
+      { name: "Es Batu", kind: "RAW_MATERIAL", unit: "g", cost: "1.0000", stock: "12000", perishable: true },
+      { name: "Cup & Kemasan", kind: "PACKAGING", unit: "pcs", cost: "1500.0000", stock: "150" },
+      { name: "Susu UHT", kind: "RAW_MATERIAL", unit: "ml", cost: "18.0000", stock: "9000", perishable: true },
+      { name: "Gula Aren Cair", kind: "RAW_MATERIAL", unit: "ml", cost: "30.0000", stock: "2500" },
+      { name: "Bubuk Cokelat", kind: "RAW_MATERIAL", unit: "g", cost: "140.0000", stock: "900" },
+      { name: "Croissant", kind: "SKU_PRODUCT", unit: "pcs", cost: "7000.0000", stock: "24", perishable: true },
+      { name: "Kantong Roti", kind: "PACKAGING", unit: "pcs", cost: "400.0000", stock: "120" },
+    ],
+    quotes: [
+      { item: "Biji Kopi", supplier: "Grosir Biji Nusa", pack: "1000", label: "Kantong 1kg", price: 160_000, moq: 1, lead: 1 },
+      { item: "Croissant", supplier: "Dapur Roti Fajar", pack: "12", label: "Boks 12 pcs", price: 84_000, moq: 1, lead: 1 },
+      { item: "Susu UHT", supplier: "Grosir Biji Nusa", pack: "12000", label: "Karton 12L", price: 210_000, moq: 1, lead: 2 },
+      { item: "Susu UHT", supplier: "Susu Lembah", pack: "1000", label: "Kotak 1L", price: 18_000, moq: 6, lead: 1 },
+      { item: "Cup & Kemasan", supplier: "Kemas Pagi", pack: "50", label: "Slop 50 pcs", price: 75_000, moq: 2, lead: 2 },
+    ],
+    offers: [
+      { name: "Americano Regular", isBundle: false, price: 20_000, components: [{ item: "Biji Kopi", qty: "18" }, { item: "Air Mineral", qty: "150" }, { item: "Es Batu", qty: "100" }, { item: "Cup & Kemasan", qty: "1" }] },
+      { name: "Americano Large", isBundle: false, price: 24_000, components: [{ item: "Biji Kopi", qty: "24" }, { item: "Air Mineral", qty: "200" }, { item: "Es Batu", qty: "130" }, { item: "Cup & Kemasan", qty: "1" }] },
+      { name: "Kopi Susu Aren", isBundle: false, price: 22_000, components: [{ item: "Biji Kopi", qty: "18" }, { item: "Susu UHT", qty: "120" }, { item: "Gula Aren Cair", qty: "20" }, { item: "Es Batu", qty: "100" }, { item: "Cup & Kemasan", qty: "1" }] },
+      { name: "Cappuccino", isBundle: false, price: 24_000, components: [{ item: "Biji Kopi", qty: "18" }, { item: "Susu UHT", qty: "150" }, { item: "Cup & Kemasan", qty: "1" }] },
+      { name: "Cokelat Susu", isBundle: false, price: 22_000, components: [{ item: "Bubuk Cokelat", qty: "25" }, { item: "Susu UHT", qty: "180" }, { item: "Es Batu", qty: "100" }, { item: "Cup & Kemasan", qty: "1" }] },
+      { name: "Croissant Mentega", isBundle: false, price: 18_000, components: [{ item: "Croissant", qty: "1" }, { item: "Kantong Roti", qty: "1" }] },
+      { name: "Paket Sarapan", isBundle: true, price: 32_000, components: [{ item: "Biji Kopi", qty: "18" }, { item: "Air Mineral", qty: "150" }, { item: "Es Batu", qty: "100" }, { item: "Cup & Kemasan", qty: "1" }, { item: "Croissant", qty: "1" }, { item: "Kantong Roti", qty: "1" }] },
     ],
   },
   "toko-ritel-karya-lokal": {

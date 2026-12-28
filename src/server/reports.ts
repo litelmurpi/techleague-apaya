@@ -9,6 +9,7 @@ import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { enqueueJob, policyVersionRef } from "./job-store";
 import { addDays, daysBetween, instantOf, localDate } from "./local-time";
+import { refreshDemandInsight } from "./memory";
 import type { ActorScope } from "./session";
 import { isUuid } from "./validate";
 
@@ -116,6 +117,10 @@ async function runDue(tx: Tx, outlet: Outlet, now: Date): Promise<number> {
     for (const slot of slots.slice(-MAX_CATCH_UP)) {
       saved = await saveReport(tx, outlet, jobType, closedPeriodOn(jobType, localDate(slot, outlet.timezone)), "SCHEDULE", now);
       if (saved?.created) created++;
+    }
+    if (jobType === "DAILY_REPORT") {
+      const day = closedPeriodOn(jobType, localDate(slots[slots.length - 1], outlet.timezone));
+      await refreshDemandInsight(tx, outlet, day.start, { id: `DAILY_REPORT:${day.start}`, now });
     }
     await tx
       .update(automations)
