@@ -13,7 +13,9 @@
     "db:seed": "tsx src/db/seed.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.128",
     "@ai-sdk/google": "^4.0.139",
+    "@ai-sdk/openai": "^4.0.144",
     "@neondatabase/serverless": "^1.2.2",
     "ai": "^7.1.5",
     "drizzle-orm": "^0.45.4",

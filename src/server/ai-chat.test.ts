@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq, isNotNull } from "drizzle-orm";
@@ -102,6 +105,37 @@ function expectSchema(data: unknown, path: keyof typeof openapi.paths) {
 }
 
 describe("POST /api/chat on the session and data of the server", () => {
+  it("routes Kie mock calls through HQ, Finance and Ops and stores one draft on replay", async () => {
+    const owner = await demo();
+    const input = { offerId: await offerId(owner, "Paket Wisuda"), targetQty: 50, priceIdr: 22_000 };
+    const resolve = createModelResolver({
+      KIE_API_KEY: "test-only", KIE_BUDGET_FILE: join(mkdtempSync(join(tmpdir(), "kie-chat-")), "budget.json"),
+      AI_HQ_MODEL: "kie:gpt-6-2-sol", AI_FINANCE_MODEL: "kie:deepseek-v4-1-flash", AI_OPS_MODEL: "kie:gpt-5-6-luna",
+    });
+    const reply = (name: string, model: string) => Response.json({
+      id: "response-1", model, created_at: 1, status: "completed",
+      output: [{ type: "function_call", id: "fc-1", name, call_id: "call-1", arguments: JSON.stringify(input) }],
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(reply("delegate_finance", "gpt-6-2-sol"))
+      .mockResolvedValueOnce(reply("evaluate_margin", "deepseek-v4-1-flash"))
+      .mockResolvedValueOnce(reply("check_stock", "gpt-5-6-luna"))
+      .mockRejectedValue(new Error("Unexpected request"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const body = { clientMessageId: "kie-promo", message: "Promo 50 Paket Wisuda harga Rp22.000" };
+      const result = await send(resolve, owner, body);
+      expect(result.status).toBe("COMPLETED");
+      expect((await send(resolve, owner, body)).events).toEqual(result.events);
+      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model))
+        .toEqual(["gpt-6-2-sol", "deepseek-v4-1-flash", "gpt-5-6-luna"]);
+      expect(await listDrafts(db, owner.actor)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("answers for a business the visitor made, first without a menu and then with one", async () => {
     const own = await createOwnBusiness(db, null, { name: "Kopi Teras", businessType: "FNB", marginMinPct: 35, spendingLimitIdr: null });
     const models = mockModels(promo("no-such-menu", 18_000));
