@@ -131,8 +131,8 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     const run = (await (await h.getRun(get(owner), second[0].runId)).json()).data;
     expect(run).toMatchObject({ status: "COMPLETED", pendingAction: null, events: second });
     const thread = (await (await h.getConversationMessages(get(owner), conversationId)).json()).data;
-    expect(thread.messages.map((m: { status: string }) => m.status)).toEqual(["COMPLETED", "AWAITING_INPUT", "COMPLETED", "COMPLETED"]);
-    expect(thread.messages[3].cards.map((c: { kind: string }) => c.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
+    expect(thread.items.map((m: { status: string }) => m.status)).toEqual(["COMPLETED", "AWAITING_INPUT", "COMPLETED", "COMPLETED"]);
+    expect(thread.items[3].cards.map((c: { kind: string }) => c.kind)).toEqual(["pricing", "stock", "PO_DRAFT", "PROMO_POSTER"]);
     expect((await h.getRun(get(staff), second[0].runId)).status).toBe(404);
 
     // AT-14: a revised price for the same plan outdates the Rp22.000 poster in one step.

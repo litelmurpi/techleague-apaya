@@ -1,16 +1,18 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { poDrafts, promoPlans } from "@/db/schema";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { poDrafts, promoArtifacts, promoPlans } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import {
   buildSourceSnapshot,
   calculateOfferHpp,
   calculateStockAndPoDrafts,
   evaluateMargin,
+  formatRupiah,
   hashSnapshot,
   type MarginResult,
   type StockPlan,
 } from "@/lib/umkm-engine";
-import { effectivePolicy } from "@/lib/workspace-model";
+import { effectivePolicy, type OpenPlan } from "@/lib/workspace-model";
+import { writeAudit } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { loadOutletData } from "./outlet-data";
 import type { ActorScope } from "./session";
@@ -25,6 +27,9 @@ export function draftTtlMs(): number {
   const raw = Number(process.env.PO_DRAFT_TTL_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_DRAFT_TTL_MS;
 }
+
+/** Who a plan is stored for. */
+export type PlanActor = Pick<ActorScope, "userId" | "outletId" | "role">;
 
 export type PlanInput = {
   offerId: string;
@@ -47,10 +52,13 @@ export type PlanOutcome =
       planId: string;
       version: number;
       planStatus: "READY" | "DRAFT";
+      offerName: string;
       hppIdr: number;
       margin: MarginResult;
       stock: StockPlan;
+      /** One per entry of `stock.drafts`, in that order. */
       draftIds: string[];
+      expiresAt: Date;
     };
 
 const HPP_REASON: Record<string, string> = {
@@ -72,7 +80,7 @@ export function validatePlanInput(input: Pick<PlanInput, "targetQty" | "priceIdr
  * PO draft per supplier. Every check runs before the first write, so a rejected outcome leaves no trace.
  * This is the persistence the AI tools (`prepare_po_draft`) call; the model itself never writes rows.
  */
-export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInput, now: Date): Promise<PlanOutcome> {
+export async function createPlan(ex: Executor, actor: PlanActor, input: PlanInput, now: Date): Promise<PlanOutcome> {
   if (actor.role !== "OWNER") throw forbidden();
   validatePlanInput(input);
 
@@ -149,11 +157,11 @@ export async function createPlan(ex: Executor, actor: ActorScope, input: PlanInp
     draftIds.push(row.id);
   }
 
-  return { status: "CREATED", planId: plan.id, version, planStatus, hppIdr: hpp.hppIdr, margin, stock, draftIds };
+  return { status: "CREATED", planId: plan.id, version, planStatus, offerName: offer.name, hppIdr: hpp.hppIdr, margin, stock, draftIds, expiresAt };
 }
 
 /** Closes plans that a newer version replaces, with every draft the owner has not decided on yet. */
-export async function supersedePlans(ex: Executor, actor: ActorScope, planIds: string[], now: Date): Promise<void> {
+export async function supersedePlans(ex: Executor, actor: PlanActor, planIds: string[], now: Date): Promise<void> {
   if (planIds.length === 0) return;
   await ex
     .update(poDrafts)
@@ -161,6 +169,61 @@ export async function supersedePlans(ex: Executor, actor: ActorScope, planIds: s
     .where(and(inArray(poDrafts.promoPlanId, planIds), inArray(poDrafts.status, [...OPEN_STATUSES])));
   await ex.update(promoPlans).set({ status: "SUPERSEDED" }).where(inArray(promoPlans.id, planIds));
 }
+
+/** The newest plan of a menu that the owner can still decide on, or null. */
+export async function findOpenPlan(ex: Executor, outletId: string, offerId: string): Promise<OpenPlan | null> {
+  const plans = await plansOf(ex, outletId, offerId);
+  const open = plans.find((p) => !["EXECUTED", "COMPLETED", "SUPERSEDED", "REJECTED"].includes(p.status));
+  return open ? { planId: open.id, version: open.version, targetQty: open.targetQty, priceIdr: open.proposedPriceIdr } : null;
+}
+
+const plansOf = (ex: Executor, outletId: string, offerId: string) =>
+  ex
+    .select()
+    .from(promoPlans)
+    .where(and(eq(promoPlans.outletId, outletId), eq(promoPlans.offerId, offerId)))
+    .orderBy(desc(promoPlans.createdAt), desc(promoPlans.version));
+
+export type ChatPlan = Pick<PlanInput, "offerId" | "targetQty" | "priceIdr" | "budgetIdr"> & {
+  /** The open plan the owner chose to replace; empty when there was none. */
+  replaces?: Pick<OpenPlan, "planId" | "version"> | null;
+};
+
+/**
+ * Stores a plan of a chat as the next version of its menu, and closes only the plan the owner chose to replace
+ * (rule of Azfa, PR #10): when another one is open by now it is 409 PLAN_CHANGED and nothing is stored.
+ * Needs the outlet lock. An outcome other than CREATED has written nothing.
+ */
+export async function storeChatPlan(ex: Executor, actor: PlanActor, { replaces, ...input }: ChatPlan, source: string, now: Date): Promise<PlanOutcome> {
+  const open = await findOpenPlan(ex, actor.outletId, input.offerId);
+  if (open?.planId !== replaces?.planId || open?.version !== replaces?.version) throw planChanged();
+  const [latest] = await plansOf(ex, actor.outletId, input.offerId);
+  const created = await createPlan(ex, actor, { ...input, supersedes: latest && { planId: latest.id, version: latest.version } }, now);
+  if (created.status !== "CREATED") return created;
+
+  if (replaces) {
+    await supersedePlans(ex, actor, [replaces.planId], now);
+    await ex.update(promoArtifacts).set({ status: "OUTDATED" }).where(and(eq(promoArtifacts.promoPlanId, replaces.planId), eq(promoArtifacts.status, "CURRENT")));
+  }
+  await writeAudit(ex, {
+    actor,
+    action: "PLAN_CREATED",
+    entityType: "promo_plan",
+    entityId: created.planId,
+    payload: {
+      source,
+      targetQty: input.targetQty,
+      price: formatRupiah(input.priceIdr),
+      newVersion: created.version,
+      drafts: created.draftIds.length,
+      total: formatRupiah(created.stock.totalIdr),
+    },
+  });
+  return created;
+}
+
+export const planChanged = () =>
+  new ApiError(409, "PLAN_CHANGED", "Rencana paket ini sudah berubah sejak kartu ini dibuat, jadi tidak ada yang diganti. Kirim ulang tujuan promonya untuk memakai rencana terbaru.");
 
 /** Recomputes a plan's status from its drafts: executed together, rejected together, or still in progress. */
 export async function syncPlanStatus(ex: Executor, planId: string): Promise<void> {

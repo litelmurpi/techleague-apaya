@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sum } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sum } from "drizzle-orm";
 import {
   businessEvents,
   inventoryItems,
@@ -306,30 +306,53 @@ async function recordOperationIn(tx: Tx, actor: ActorScope, input: Operation, no
   return { operationId: operation.id, movementIds, stock: await currentStock(), replayed: false };
 }
 
-/** A delivery against a PO may arrive in parts, but never add up to more than was ordered. */
-async function assertWithinOrder(tx: Tx, actor: ActorScope, poId: string, deltas: ReadonlyMap<string, number>): Promise<void> {
-  const [order] = await tx
-    .select({ itemsJson: poDrafts.itemsJson })
+type OrderLine = { itemId: string; name: string; unit: BaseUnit; ordered: number; received: number; remaining: number };
+export type OpenOrder = { poRef: string; poNumber: string; orderedAt: string; lines: OrderLine[]; supplierName?: string };
+
+/** Purchase orders of the outlet, oldest first, with what has arrived of each line so far. */
+async function readOrders(ex: Executor, outletId: string, poId?: string): Promise<Required<OpenOrder>[]> {
+  const orders = await ex
+    .select({ po: purchaseOrders, itemsJson: poDrafts.itemsJson, supplierName: poDrafts.supplierName })
     .from(purchaseOrders)
     .innerJoin(poDrafts, eq(poDrafts.id, purchaseOrders.draftId))
-    .where(and(eq(purchaseOrders.id, poId), eq(purchaseOrders.outletId, actor.outletId)));
-  if (!order) throw notFound("PO");
-  const ordered = (order.itemsJson as { items: { itemId: string; itemName: string; buyQty: number }[] }).items;
-
-  const received = await tx
-    .select({ itemId: stockMovements.inventoryItemId, qty: sum(stockMovements.deltaBaseUnit) })
+    .where(and(eq(purchaseOrders.outletId, outletId), poId ? eq(purchaseOrders.id, poId) : undefined))
+    .orderBy(asc(purchaseOrders.createdAt), asc(purchaseOrders.poNumber));
+  if (orders.length === 0) return [];
+  const arrived = await ex
+    .select({ poId: stockOperations.purchaseOrderId, itemId: stockMovements.inventoryItemId, qty: sum(stockMovements.deltaBaseUnit) })
     .from(stockMovements)
     .innerJoin(stockOperations, eq(stockOperations.id, stockMovements.operationId))
-    .where(eq(stockOperations.purchaseOrderId, poId))
-    .groupBy(stockMovements.inventoryItemId);
+    .where(and(eq(stockOperations.outletId, outletId), poId ? eq(stockOperations.purchaseOrderId, poId) : isNotNull(stockOperations.purchaseOrderId)))
+    .groupBy(stockOperations.purchaseOrderId, stockMovements.inventoryItemId);
+  return orders.map(({ po, itemsJson, supplierName }) => ({
+    poRef: po.id,
+    poNumber: po.poNumber,
+    orderedAt: po.createdAt.toISOString(),
+    supplierName,
+    lines: (itemsJson as { items: { itemId: string; itemName: string; baseUnit: BaseUnit; buyQty: number }[] }).items.map((line) => {
+      const received = Number(arrived.find((a) => a.poId === po.id && a.itemId === line.itemId)?.qty ?? 0);
+      return { itemId: line.itemId, name: line.itemName, unit: line.baseUnit, ordered: line.buyQty, received, remaining: round4(line.buyQty - received) };
+    }),
+  }));
+}
 
+/** Orders that still wait for goods. Both roles receive goods, so quantities only; the supplier is for the OWNER. */
+export async function listOpenOrders(db: Database, actor: ActorScope): Promise<{ items: OpenOrder[]; nextCursor: null }> {
+  const open = (await readOrders(db, actor.outletId)).filter((order) => order.lines.some((line) => line.remaining > 0));
+  const items = open.map(({ supplierName, ...order }) => (actor.role === "OWNER" ? { ...order, supplierName } : order));
+  return { items, nextCursor: null };
+}
+
+/** A delivery against a PO may arrive in parts, but never add up to more than was ordered. */
+async function assertWithinOrder(tx: Tx, actor: ActorScope, poId: string, deltas: ReadonlyMap<string, number>): Promise<void> {
+  const [order] = await readOrders(tx, actor.outletId, poId);
+  if (!order) throw notFound("PO");
   for (const [itemId, qty] of deltas) {
-    const line = ordered.find((o) => o.itemId === itemId);
+    const line = order.lines.find((l) => l.itemId === itemId);
     if (!line) throw new ApiError(422, "NOT_IN_ORDER", "Ada bahan yang tidak termasuk dalam PO ini.");
-    const remaining = round4(line.buyQty - Number(received.find((r) => r.itemId === itemId)?.qty ?? 0));
-    if (qty > remaining) {
-      throw new ApiError(409, "OVER_RECEIPT", `Penerimaan ${line.itemName} melebihi sisa pesanan.`, {
-        details: { itemId, ordered: line.buyQty, remaining },
+    if (qty > line.remaining) {
+      throw new ApiError(409, "OVER_RECEIPT", `Penerimaan ${line.name} melebihi sisa pesanan.`, {
+        details: { itemId, ordered: line.ordered, remaining: line.remaining },
       });
     }
   }

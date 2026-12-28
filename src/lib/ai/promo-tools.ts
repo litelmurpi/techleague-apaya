@@ -82,13 +82,14 @@ type ArtifactState = { poDrafts: PoDraftRecord[]; posters: PosterRecord[]; evalu
 type ArtifactSnapshot = Omit<ArtifactState, "tasks"> & { tasks: (Omit<StaffTask, "version"> & { version?: number })[] };
 
 // ponytail: in-memory JSON state, persisted via serialize(); move to Postgres rows when the DB layer lands.
-export function createPromoArtifactStore(initialSnapshot?: string | ArtifactSnapshot) {
+/** `disabledTools`: tools the agents are not offered, because nothing persists what they would write into this store. */
+export function createPromoArtifactStore(initialSnapshot?: string | ArtifactSnapshot, disabledTools: readonly string[] = []) {
   const raw = typeof initialSnapshot === "string" ? JSON.parse(initialSnapshot) as ArtifactSnapshot : initialSnapshot;
   const snapshot = raw ? clone(raw) : { poDrafts: [], posters: [], evaluations: [], tasks: [] };
   const state: ArtifactState = { ...snapshot, tasks: snapshot.tasks.map(task => ({ ...task, version: task.version ?? 1 })) };
   const inScope = (scope: { workspaceId: string; outletId: string }) => (r: { workspaceId: string; outletId: string }) =>
     r.workspaceId === scope.workspaceId && r.outletId === scope.outletId;
-  return { state, inScope, serialize: () => JSON.stringify(state) };
+  return { state, disabledTools, inScope, serialize: () => JSON.stringify(state) };
 }
 export type PromoArtifactStore = ReturnType<typeof createPromoArtifactStore>;
 

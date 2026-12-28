@@ -1,26 +1,25 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
 import { eq } from "drizzle-orm";
-import { isPresetKey } from "@/db/presets";
+import { OWN_BUSINESS, isPresetKey, type PresetKey } from "@/db/presets";
 import { getDb } from "@/db";
 import { outlets, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
-import { createItem, createOffer, createQuote, getPolicy, listQuotes, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
-import { createDemoSession, resetDemo, switchDemoRole, type IssuedSession } from "./demo";
+import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
+import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
-import { listChat } from "./chat-history";
 import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
-import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
+import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
 import { completeTask, createTask, listTasks } from "./tasks";
 
 type Ctx = { id: string };
@@ -28,6 +27,11 @@ type RouteHandler = (request: Request, ctx?: Ctx) => Promise<Response>;
 
 /** List envelope from docs/api. Lists are short enough to return whole, so there is no next page yet. */
 const page = <T,>(items: T[]) => ({ items, nextCursor: null });
+
+function requirePreset(value: unknown): PresetKey {
+  if (isPresetKey(value)) return value;
+  throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
+}
 
 /** Public shape of "who am I". STAFF never receives margin or spending policy. */
 async function describeSession(db: Database, actor: ActorScope) {
@@ -41,6 +45,8 @@ async function describeSession(db: Database, actor: ActorScope) {
     actor: { userId: actor.userId, role: actor.role, workspaceId: actor.workspaceId, outletId: actor.outletId },
     isDemo: actor.isDemo,
     workspace: { name: row.workspace.name, presetKey: row.workspace.presetKey, expiresAt: row.workspace.expiresAt?.toISOString() ?? null },
+    /** The business this visitor made, also while they look at another one. */
+    ownBusiness: await findOwnBusiness(db, actor),
     outlet: {
       id: row.outlet.id,
       name: row.outlet.name,
@@ -103,14 +109,29 @@ export function createHandlers(
 
     demoCreate: route({ write: true }, async ({ request, db, rid }) => {
       const body = await readJson(request);
-      const presetKey = body.presetKey ?? "kedai-kopi-senja";
-      if (!isPresetKey(presetKey)) {
-        throw new ApiError(400, "INVALID_INPUT", "Preset tidak dikenal.", { fieldErrors: { presetKey: "Pilih preset yang tersedia." } });
-      }
-      return withDemo(db, await createDemoSession(db, presetKey), rid);
+      return withDemo(db, await createDemoSession(db, requirePreset(body.presetKey ?? "kedai-kopi-senja")), rid);
     }),
 
-    demoReset: authed({ write: true }, async ({ db, rid, actor }) => withDemo(db, await resetDemo(db, actor), rid)),
+    demoPreset: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const { presetKey } = await readJson(request);
+      const { created, ...issued } = await switchDemoPreset(db, actor, presetKey === OWN_BUSINESS ? presetKey : requirePreset(presetKey));
+      return (created ? withDemo : withSession)(db, issued, rid);
+    }),
+
+    /** Also without a session: the visitor then starts with their own business. */
+    demoBusiness: route({ write: true }, async ({ request, db, rid }) => {
+      const input = readNewBusiness(await readJson(request));
+      const actor = await resolveActor(db, request).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      });
+      return withSession(db, await createOwnBusiness(db, actor, input), rid);
+    }),
+
+    demoReset: authed({ write: true }, async ({ db, rid, actor }) => {
+      const { created, ...issued } = await resetDemo(db, actor);
+      return (created ? withDemo : withSession)(db, issued, rid);
+    }),
 
     demoRole: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { role } = await readJson(request);
@@ -138,8 +159,6 @@ export function createHandlers(
     }),
 
     plansList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listPlans(db, actor)), rid)),
-
-    hqChatHistory: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listChat(db, actor)), rid)),
 
     hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { clientMessageId, route, message, action } = await readJson(request);
@@ -250,6 +269,8 @@ export function createHandlers(
       );
     }),
 
+    openOrders: authed({ write: false }, async ({ db, rid, actor }) => ok(await listOpenOrders(db, actor), rid)),
+
     stockReceive: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const body = await readJson(request);
       const { items, reason, poRef } = body;
@@ -292,7 +313,8 @@ export function createHandlers(
       assertScheduler(request);
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
-      return ok({ ...events, ...schedules, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+      const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
+      return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
 
     automationsList: authed({ write: false }, async ({ db, rid, actor }) => {

@@ -16,7 +16,7 @@ beforeAll(async () => {
   db = await createPgliteDb();
 });
 
-/** Thursday 24 Dec 2026, 10.00 WIB. The synthetic history therefore covers 10 to 23 December. */
+/** Thursday 24 Dec 2026, 10.00 WIB. The synthetic history therefore covers 19 November to 23 December. */
 const NOW = new Date("2026-12-24T03:00:00.000Z");
 const HOUR = 3_600_000;
 
@@ -125,14 +125,14 @@ describe("sales analytics", () => {
 
   it("keeps unknown apart from zero: days before the first record are null and there is no comparison", async () => {
     const s = await scenario();
-    const a = await s.analytics("2026-11-25", "2026-12-24");
-    expect(a.series).toHaveLength(30);
-    expect(a.series[14]).toEqual({ at: "2026-12-09", sales: null, previous: null });
+    const a = await s.analytics("2026-11-04", "2026-12-08");
+    expect(a.series).toHaveLength(35);
+    expect(a.series[14]).toEqual({ at: "2026-11-18", sales: null, previous: null });
     expect(a.series[15].sales!.units).toBeGreaterThan(0);
-    expect(a.series[29]).toEqual({ at: "2026-12-24", sales: { units: 0, revenueIdr: 0, cogsIdr: 0, grossProfitIdr: 0 }, previous: null });
-    expect(a.actual).toMatchObject({ observedDays: 15, coverage: 0.5 });
+    expect((await s.analytics("2026-12-24", "2026-12-24")).actual).toMatchObject({ units: 0, observedDays: 1 }); // a quiet day is zero
+    expect(a.actual).toMatchObject({ observedDays: 20, coverage: 20 / 35 });
     expect(a.previous).toBeNull();
-    expect((await s.analytics("2026-12-16", "2026-12-23")).previous).toBeNull(); // 8 to 15 Dec is only partly recorded
+    expect((await s.analytics("2026-12-04", "2026-12-23")).previous).toBeNull(); // 14 Nov to 3 Dec is only partly recorded
 
     const fresh = (await createDemoSession(db, "toko-ritel-karya-lokal", NOW)).actor; // starts without any sales
     const empty = await getSalesAnalytics(db, fresh, {}, NOW);

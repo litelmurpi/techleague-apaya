@@ -1,9 +1,10 @@
 "use client";
 
 // Chat HQ: a full-screen agent workspace (rail, thread list, thread pane). Threads are the routing targets.
-// Replies come from the server (POST /api/plans/chat), which stores a viable plan as PO drafts, so the draft
-// cards here are the ones in Persetujuan. It keeps the conversation too, so a reload shows it again. A usaha without a server session of its own falls back to the
-// browser simulation (runHq / runPlanFromChat).
+// Replies come from the server: from the AI agents (POST /api/chat) when it has models, else from the rules
+// (POST /api/plans/chat). Both store a viable plan as PO drafts, so the draft cards here are the ones in Persetujuan.
+// The server keeps the conversation too, so a reload shows it again. A usaha without a server session of its own falls
+// back to the browser simulation (runHq / runPlanFromChat).
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -14,10 +15,12 @@ import {
   Check,
   CircleAlert,
   ClipboardCheck,
+  ClipboardList,
   FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
   Lock,
+  ListChecks,
   Megaphone,
   MessagesSquare,
   Minus,
@@ -26,6 +29,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShoppingBasket,
   ShieldAlert,
   ShieldCheck,
   Square,
@@ -44,30 +48,33 @@ import {
   type Card,
   type ChatMessage,
   type OpenPlan,
+  type PriceQuestion,
   type PromoPlan,
   type Route,
   type Workspace,
 } from "@/lib/workspace-model";
 import { ApiFailure, api } from "@/lib/api";
-import { loadChatHistory } from "@/lib/chat-history";
+import { errorText, followRun, type LiveRun } from "@/lib/ai-chat-view";
+import { sendChat, type ChatRequest } from "@/lib/chat-client";
+import { loadChatHistory, readChatHistory } from "@/lib/chat-history";
 import { closeWrite, isRefusal, openWrite } from "@/lib/pending-writes";
 import { loadServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { currentSession, startDemoSession } from "@/lib/session-role";
 import { actions, getState, activeWorkspace } from "@/lib/workspace-store";
-import { onDemoReset, resetDemoSession } from "@/lib/demo-reset";
+import { onDemoReset, resetDemoSession, resetText } from "@/lib/demo-reset";
 import { PoDraftCard } from "./po-draft-card";
 import { PosterSvg } from "./poster";
 import { messageOf } from "./server-data";
 import { NoticeBar } from "./shell";
 import { ThemeToggle } from "./theme-toggle";
 import { Btn, Meter, StatusBadge, cx, numCls, tdCls, thCls, useWorkspace } from "./ui";
-import { AGENT_NAME, STEP_STATUS, THREADS, dayStamp, draftsForCard, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ChatView, type ThreadDef } from "./hq-chat-model";
+import { AGENT_NAME, STAFF_THREADS, STEP_STATUS, THREADS, dayStamp, draftsForCard, searchThreads, stepLabel, stepSummary, threadMessages, threadNeedsAction, type ChatView, type ThreadDef } from "./hq-chat-model";
 import "./hq-chat.css";
 
 const STEP_MS = 420;
-const AGENT_ICON: Record<AgentKey, typeof Workflow> = { HQ: Workflow, FINANCE: Calculator, OPS: Package, CREATIVE: Paintbrush };
+const AGENT_ICON: Record<AgentKey | "STAFF", typeof Workflow> = { STAFF: ListChecks, HQ: Workflow, FINANCE: Calculator, OPS: Package, CREATIVE: Paintbrush };
 
-function Avatar({ agent, size = 36 }: { agent: AgentKey; size?: number }) {
+function Avatar({ agent, size = 36 }: { agent: AgentKey | "STAFF"; size?: number }) {
   const Icon = AGENT_ICON[agent];
   return (
     <span className="hqc-av" data-agent={agent} style={{ width: size, height: size }} aria-hidden="true">
@@ -76,11 +83,14 @@ function Avatar({ agent, size = 36 }: { agent: AgentKey; size?: number }) {
   );
 }
 
-/** A reply being revealed step by step; it reaches the chat when it finishes. `commit` is null while the server
+/** A reply being revealed step by step; it reaches the chat when it finishes. The AI reports its steps itself (`live`),
+ *  so its reply is not revealed again. `commit` is null while the server
  *  still computes it. Only a simulated run can be stopped: the server may already have stored its drafts. */
-type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: (() => void) | null; restore: string | null; onServer?: true };
-/** One turn for the server, and the same turn as a pure transition for the simulation. */
-type Turn = { route: Route; userText: string; body: Record<string, unknown>; compute: Compute; restore: string | null };
+type Run = { route: Route; userText: string; at: number; preview: ChatMessage[]; shown: number; commit: (() => void) | null; restore: string | null; onServer?: true; live?: LiveRun };
+/** One turn for the rules on the server (`body`), for the AI (`ai`), and as a pure transition for the simulation. */
+type Turn = { route: Route; userText: string; body: Record<string, unknown>; ai?: ChatRequest; compute: Compute; restore: string | null };
+/** A turn the AI did not answer. `text` says why when nothing of it is in the conversation. */
+type Unanswered = { turn: Turn; text: string | null };
 /** A run stopped before it finished: shown locally, never written to the workspace. */
 type Stopped = { id: string; route: Route; userText: string; at: number; steps: ChatMessage["steps"]; shown: number };
 
@@ -95,6 +105,11 @@ function usePrefersReducedMotion() {
   }, []);
   return reduced;
 }
+
+const STAFF_PROMPTS = [
+  { id: "tasks", label: "Tugas saya", prompt: "Tugas apa yang belum selesai?" },
+  { id: "promo", label: "Promo aktif", prompt: "Promo apa yang aktif hari ini?" },
+];
 
 type Compute = (w: Workspace, role: "OWNER" | "STAFF", now: number) => Workspace;
 
@@ -117,7 +132,12 @@ export function ChatWorkspace() {
   const { ws, role } = useWorkspace();
   const reduced = usePrefersReducedMotion();
   const uid = useId();
-  const [route, setRoute] = useState<Route>("HQ");
+  const [picked, setRoute] = useState<Route>("HQ");
+  /** Whether the server answers with the AI. It tells with every history it sends. */
+  const [aiOn, setAiOn] = useState(false);
+  const staff = role === "STAFF";
+  const threads = staff ? STAFF_THREADS : THREADS;
+  const route = staff ? "HQ" : picked;
   const [pane, setPane] = useState<"list" | "thread">("thread");
   const [query, setQuery] = useState("");
   const [onlyAction, setOnlyAction] = useState(false);
@@ -138,25 +158,30 @@ export function ChatWorkspace() {
   const [waiting, setWaiting] = useState<Turn | null>(null);
   /** A turn that turned out to be answered already, above. Only the owner decides to ask it again. */
   const [repeated, setRepeated] = useState<Turn | null>(null);
+  const [unanswered, setUnanswered] = useState<Unanswered | null>(null);
   /** The server turn in flight, and its reply once it arrived but is still being revealed. */
   const active = useRef(0);
   const unsaved = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   const [history, setHistory] = useState<"loading" | "ready" | "failed">("loading");
 
-  const thread = THREADS.find((t) => t.route === route)!;
+  const thread = threads.find((t) => t.route === route)!;
   const text = texts[route] ?? "";
   const setText = (v: string) => setTexts((m) => ({ ...m, [route]: v }));
   const running = !!run;
-  const busy = running || history === "loading"; // a turn sent before the history arrived could show twice
+  /** The rules only plan promos, which is up to the owner, so staff have nobody to ask without the AI. */
+  const staffOff = staff && !aiOn && history === "ready";
+  const busy = running || staffOff || history === "loading"; // a turn sent before the history arrived could show twice
   const runningHere = run?.route === route;
-  const steps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
+  const replySteps = run?.preview.find((m) => m.role === "agent")?.steps ?? [];
+  const steps = run?.live ? [...run.live.ended, ...run.live.now.map(({ agent, tool }) => ({ agent, tool, status: "ok" as const, summary: "", ms: 0 }))] : replySteps;
+  const shownSteps = run?.live ? run.live.ended.length : (run?.shown ?? 0);
 
   // Reveal the run's steps, then commit it to the store (reduced motion: at once).
   useEffect(() => {
     if (!run?.commit) return;
     const { commit } = run;
-    const done = run.shown > steps.length;
+    const done = !!run.live || run.shown > steps.length;
     const t = window.setTimeout(
       () => {
         if (done || reduced) {
@@ -182,8 +207,15 @@ export function ChatWorkspace() {
   const readHistory = useCallback(
     () =>
       loadChatHistory().then(
-        () => setHistory("ready"),
-        (e: unknown) => setHistory(e instanceof ApiFailure && e.status === 401 ? "ready" : "failed"), // signed out: nothing is stored yet
+        (ai) => {
+          setAiOn(ai);
+          setHistory("ready");
+          return ai;
+        },
+        (e: unknown) => {
+          setHistory(e instanceof ApiFailure && e.status === 401 ? "ready" : "failed"); // signed out: nothing is stored yet
+          return false;
+        },
       ),
     [],
   );
@@ -196,23 +228,24 @@ export function ChatWorkspace() {
     return onDemoReset(() => void reloadHistory());
   }, [readHistory, reloadHistory, role]);
 
-  async function start(turn: Turn) {
+  async function start(turn: Turn, answerBy: "AI" | "RULES" = aiOn && turn.ai ? "AI" : "RULES") {
     if (busy) return;
     const next = waitForServer(turn);
     const { at } = next;
     active.current = at;
     setWaiting(null);
     setRepeated(null);
-    setAnnounce(`${AGENT_NAME[THREADS.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
+    setUnanswered(null);
+    setAnnounce(`${AGENT_NAME[threads.find((t) => t.route === turn.route)!.agent]} sedang bekerja.`);
     const simulate = () => setRun(prepareRun(turn.route, turn.userText, turn.compute, turn.restore));
     const { presetKey } = ws;
-    if (presetKey === "custom") return simulate();
 
     setRun(next);
     actions.dismissNotice(); // an error from the previous try no longer applies
     try {
       const session = await currentSession();
       if (session.workspace.presetKey !== presetKey) return active.current === at ? simulate() : undefined;
+      if (answerBy === "AI" && (await askAi(turn, at, presetKey, session))) return;
       // The same message sent again after a lost answer, also after a reload, returns the first reply instead of a second plan.
       const clientMessageId = await openWrite("/api/plans/chat", turn.body);
       const reply = await api<{ messages: ChatMessage[]; plan: PromoPlan | null }>("/api/plans/chat", { body: { ...turn.body, clientMessageId } }).catch((e: unknown) => {
@@ -249,29 +282,91 @@ export function ChatWorkspace() {
     }
   }
 
+  /** One turn for the AI. False when the server has no models after all: the rules then answer the same message. */
+  async function askAi(turn: Turn, at: number, presetKey: string, session: Awaited<ReturnType<typeof currentSession>>): Promise<boolean> {
+    const isCurrent = () => mounted.current && active.current === at;
+    const clientMessageId = await openWrite("/api/chat", turn.ai);
+    let sent: Awaited<ReturnType<typeof sendChat>>;
+    try {
+      sent = await sendChat({ ...turn.ai!, clientMessageId }, (event) => {
+        if (!isCurrent()) return;
+        if (event.type === "agent.started") setAnnounce(`${AGENT_NAME[event.agent]} sedang bekerja.`);
+        setRun((r) => (r ? { ...r, live: followRun(r.live ?? { ended: [], now: [] }, event) } : r));
+      });
+    } catch (e) {
+      if (!(e instanceof ApiFailure) || e.status === 401) throw e;
+      if (isRefusal(e) && e.code !== "RUN_IN_PROGRESS") closeWrite(clientMessageId);
+      if (e.code === "AI_UNAVAILABLE") {
+        closeWrite(clientMessageId);
+        setAiOn(false);
+        return false;
+      }
+      if (!isCurrent()) return true;
+      setRun(null);
+      if (e.code === "STALE_ACTION" || e.code === "PLAN_CHANGED") {
+        actions.notifyError(errorText(e));
+        void reloadHistory(); // the card that was clicked no longer asks
+      } else if (e.code === "RATE_LIMITED") {
+        setUnanswered({ turn, text: errorText(e) });
+      } else {
+        actions.notifyError(errorText(e));
+        if (turn.restore) setTexts((m) => (m[turn.route] ? m : { ...m, [turn.route]: turn.restore! }));
+      }
+      return true;
+    }
+    closeWrite(clientMessageId);
+    // The reply is stored by now. The drafts first: the cards in it point to them.
+    if (session.actor.role === "OWNER") await loadServerDrafts(session).catch(() => undefined);
+    const history = await readChatHistory().catch(() => null);
+    if (active.current !== at) return true; // the demo was reset meanwhile
+    const isReply = (m: ChatMessage) => m.ai?.runId === sent.runId && m.role === "agent";
+    const commit = () => {
+      unsaved.current = null;
+      if (history) actions.mergeServerChat(presetKey, history.items);
+      if (sent.status === "FAILED" && mounted.current) setUnanswered({ turn, text: null });
+    };
+    if (!mounted.current) commit();
+    else if (!history) {
+      setRun(null);
+      setHistory("failed");
+    } else if (ws.chat.some(isReply)) {
+      setRun(null);
+      setRepeated(turn);
+      setAnnounce("Pesan ini sudah dijawab sebelumnya. Tidak ada rencana baru.");
+    } else {
+      unsaved.current = commit;
+      setRun((r) => (r ? { ...r, preview: [...r.preview, ...history.items.filter(isReply)], commit } : r));
+    }
+    return true;
+  }
+
   async function startDemo(turn: Turn) {
     try {
       await startDemoSession({ presetKey: ws.presetKey });
     } catch (e) {
       return actions.notifyError(messageOf(e));
     }
-    await reloadHistory(); // drops what an expired demo left here
-    await start(turn);
+    const ai = await reloadHistory(); // drops what an expired demo left here
+    await start(turn, ai && turn.ai ? "AI" : "RULES");
   }
 
   function send(raw: string) {
     const p = raw.trim();
     if (!p || p.length > 500 || busy) return;
-    void start({ route, userText: p, body: { route, message: p }, compute: (w, rl, now) => runHq(w, p, route, { role: rl, now }), restore: raw });
+    // The AI goes on with the thread of this agent.
+    const conversationId = threadMessages(ws, route).findLast((m) => m.ai)?.ai?.conversationId ?? null;
+    const target = role === "STAFF" ? {} : { target: route === "HQ" || route === "ALL" ? { mode: "HQ" as const } : { mode: "PERSONAL" as const, agents: [route] as [typeof route] } };
+    void start({ route, userText: p, body: { route, message: p }, ai: { conversationId, message: p, ...target }, compute: (w, rl, now) => runHq(w, p, route, { role: rl, now }), restore: raw });
     setText("");
   }
 
-  function choosePrice({ offerName, replaces, ...plan }: PriceChoice) {
+  function choosePrice({ offerName, replaces, question, ...plan }: PriceChoice) {
     if (busy) return;
     const userText = priceChoiceText(plan.priceIdr, plan.targetQty, offerName, replaces);
     // The server replaces only the plan this card showed, and refuses when another one is open by now.
     const body = { action: { type: "SELECT_PRICE", ...plan, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
-    void start({ route: "HQ", userText, body, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
+    const ai = question && { conversationId: question.conversationId, action: { type: "SELECT_PRICE" as const, planId: question.planId, version: question.version, priceIdr: plan.priceIdr } };
+    void start({ route: "HQ", userText, body, ai, compute: (w, rl, now) => runPlanFromChat(w, plan, userText, { role: rl, now }), restore: null });
   }
 
   function stop(e: React.MouseEvent) {
@@ -308,7 +403,7 @@ export function ChatWorkspace() {
   ].sort((a, b) => itemAt(a) - itemAt(b));
   if (runningHere) items.push({ kind: "run" });
 
-  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${repeated ? 1 : 0}`;
+  const lastKey = `${route}:${ws.chat.length}:${stopped.length}:${run?.shown ?? -1}:${run?.live ? steps.length + shownSteps : 0}:${repeated ? 1 : 0}:${unanswered ? 1 : 0}`;
   const lastRoute = useRef(route);
   const lastHistory = useRef(history);
   useLayoutEffect(() => {
@@ -320,10 +415,13 @@ export function ChatWorkspace() {
     el.scrollTo({ top: el.scrollHeight, behavior: jump ? "auto" : "smooth" });
   }, [lastKey, route, reduced, pane, history]);
 
-  const visible = searchThreads(view, query, onlyAction);
-  const actionCount = THREADS.filter((t) => threadNeedsAction(view, t.route)).length;
+  const visible = searchThreads(view, query, onlyAction, threads);
+  const actionCount = threads.filter((t) => threadNeedsAction(view, t.route)).length;
   const pending = useOpenDrafts();
-  const chips = quickPrompts(ws);
+  const chips = staff ? STAFF_PROMPTS : quickPrompts(ws);
+  const lastItem = items.at(-1);
+  /** Asked before the page was opened again, and the server still works on it. */
+  const isPending = !running && lastItem?.kind === "msg" && lastItem.m.role === "user" && !!lastItem.m.ai;
 
   function listKeys(e: KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -363,18 +461,18 @@ export function ChatWorkspace() {
   return (
     <div className="hqc d-app" data-pane={pane}>
       <nav className="hqc-rail" aria-label="Navigasi Chat HQ">
-        <Link href="/dashboard" className="hqc-rail-btn">
-          <LayoutDashboard size={19} aria-hidden="true" />
-          <span>Ringkasan</span>
+        <Link href={staff ? "/dashboard/pos" : "/dashboard"} className="hqc-rail-btn">
+          {staff ? <ShoppingBasket size={19} aria-hidden="true" /> : <LayoutDashboard size={19} aria-hidden="true" />}
+          <span>{staff ? "POS" : "Ringkasan"}</span>
         </Link>
         <button type="button" className="hqc-rail-btn" aria-current="page" onClick={() => setPane("list")}>
           <MessagesSquare size={19} aria-hidden="true" />
           <span>Chat</span>
         </button>
-        <Link href="/dashboard/approvals" className="hqc-rail-btn">
-          <ClipboardCheck size={19} aria-hidden="true" />
-          <span>Antrean</span>
-          {pending ? (
+        <Link href={staff ? "/dashboard/tasks" : "/dashboard/approvals"} className="hqc-rail-btn">
+          {staff ? <ClipboardList size={19} aria-hidden="true" /> : <ClipboardCheck size={19} aria-hidden="true" />}
+          <span>{staff ? "Tugas" : "Antrean"}</span>
+          {!staff && pending ? (
             <b className="hqc-badge" aria-label={`${pending} draf perlu tindakan`}>
               {pending}
             </b>
@@ -451,8 +549,8 @@ export function ChatWorkspace() {
             <b>{thread.title}</b>
             <span className="hqc-role">{thread.role}</span>
           </p>
-          <span className="hqc-tag">Data contoh</span>
-          {server.known && !server.linked && (server.signedIn || ws.presetKey === "custom") ? (
+          <span className="hqc-tag">{ws.presetKey === "custom" ? "Sesi demo" : "Data contoh"}</span>
+          {server.known && !server.linked && server.signedIn ? (
             <span className="hqc-tag" title="Sesi server milik usaha lain, jadi draf dari sini tidak masuk Persetujuan.">
               Simulasi browser
             </span>
@@ -480,8 +578,10 @@ export function ChatWorkspace() {
           ) : items.length === 0 && waiting?.route !== route ? (
             <div className="hqc-empty">
               <Avatar agent={thread.agent} size={44} />
-              <p className="hqc-empty-title">{route === "HQ" ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
-              {chips.length ? (
+              <p className="hqc-empty-title">{staffOff ? "Asisten Staf belum aktif" : route === "HQ" && !staff ? `Rencana promo apa untuk ${ws.name}?` : `Tanya ${thread.title} tentang ${ws.name}`}</p>
+              {staffOff ? (
+                <p className="hqc-time">{server.linked ? "Asisten ini butuh model AI. Stok bahan ada di POS, dan pekerjaanmu ada di Tugas." : "Mulai sesi demo dulu di halaman POS."}</p>
+              ) : chips.length ? (
                 <div className="hqc-suggest" role="group" aria-label="Contoh permintaan">
                   {chips.map((c) => (
                     <button key={c.id} type="button" className="hqc-chip" disabled={busy} onClick={() => send(c.prompt)}>
@@ -507,7 +607,7 @@ export function ChatWorkspace() {
                     it.m.role === "user" ? (
                       <OwnerBubble text={it.m.text} />
                     ) : (
-                      <AgentReply m={it.m} open={openSteps} toggle={toggleStep} onChoose={choosePrice} disabled={busy} />
+                      <AgentReply m={it.m} byRules={aiOn && !it.m.ai && !!it.m.onServer} open={openSteps} toggle={toggleStep} onChoose={choosePrice} disabled={busy} />
                     )
                   ) : it.kind === "stopped" ? (
                     <>
@@ -523,7 +623,7 @@ export function ChatWorkspace() {
                         <OwnerBubble key={m.id} text={m.text} live />
                       ))}
                       <div className="hqc-msg is-agent is-live">
-                        {steps.length ? <Steps id="run" steps={steps} shown={run!.shown} running open={openSteps} toggle={toggleStep} /> : null}
+                        {steps.length ? <Steps id="run" steps={steps} shown={shownSteps} running open={openSteps} toggle={toggleStep} /> : null}
                         <p className="hqc-typing" aria-hidden="true">
                           <i />
                           <i />
@@ -544,6 +644,34 @@ export function ChatWorkspace() {
                 <Btn variant="primary" className="self-start" onClick={() => startDemo(waiting)}>
                   Mulai sesi demo
                 </Btn>
+              </div>
+            </>
+          ) : null}
+          {isPending ? (
+            <div className="hqc-msg is-agent" role="status">
+              <p className="hqc-bubble">Permintaan ini masih diproses di server.</p>
+              <Btn className="self-start" onClick={() => void reloadHistory()}>
+                Muat jawaban
+              </Btn>
+            </div>
+          ) : null}
+          {unanswered?.turn.route === route && !running ? (
+            <>
+              {unanswered.text ? <OwnerBubble text={unanswered.turn.userText} /> : null}
+              <div className="hqc-msg is-agent" role="status">
+                <p className="hqc-bubble">
+                  {unanswered.text ?? "Agen AI gagal menjawab dan tidak ada yang disimpan."}
+                  {role === "OWNER" ? " Pesan ini bisa dijawab dengan perhitungan berbasis aturan, tanpa AI." : ""}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {role === "OWNER" ? (
+                    <Btn variant="primary" onClick={() => start(unanswered.turn, "RULES")}>
+                      Jawab tanpa AI
+                    </Btn>
+                  ) : null}
+                  {/* A price choice is spent once the AI took it. */}
+                  {unanswered.text || !("action" in unanswered.turn.ai!) ? <Btn onClick={() => start(unanswered.turn)}>Coba AI lagi</Btn> : null}
+                </div>
               </div>
             </>
           ) : null}
@@ -573,7 +701,8 @@ export function ChatWorkspace() {
             rows={1}
             value={text}
             maxLength={500}
-            placeholder={`Kirim pesan ke ${thread.title}`}
+            disabled={staffOff}
+            placeholder={staffOff ? "Asisten Staf belum aktif" : `Kirim pesan ke ${thread.title}`}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
           />
@@ -589,7 +718,15 @@ export function ChatWorkspace() {
           )}
         </form>
         <p className="hqc-foot">
-          <b>Demo berbasis aturan.</b> Balasan dihitung dari data usaha dan aturan tetap, belum memakai model AI.
+          {aiOn && server.linked ? (
+            <>
+              <b>Dijawab agen AI.</b> Angka dihitung dari data usaha dengan aturan tetap.{role === "OWNER" ? " PO tetap menunggu persetujuanmu." : ""}
+            </>
+          ) : staff ? null : (
+            <>
+              <b>Demo berbasis aturan.</b> Balasan dihitung dari data usaha dan aturan tetap, belum memakai model AI.
+            </>
+          )}
         </p>
       </section>
 
@@ -603,7 +740,7 @@ export function ChatWorkspace() {
             <RotateCcw className="size-4" aria-hidden="true" />
             Reset sesi demo
           </h2>
-          <p className="text-[14px] text-[var(--d-mute)]">Percakapan, rencana dan poster kembali ke data awal. Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server juga diganti outlet contoh baru.</p>
+          <p className="text-[14px] text-[var(--d-mute)]">{resetText(ws)}</p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
               Batal
@@ -617,6 +754,7 @@ export function ChatWorkspace() {
                 unsaved.current = null;
                 setWaiting(null);
                 setRepeated(null);
+                setUnanswered(null);
                 setRun(null);
                 setStopped([]);
                 setTexts({});
@@ -663,14 +801,15 @@ function OwnerBubble({ text, live = false }: { text: string; live?: boolean }) {
   );
 }
 
-type PriceChoice = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan | null };
+type PriceChoice = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan | null; question?: PriceQuestion };
 
-function AgentReply({ m, open, toggle, onChoose, disabled }: { m: ChatMessage; open: Set<string>; toggle: (k: string) => void; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
+function AgentReply({ m, byRules, open, toggle, onChoose, disabled }: { m: ChatMessage; byRules: boolean; open: Set<string>; toggle: (k: string) => void; onChoose: (choice: PriceChoice) => void; disabled: boolean }) {
   const steps = m.steps ?? [];
   return (
     <div className="hqc-msg is-agent">
       {steps.length ? <Steps id={m.id} steps={steps} shown={steps.length} open={open} toggle={toggle} /> : null}
       <p className={cx("hqc-bubble", m.status === "FAILED" && "is-failed")}>{m.text}</p>
+      {byRules ? <p className="text-[12px] text-[var(--d-mute)]">Berbasis aturan, tanpa AI</p> : null}
       {m.cards?.map((c, i) => (
         <CardView key={i} card={c} onChoose={onChoose} disabled={disabled} />
       ))}
@@ -801,7 +940,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
                   key={o.priceIdr}
                   type="button"
                   disabled={!card.actionable || needsNewPrompt || disabled}
-                  onClick={() => onChoose({ offerId: card.offerId, offerName: card.offerName, targetQty: card.targetQty, priceIdr: o.priceIdr, budgetIdr: card.budgetIdr ?? null, replaces: card.replaces ?? null })}
+                  onClick={() => onChoose({ offerId: card.offerId, offerName: card.offerName, targetQty: card.targetQty, priceIdr: o.priceIdr, budgetIdr: card.budgetIdr ?? null, replaces: card.replaces ?? null, question: card.question })}
                   className="flex flex-col items-start rounded-[10px] border border-[var(--d-line-strong)] px-3 py-2.5 text-left transition-colors hover:border-[var(--d-ink)] hover:bg-[var(--d-soft)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[var(--d-line-strong)] disabled:hover:bg-transparent"
                 >
                   <span className="text-[17px] font-semibold tabular-nums">{formatRupiah(o.priceIdr)}</span>
@@ -809,7 +948,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
                 </button>
               ))}
             </div>
-            {!card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
+            {card.closed ? <p className="text-[12.5px] text-[var(--d-mute)]">Pertanyaan ini sudah lewat. Kirim tujuan baru untuk menghitung ulang.</p> : !card.actionable ? <p className="text-[12.5px] text-[var(--d-mute)]">Pilih rute HQ Orchestrator untuk menghitung ulang dengan harga baru.</p> : null}
             {card.replaces ? <p className="text-[12.5px] text-[var(--d-mute)]">Harga yang dipilih menggantikan rencana v{card.replaces.version} ({card.replaces.targetQty} paket, {formatRupiah(card.replaces.priceIdr)}) yang masih terbuka.</p> : null}
             {needsNewPrompt ? <p className="text-[12.5px] text-[var(--d-mute)]">Kirim ulang tujuan promo untuk memuat batas belanjanya.</p> : null}
           </div>
@@ -817,7 +956,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
       );
     }
     case "replace": {
-      const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces } = card;
+      const { offerId, offerName, targetQty, priceIdr, budgetIdr, replaces, question } = card;
       return (
         <CardShell icon={RotateCcw} title={`Ganti rencana ${offerName}?`} tone="warn">
           <dl className="grid grid-cols-2 gap-px bg-[var(--d-line)]">
@@ -825,7 +964,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
             <Stat k="Rencana baru" v={`${targetQty} × ${formatRupiah(priceIdr)}`} />
           </dl>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-            <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces })} disabled={disabled}>
+            <Btn onClick={() => onChoose({ offerId, offerName, targetQty, priceIdr, budgetIdr, replaces, question })} disabled={disabled}>
               Gantikan rencana v{replaces.version}
             </Btn>
             {/* A plan the stock already covers has no draft to decide on. */}
@@ -842,8 +981,8 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
       return (
         <CardShell icon={Check} title={`HPP & margin · ${card.offerName}`}>
           <div className="d-scroll overflow-x-auto">
-            <table className="w-full min-w-[420px] border-collapse">
-              <thead className="bg-[var(--d-canvas)]">
+            <table className={cx("w-full border-collapse", card.hppLines.length > 0 && "min-w-[420px]")}>
+              <thead className={cx("bg-[var(--d-canvas)]", card.hppLines.length === 0 && "sr-only")}>
                 <tr>
                   <th className={thCls}>Komponen</th>
                   <th className={cx(thCls, "text-right")}>Takaran</th>
@@ -880,7 +1019,7 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
       );
     case "stock":
       return (
-        <CardShell icon={TrendingUp} title={`Stok & supplier · ${card.targetQty} paket`}>
+        <CardShell icon={TrendingUp} title={card.targetQty ? `Stok & supplier · ${card.targetQty} paket` : "Stok & supplier"}>
           <div className="d-scroll overflow-x-auto">
             <table className="w-full min-w-[460px] border-collapse">
               <thead className="bg-[var(--d-canvas)]">
@@ -944,6 +1083,22 @@ function CardView({ card, onChoose, disabled }: { card: Card; onChoose: (choice:
               </table>
             </div>
           ) : null}
+        </CardShell>
+      );
+    case "facts":
+      return (
+        <CardShell icon={ListChecks} title={card.title}>
+          {card.rows.length ? (
+            <dl className="flex flex-col gap-1.5 px-4 py-3 text-[14px]">
+              {card.rows.map((r, i) => (
+                <div key={i} className="flex flex-wrap justify-between gap-x-4">
+                  <dt>{r.label}</dt>
+                  <dd className="tabular-nums text-[var(--d-mute)]">{r.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {card.note ? <div className={cx("px-4 py-2.5 text-[13px] text-[var(--d-mute)]", card.rows.length > 0 && "border-t border-[var(--d-line)]")}>{card.note}</div> : null}
         </CardShell>
       );
     case "poster": {

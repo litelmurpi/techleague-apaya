@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { ClipboardCheck, FilePlus, History } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
@@ -72,7 +73,11 @@ function Queue({ data, refresh }: { data: NonNullable<ApprovalData>; refresh: ()
             Buat rencana
           </Btn>
         </div>
-        {creating ? (
+        {creating && !data.offers.length ? (
+          <Panel>
+            <Empty icon={ClipboardCheck} title="Belum ada menu untuk dihitung." action={<Link href="/dashboard/data" className="text-[14px] font-medium underline underline-offset-2">Isi menu di Data Usaha</Link>} />
+          </Panel>
+        ) : creating ? (
           <PlanForm
             offers={data.offers}
             onCreated={async (message) => {

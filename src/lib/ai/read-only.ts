@@ -4,6 +4,7 @@ import { marginInputSchema, proposePricingInputSchema, parseScopedFixture, type 
 import { forecastHorizonSchema, projectForecastIngredientNeed, type ForecastArtifact, type ForecastRequest } from "./forecast";
 import type { MemoryStore, TrustedScope } from "./memory";
 import type { AgentRole, ResolvedAgentModel } from "./models";
+import { noProgress, type Progress } from "./progress";
 import {
   createStaffOperationalTools, evaluatePromoCampaign, generatePromoPoster, prepareProcurementDraft, type PromoArtifactStore, type ToolScope,
 } from "./promo-tools";
@@ -73,6 +74,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
 
   const tools: Record<string, { description: string; schema: z.ZodType; handler: (input: unknown) => ToolResult | Promise<ToolResult> }> = {};
   const add = <T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) => {
+    if (store?.disabledTools.includes(name)) return;
     tools[name] = { description, schema, handler: handler as (input: unknown) => ToolResult | Promise<ToolResult> };
   };
   if (store && role === "STAFF") {
@@ -86,6 +88,16 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
     add("get_campaign_evaluation", "Evaluasi realisasi promo dari unit terjual eksplisit.", evaluationSchema, input =>
       evaluatePromoCampaign(store, deps.fixture, scope, { ...input, asOf: opts.now().toISOString() },
         { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
+  }
+  const memory = deps.memoryStore;
+  if (memory && (role === "FINANCE" || role === "OPS")) {
+    add("get_demand_pattern", "Pola penjualan akhir pekan dan hari kerja seluruh outlet, dari hari yang sudah tutup.", emptySchema, () => {
+      const listed = memory.listRelevantInsights({ workspaceId: deps.workspaceId, outletId, actorRole: "OWNER", agentRole: role },
+        { kinds: ["WEEKDAY_WEEKEND_DEMAND"], subjectRefs: [{ entityType: "workspace", id: deps.workspaceId, sourceKind: "synthetic" }], limit: 1 });
+      if (listed.status !== "ok") return { status: listed.status, issues: listed.issues };
+      const insight = listed.data?.[0];
+      return insight ? { status: "ok", data: insight, sourceRefs: insight.sourceRefs } : { status: "missing_data", issues: [{ code: "NO_DEMAND_PATTERN" }] };
+    });
   }
   if (store && role === "OPS") {
     add("prepare_staff_task", "Siapkan tugas cek fisik untuk antrean outlet tanpa mengubah stok.", prepareStaffTaskSchema, input =>
@@ -115,7 +127,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
 }
 export type ReadTrace = { agent: SpecialistRole; provider: string; modelId: string; tool: string; status: string; durationMs: number };
 
-export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureContext, resolve: ModelResolver, message: string, signal: AbortSignal = AbortSignal.timeout(45_000), recentRequests: readonly string[] = [], deps?: ReadOnlyDeps) {
+export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureContext, resolve: ModelResolver, message: string, signal: AbortSignal = AbortSignal.timeout(45_000), recentRequests: readonly string[] = [], deps?: ReadOnlyDeps, progress: Progress = noProgress) {
   if (context.agent !== role) throw new Error("Agent context mismatch.");
   if (!message.trim() || message.length > 500) return { status: "FAILED" as const, reason: "INVALID_MESSAGE", trace: [], results: [] };
   const trace: ReadTrace[] = [];
@@ -127,18 +139,25 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
   async function execute(selection: "primary" | "fallback") {
     const model = resolve(role, selection);
     if (model.role !== role) throw new Error("Agent model mismatch.");
+    progress.agent(role, model.modelId);
     function register<T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) {
       return tool({ description, inputSchema: schema, execute: async (input: z.infer<T>) => {
         const started = Date.now();
         attemptedTools++;
+        const ended = progress.tool({ agent: role, modelId: model.modelId, tool: name });
+        const record = (status: string) => {
+          const durationMs = Date.now() - started;
+          trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: name, status, durationMs });
+          ended(status, durationMs);
+        };
         try {
           if (signal.aborted || attemptedTools > 8) throw new Error("Read-only run budget exceeded.");
           const result = await handler(input);
           results.push({ tool: name, result });
-          trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: name, status: result.status, durationMs: Date.now() - started });
+          record(result.status);
           return result;
         } catch (error) {
-          trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: name, status: "upstream_error", durationMs: Date.now() - started });
+          record("upstream_error");
           throw error;
         }
       } });
@@ -178,7 +197,11 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
         prompt: `Context sintetis: ${JSON.stringify(context.getOutletContext())}\nRiwayat permintaan: ${JSON.stringify(recentRequests.slice(-3))}\nPermintaan: ${message}`,
         tools, stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal });
     } catch (error) {
-      trace.push({ agent: role, provider: model.provider, modelId: model.modelId, tool: "model.generate", status: signal.aborted ? "timeout" : "upstream_error", durationMs: Date.now() - started });
+      const failed = { agent: role, modelId: model.modelId, tool: "model.generate" };
+      const status = signal.aborted ? "timeout" : "upstream_error";
+      const durationMs = Date.now() - started;
+      trace.push({ ...failed, provider: model.provider, status, durationMs });
+      progress.tool(failed)(status, durationMs);
       throw error;
     }
   }

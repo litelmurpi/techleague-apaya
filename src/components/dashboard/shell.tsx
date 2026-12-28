@@ -34,14 +34,14 @@ import {
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
-import { resetDemoSession } from "@/lib/demo-reset";
+import { createBusiness, resetDemoSession, resetText, switchBusiness } from "@/lib/demo-reset";
 import { refreshServerDrafts, useOpenDrafts, useServerDrafts } from "@/lib/server-drafts";
 import { refreshBadges, useInboxNews, useOpenTasks } from "@/lib/badges";
 import { actions, activeWorkspace, useAppState, useAutomationScheduler } from "@/lib/workspace-store";
 import { Btn, Field, cx, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks" | "inbox"; badgeLabel?: string; forStaff?: boolean };
+type NavItem = { href: string; label: string; icon: LucideIcon; badge?: "drafts" | "tasks" | "inbox"; badgeLabel?: string; forStaff?: boolean; staffLabel?: string };
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -51,7 +51,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/dashboard/inbox", label: "Inbox", icon: Inbox, badge: "inbox", badgeLabel: "kabar belum dibaca" },
       { href: "/dashboard/pos", label: "POS", icon: ShoppingBasket, forStaff: true },
       { href: "/dashboard/tasks", label: "Tugas", icon: ClipboardList, badge: "tasks", badgeLabel: "tugas terbuka", forStaff: true },
-      { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare },
+      { href: "/dashboard/chat", label: "Chat HQ", icon: MessagesSquare, forStaff: true, staffLabel: "Asisten Staf" },
       {
         href: "/dashboard/approvals",
         label: "Persetujuan",
@@ -141,7 +141,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const ws = activeWorkspace(state);
   const current = [...ALL_ITEMS].sort((a, b) => b.href.length - a.href.length).find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)) ?? ALL_ITEMS[0];
   const isChat = pathname === "/dashboard/chat";
-  // Chat HQ is its own full-screen workspace with its own rail (back to Ringkasan, Antrean, Reset).
+  // Chat HQ is its own full-screen workspace with its own rail (Ringkasan and Antrean, for staff POS and Tugas, and Reset).
   if (isChat) return <>{children}</>;
 
   const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => state.role === "OWNER" || i.forStaff) })).filter((g) => g.items.length > 0);
@@ -193,8 +193,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                     key={w.id}
                     type="button"
                     onClick={() => {
-                      actions.setActive(w.id);
                       setSwitcher(false);
+                      if (w.id !== ws.id) void switchBusiness(w);
                     }}
                     aria-current={w.id === ws.id}
                     className={cx("flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13.5px] hover:bg-[#222526]", w.id === ws.id && "bg-[#222526]")}
@@ -205,18 +205,23 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                   </button>
                 );
               })}
-              <div className="my-1 h-px bg-[#2a2d2e]" />
-              <button
-                type="button"
-                onClick={() => {
-                  setSwitcher(false);
-                  createRef.current?.showModal();
-                }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13.5px] hover:bg-[#222526]"
-              >
-                <Plus className="size-4 text-[var(--d-rail-mute)]" aria-hidden="true" />
-                Buat usaha sendiri
-              </button>
+              {/* One per visitor, and only the owner makes it. */}
+              {state.role === "OWNER" && !state.workspaces.some((w) => w.presetKey === "custom") ? (
+                <>
+                  <div className="my-1 h-px bg-[#2a2d2e]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwitcher(false);
+                      createRef.current?.showModal();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13.5px] hover:bg-[#222526]"
+                  >
+                    <Plus className="size-4 text-[var(--d-rail-mute)]" aria-hidden="true" />
+                    Buat usaha sendiri
+                  </button>
+                </>
+              ) : null}
             </div>
           </>
         ) : null}
@@ -242,7 +247,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                       )}
                     >
                       <item.icon className={cx("size-4", active ? "text-white" : "text-[var(--d-rail-mute)]")} aria-hidden="true" />
-                      <span className="flex-1">{item.label}</span>
+                      <span className="flex-1">{(state.role === "STAFF" && item.staffLabel) || item.label}</span>
                       {count > 0 ? (
                         <span className="min-w-5 rounded-md bg-[#2f3233] px-1.5 text-center font-mono text-[11.5px] tabular-nums text-white" aria-label={`${count} ${item.badgeLabel}`}>
                           {count}
@@ -343,7 +348,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                 </span>
               </>
             ) : null}
-            <span className="inline-flex h-7 items-center rounded-md bg-[var(--d-soft-2)] px-2 text-[12px] font-medium text-[var(--d-mute)]">Data contoh</span>
+            <span className="inline-flex h-7 items-center rounded-md bg-[var(--d-soft-2)] px-2 text-[12px] font-medium text-[var(--d-mute)]">{ws.presetKey === "custom" ? "Sesi demo" : "Data contoh"}</span>
             <ThemeToggle className="h-7 rounded-md border border-[var(--d-line)] bg-[var(--d-surface)] px-2 text-[12.5px] font-medium text-[var(--d-mute)] hover:text-[var(--d-ink)]" showLabel />
             <span
               className={cx(
@@ -374,7 +379,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             Reset sesi demo
           </h2>
           <p className="text-[14px] text-[var(--d-mute)]">
-            Transaksi POS, stok, draf PO, PO, evaluasi, laporan dan audit log di server dihapus dan diganti outlet contoh baru. Simulasi di browser ini, termasuk chat, poster dan usaha buatan sendiri, juga kembali ke data awal.
+            {resetText(ws)}
           </p>
           <div className="flex justify-end gap-2">
             <Btn type="submit" value="cancel">
@@ -415,11 +420,15 @@ export function NoticeBar() {
 }
 
 function CreateWorkspaceDialog({ dialogRef }: { dialogRef: React.RefObject<HTMLDialogElement | null> }) {
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function submit(e: FormEvent<HTMLFormElement>) {
+  async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    if (busy) return;
+    const form = e.currentTarget;
+    const f = new FormData(form);
     const limitRaw = String(f.get("limit") ?? "").replace(/\D/g, "");
     const input = {
       name: String(f.get("name") ?? ""),
@@ -430,9 +439,17 @@ function CreateWorkspaceDialog({ dialogRef }: { dialogRef: React.RefObject<HTMLD
     const err = validateCustomWorkspace(input);
     setError(err);
     if (err) return;
-    actions.createWorkspace(input);
-    e.currentTarget.reset();
+    setBusy(true);
+    try {
+      await createBusiness(input);
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : "Usaha belum dibuat. Coba lagi.");
+    } finally {
+      setBusy(false);
+    }
+    form.reset();
     dialogRef.current?.close();
+    router.push("/dashboard/data"); // empty, so the menu comes first
   }
 
   return (
@@ -447,8 +464,9 @@ function CreateWorkspaceDialog({ dialogRef }: { dialogRef: React.RefObject<HTMLD
           <Building2 className="size-4" aria-hidden="true" />
           Buat usaha sendiri
         </h2>
+        <p className="-mt-2 text-[13.5px] text-[var(--d-mute)]">Mulai kosong, lalu isi menu, stok dan supplier sendiri. Tersimpan di server selama 24 jam.</p>
         <Field label="Nama usaha">
-          <input name="name" required minLength={3} autoComplete="organization" className={inputCls} placeholder="Roti Bu Sari" />
+          <input name="name" required minLength={3} maxLength={60} autoComplete="organization" className={inputCls} placeholder="Kopi Teras Rumah" />
         </Field>
         <Field label="Jenis usaha">
           <select name="type" defaultValue="FNB" className={inputCls}>
@@ -475,8 +493,8 @@ function CreateWorkspaceDialog({ dialogRef }: { dialogRef: React.RefObject<HTMLD
         ) : null}
         <div className="flex justify-end gap-2">
           <Btn onClick={() => dialogRef.current?.close()}>Batal</Btn>
-          <Btn type="submit" variant="primary" icon={Plus}>
-            Buat usaha
+          <Btn type="submit" variant="primary" icon={Plus} disabled={busy}>
+            {busy ? "Membuat…" : "Buat usaha"}
           </Btn>
         </div>
       </form>

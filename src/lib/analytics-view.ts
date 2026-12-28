@@ -18,6 +18,39 @@ export type StockOutlook = {
   /** Fastest supplier; null when no supplier offers the item. */
   leadTimeDays: number | null;
 };
+/** Closed days on record before a weekend can be compared with weekdays. */
+export const MIN_PATTERN_DAYS = 28;
+export type DemandPattern = {
+  kind: "WEEKDAY_WEEKEND_DEMAND";
+  weekendDays: number;
+  weekdayDays: number;
+  weekendUnits: number;
+  weekdayUnits: number;
+  weekendMeanUnits: number;
+  weekdayMeanUnits: number;
+  /** Weekend against weekday; null when nothing was sold on weekdays. */
+  relativeLiftPct: number | null;
+};
+type EvidenceRef = { entityType: string; id: string; sourceKind: "actual" | "synthetic" };
+/** What the outlet's own sales taught, calculated and stored with its evidence. */
+export type Insight = {
+  id: string;
+  kind: "WEEKDAY_WEEKEND_DEMAND";
+  subjectRef: EvidenceRef;
+  period: { start: string; endExclusive: string; timezone: string };
+  asOf: string;
+  metricVersion: string;
+  method: string;
+  /** null when the status is INSUFFICIENT_DATA. */
+  value: DemandPattern | null;
+  sampleCount: number;
+  coverage: number;
+  sourceKind: "actual" | "synthetic";
+  sourceRefs: EvidenceRef[];
+  status: "CURRENT" | "INSUFFICIENT_DATA";
+  revision: number;
+  supersedesId: string | null;
+};
 export type SalesAnalytics = {
   asOf: string;
   today: string;
@@ -30,6 +63,8 @@ export type SalesAnalytics = {
   products: ProductSales[];
   /** Most urgent first. */
   stock: StockOutlook[];
+  /** As stored by the last closed day, whatever period the figures above cover. Empty until the first one. */
+  insights: Insight[];
 };
 
 export type RangeKey = "today" | "yesterday" | "7d" | "30d";
