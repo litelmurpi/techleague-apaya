@@ -2164,6 +2164,129 @@
       }
     },
     "/api/inventory/receipts": {
+      "get": {
+        "operationId": "list_open_orders",
+        "summary": "Purchase orders that still wait for goods",
+        "tags": [
+          "POS"
+        ],
+        "description": "Oldest first, with what has arrived of each line. An order leaves the list when every line is complete. Quantities only for both roles; supplierName is added for OWNER. Send poRef in POST to record a delivery.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "poRef": {
+                                "$ref": "#/components/schemas/Id"
+                              },
+                              "poNumber": {
+                                "type": "string"
+                              },
+                              "orderedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "supplierName": {
+                                "type": "string",
+                                "description": "OWNER only."
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "itemId": {
+                                      "$ref": "#/components/schemas/Id"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "enum": [
+                                        "g",
+                                        "ml",
+                                        "pcs"
+                                      ]
+                                    },
+                                    "ordered": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    },
+                                    "received": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    },
+                                    "remaining": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "itemId",
+                                    "name",
+                                    "unit",
+                                    "ordered",
+                                    "received",
+                                    "remaining"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "poRef",
+                              "poNumber",
+                              "orderedAt",
+                              "lines"
+                            ]
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
       "post": {
         "operationId": "receive_inventory",
         "summary": "Receive inventory",

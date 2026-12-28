@@ -20,7 +20,7 @@ import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
-import { adjustStock, listInventory, listMovements, receiveStock } from "./stock";
+import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
 import { completeTask, createTask, listTasks } from "./tasks";
 
 type Ctx = { id: string };
@@ -249,6 +249,8 @@ export function createHandlers(
         rid
       );
     }),
+
+    openOrders: authed({ write: false }, async ({ db, rid, actor }) => ok(await listOpenOrders(db, actor), rid)),
 
     stockReceive: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const body = await readJson(request);
