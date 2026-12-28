@@ -407,6 +407,27 @@ Status: **In review** ([PR #24](https://github.com/litelmurpi/techleague-apaya/p
 Needs Ilyas (asked in the [review of PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21#pullrequestreview-6513964887)): pass `plan` for a completed promo run.
 Not built: the poster is kept in the card only, there is no `promo_artifacts` row for it.
 
+### 2.20. Implemented by Sandy (26 Des 2026): `/api/chat` on the session and the database
+
+Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/pull/25)) on branch `feat/chat-api-session` (stacked on `feat/chat-plan-storage`, with [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21) at `14cb880` merged in). Code: `src/server/ai-chat.ts`. No migration.
+
+- **Routes:** `POST /api/chat`, `GET /api/chat/runs/{id}` and `GET /api/chat/conversations/{id}/messages` now use the session cookie, the run store (§2.16, §2.19), `loadMemory` (§2.15), the quota per user and address, and `getOpenPlan`. A finished promo run is a plan with drafts in Persetujuan.
+- **No state in the process:** each request gets its own handlers, so a restart or a second server changes nothing. The last three messages of the user in the thread come from the database.
+- **Off:** without a configured model for the role, or for an outlet that is not a demo, `POST` answers 503 `AI_UNAVAILABLE` before a run is reserved, so it costs no quota. The rule-based `/api/plans/chat` is unchanged and still serves the Chat HQ page.
+- **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
+- **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
+- **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
+
+Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
+
+Open, for Ilyas:
+- The prompts do not say what day it is, so a model cannot know the dates of "minggu ini" for `get_sales_summary`.
+- An open plan is not mentioned to the owner yet (review of PR #21).
+
+Not built: the Chat HQ page does not call `/api/chat` yet.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:
@@ -420,6 +441,14 @@ Not built: the poster is kept in the card only, there is no `promo_artifacts` ro
 }
 ```
 Owner P0 HQ (target default HQ); Staff server enforces staff mode regardless of client, reject owner-only targeting; P1 `PERSONAL` exactly one specialist, `MULTI_MENTION` distinct 2–3. Thread isolation is the provisional default, subject to team review. Continuation from pricing card uses structured action `{type:"SELECT_PRICE",planId,version,priceIdr}` instead of free text authority; server revalidates plan, state and current costs. Include conversation ID+clientMessageId and idempotency; user message <=500 chars. Provider chosen at server role config, not request.
+
+**Local snapshot evidence (PR #18 preparation).** The async adapter saves the server-only pending plan with the awaiting run. On SELECT_PRICE, the adapter checks actor/conversation, current plan version and offered price while reserving the turn. A stale or already claimed selection returns 409. The runtime re-reads outlet context before continuing. Retrying a finished turn with the same clientMessageId replays stored SSE. Neon plan/run persistence and atomic plan/draft finalization are pending.
+
+**Run reservation (PR #20 contract, local mock).** `beginRun` returns the run and whether it is new. The reservation and quota check happen together before model execution. `clientMessageId` is unique per outlet and user. Retrying the same payload, including a first message without `conversationId`, returns the original run without another quota charge. Reusing that ID with a different payload or conversation returns `409 IDEMPOTENCY_CONFLICT`. `getRun` is actor-, role-, and outlet-scoped. A run still `RUNNING` after two minutes is finalized as `FAILED` with replayable events. The database adapter and shared plan/draft transaction remain pending.
+
+**Chat memory loading (PR #19 contract, local mock).** After reserving a new run, the chat handler calls the async loader with its authenticated workspace and outlet plus the resolved conversation and actor. The loader returns `{store, readFixture}` and that run uses the snapshot for both current outlet facts and scoped knowledge. Stored run replay bypasses memory lookup. The Senja mock verifies refreshed stock and that a second conversation does not inherit the first conversation's chat history. The database implementation, persisted conversation recall, and support for actual outlet data remain to be integrated.
+
+**PR #21 review follow-up (local mock).** Price resume revalidates the selected offer and margin using current outlet data. A normal POS stock change alone does not invalidate the choice. Unavailable offers or prices that no longer meet margin return `409 STALE_ACTION`. A changed open-plan reference returns `409 PLAN_CHANGED`. The server-only pending plan can carry the owner’s explicit `budgetIdr` and the versioned `replaces` reference supplied by the trusted repository. A transient Ops failure keeps the price question open for a new turn. The adapter passes trusted `runBuckets` values to reservation and checks all buckets together. The SSE handler prepares result events for `finishRun`, then sends them only once persistence succeeds. A failed final write gets a failure reply and no result cards on replay. Atomic persistence of business plan/PO data and deployment IP attribution remain integration work.
 
 Response proposal streaming SSE typed event envelopes (same structured DTOs can be adapted to AI SDK stream), field common `{type,runId,seq,createdAt}`; negotiate transport/AI SDK framing with Wasima. Before start regular HTTP error; after start error event+terminal status. Sequence monotonic per run, stable traceId per actual tool step. Example:
 ```text

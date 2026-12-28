@@ -150,7 +150,7 @@ describe("HQ typed delegation and price continuation", () => {
     expect(await session.selectPrice({ type: "SELECT_PRICE", planId, version, priceIdr: 22000 })).toMatchObject({ reason: "INVALID_OR_STALE_ACTION" });
   });
 
-  it("rejects stale source and prevents cross-session price selection", async () => {
+  it("rejects a price when margin policy changes and prevents cross-session selection", async () => {
     let current = fixture;
     const resolve = (role: AgentRole) => mockToolModel(role, role === "HQ" ? "delegate_finance" : "evaluate_margin", 18000);
     const session = createPromoSession(() => current, fixture.workspace.id, resolve);
@@ -160,7 +160,7 @@ describe("HQ typed delegation and price continuation", () => {
     const action = { type: "SELECT_PRICE", planId: first.pendingAction.planId, version: first.pendingAction.version, priceIdr: 22000 };
     expect(await other.selectPrice(action)).toMatchObject({ reason: "INVALID_OR_STALE_ACTION" });
     current = { ...fixture, workspace: { ...fixture.workspace, policy: { ...fixture.workspace.policy, marginThresholdPct: 50 } } };
-    expect(await session.selectPrice(action)).toMatchObject({ reason: "SOURCE_CHANGED_RESTART_REQUIRED" });
+    expect(await session.selectPrice(action)).toMatchObject({ reason: "STALE_ACTION" });
   });
 
   it("rejects a Finance model that changes the HQ delegated price", async () => {

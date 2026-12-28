@@ -1,6 +1,5 @@
-import { getDefaultChatHandlers } from "@/lib/ai/chat-service";
+import { aiChat } from "@/server/ai-chat";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  return getDefaultChatHandlers().getRun(request, id);
+  return aiChat.run(request, (await params).id);
 }

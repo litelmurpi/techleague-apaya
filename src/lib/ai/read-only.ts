@@ -67,6 +67,7 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
 
   const tools: Record<string, { description: string; schema: z.ZodType; handler: (input: unknown) => ToolResult | Promise<ToolResult> }> = {};
   const add = <T extends z.ZodType>(name: string, description: string, schema: T, handler: (input: z.infer<T>) => ToolResult | Promise<ToolResult>) => {
+    if (store?.disabledTools.includes(name)) return;
     tools[name] = { description, schema, handler: handler as (input: unknown) => ToolResult | Promise<ToolResult> };
   };
   if (store && role === "STAFF") {
@@ -80,6 +81,16 @@ function businessHandlers(role: SpecialistRole, deps: ReadOnlyDeps) {
     add("get_campaign_evaluation", "Evaluasi realisasi promo dari unit terjual eksplisit.", evaluationSchema, input =>
       evaluatePromoCampaign(store, deps.fixture, scope, { ...input, asOf: opts.now().toISOString() },
         { ...opts, memoryStore: deps.memoryStore, trustedScope: deps.trustedScope }));
+  }
+  const memory = deps.memoryStore;
+  if (memory && (role === "FINANCE" || role === "OPS")) {
+    add("get_demand_pattern", "Pola penjualan akhir pekan dan hari kerja seluruh outlet, dari hari yang sudah tutup.", emptySchema, () => {
+      const listed = memory.listRelevantInsights({ workspaceId: deps.workspaceId, outletId, actorRole: "OWNER", agentRole: role },
+        { kinds: ["WEEKDAY_WEEKEND_DEMAND"], subjectRefs: [{ entityType: "workspace", id: deps.workspaceId, sourceKind: "synthetic" }], limit: 1 });
+      if (listed.status !== "ok") return { status: listed.status, issues: listed.issues };
+      const insight = listed.data?.[0];
+      return insight ? { status: "ok", data: insight, sourceRefs: insight.sourceRefs } : { status: "missing_data", issues: [{ code: "NO_DEMAND_PATTERN" }] };
+    });
   }
   if (store && role === "OPS") {
     add("prepare_po_draft", "Siapkan draft PO untuk rencana promo yang lolos margin; tidak menyetujui PO.", poDraftSchema, input =>

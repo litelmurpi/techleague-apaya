@@ -30,7 +30,7 @@ export const fixtureSchema = z.object({
       stock: z.number().nonnegative().nullable(), isPerishable: z.boolean(),
     })),
     offers: z.array(z.object({
-      id: z.string().min(1), name: z.string(), isBundle: z.boolean(),
+      id: z.string().min(1), name: z.string(), isBundle: z.boolean(), isActive: z.boolean().optional(),
       components: z.array(z.object({
         itemId: z.string().min(1), qty: z.number().positive(), unit: inputUnit.optional(),
       })),
@@ -95,7 +95,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       };
     },
     getRelatedContext(offerId: string) {
-      const offer = workspace.offers.find(item => item.id === offerId);
+      const offer = workspace.offers.find(item => item.id === offerId && item.isActive !== false);
       if (!offer) return { status: "not_found" as const };
       if (agent === "CREATIVE") return { status: "forbidden" as const };
       const components = offer.components.map(component => {
@@ -116,7 +116,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
     },
     getOfferCost(offerId: string) {
       if (agent !== "FINANCE") return { status: "forbidden" as const };
-      const offer = workspace.offers.find(item => item.id === offerId);
+      const offer = workspace.offers.find(item => item.id === offerId && item.isActive !== false);
       if (!offer) return { status: "not_found" as const };
       const cost = calculateOfferHpp(offer, workspace.items);
       const sourceRefs = [sourceRef("offer", offerId)];
@@ -173,7 +173,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       if (!validated.success) return { status: "invalid_input" as const };
 
       const { offerId, priceIdr, targetQty } = validated.data;
-      const offer = workspace.offers.find(item => item.id === offerId);
+      const offer = workspace.offers.find(item => item.id === offerId && item.isActive !== false);
       if (!offer) return { status: "not_found" as const };
       const sourceRefs = [sourceRef("offer", offerId)];
       const hpp = calculateOfferHpp(offer, workspace.items);
@@ -187,7 +187,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       const validated = marginInputSchema.safeParse(input);
       if (!validated.success) return { status: "invalid_input" as const };
       const { offerId, targetQty, priceIdr } = validated.data;
-      const offer = workspace.offers.find(item => item.id === offerId);
+      const offer = workspace.offers.find(item => item.id === offerId && item.isActive !== false);
       if (!offer) return { status: "not_found" as const };
       const sourceRefs = [sourceRef("offer", offerId)];
       const hpp = calculateOfferHpp(offer, workspace.items);
