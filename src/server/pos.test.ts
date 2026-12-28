@@ -324,7 +324,7 @@ describe("menu, demo reset and HTTP", () => {
     });
   });
 
-  it("demo history: two weeks of stock that never goes negative and ends at the preset stock", async () => {
+  it("demo history: five weeks of stock that never goes negative and ends at the preset stock", async () => {
     const s = await scenario();
     await expectLedgerReconciles(s.owner.outletId);
     const moves = await db.select().from(stockMovements).where(eq(stockMovements.outletId, s.owner.outletId)).orderBy(asc(stockMovements.seq));
@@ -336,7 +336,7 @@ describe("menu, demo reset and HTTP", () => {
     expect(stock).toMatchObject({ "Susu Oat": 5_000, "Sirup Karamel": 0, "Espresso & Gula Aren": 100, "Cup & Kemasan Paket": 100 });
     const history = await db.select().from(sales).where(eq(sales.outletId, s.owner.outletId));
     expect(history.every((r) => r.isSynthetic)).toBe(true);
-    expect(new Set(history.map((r) => new Date(r.createdAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 10))).size).toBe(14);
+    expect(new Set(history.map((r) => new Date(r.createdAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 10))).size).toBe(35);
     expect((await rowsOf(s.owner.outletId)).events).toBe(0);
   });
 

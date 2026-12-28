@@ -78,6 +78,13 @@
       "when": 1798121185017,
       "tag": "0010_chat_history",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798196027007,
+      "tag": "0011_business_insights",
+      "breakpoints": true
     }
   ]
 }

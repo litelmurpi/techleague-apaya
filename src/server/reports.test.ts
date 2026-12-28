@@ -107,8 +107,9 @@ describe("report schedules (AT-20)", () => {
     );
     const december = list.find((r) => r.jobType === "MONTHLY_REPORT")!;
     expect(december.period).toEqual({ from: "2026-12-01", to: "2026-12-31" });
-    expect(december.metrics.days).toBe(31);
-    expect(december.metrics.observedDays).toBe(22); // the demo history starts on 10 December
+    expect([december.metrics.days, december.metrics.observedDays]).toEqual([31, 31]);
+    const november = (await triggerAutomation(db, s.owner, s.monthly.id, NOW)).report;
+    expect([november.metrics.days, november.metrics.observedDays]).toEqual([30, 12]); // the demo history starts on 19 November
     expect((await listReports(db, s.owner, 2)).length).toBe(2);
   });
 
@@ -200,9 +201,10 @@ describe("run now", () => {
   });
 
   it("says so when nothing was on record", async () => {
-    const s = await scenario();
-    expect(await refusal(triggerAutomation(db, s.owner, s.monthly.id, NOW))).toEqual([422, "NO_SALES_ON_RECORD"]);
-    expect(await s.rows()).toEqual([]);
+    const owner = (await createDemoSession(db, "toko-ritel-karya-lokal", NOW)).actor; // starts without any sales
+    const monthly = (await listAutomations(db, owner)).items[1];
+    expect(await refusal(triggerAutomation(db, owner, monthly.id, NOW))).toEqual([422, "NO_SALES_ON_RECORD"]);
+    expect(await listReports(db, owner)).toEqual([]);
   });
 });
 

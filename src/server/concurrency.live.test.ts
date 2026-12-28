@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { automations, businessEvents, campaignEvaluations, catalogOffers, inventoryItems, inventorySnapshots, jobs, promoPlans, purchaseOrders, reports, stockEpisodes, users, workspaces } from "@/db/schema";
 import * as schema from "@/db/schema";
 import type { Database } from "@/db/types";
+import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
 import { createDemoSession } from "./demo";
 import { dispatchEvents } from "./dispatcher";
@@ -11,8 +12,10 @@ import { recordEvaluation } from "./evaluations";
 import { listChat } from "./chat-history";
 import { runHqChat } from "./hq-chat";
 import { createJobStore, enqueueJob } from "./job-store";
+import { addDays, instantOf, localDate } from "./local-time";
+import { loadMemory } from "./memory";
 import { createPlan } from "./plans";
-import { createSale } from "./pos";
+import { createSale, voidSale } from "./pos";
 import { listAutomations, runSchedules, triggerAutomation } from "./reports";
 import type { ActorScope } from "./session";
 import { completeTask, createTask, listTasks } from "./tasks";
@@ -167,5 +170,33 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect(results.reduce((a, b) => a + b)).toBe(1);
     expect(await db.select().from(reports).where(eq(reports.outletId, actor.outletId))).toHaveLength(1);
     expect((await db.select().from(jobs).where(eq(jobs.outletId, actor.outletId))).filter((j) => j.jobType === "DAILY_REPORT")).toHaveLength(1);
+  });
+
+  it("AT-22/AT-23: voids during the daily run leave one current pattern with the right units, also for a new connection", async () => {
+    const { actor, offerId } = await demo();
+    await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, actor.workspaceId)); // no schedule runs for an expired demo
+    const sold = await Promise.all([0, 1, 2, 3].map((i) => createSale(db, actor, { cart: [{ offerId, qty: 1 }], idempotencyKey: `sale-${i}` })));
+    const now = instantOf(addDays(localDate(new Date(), "Asia/Jakarta"), 1), "08:00", "Asia/Jakarta"); // the day of these sales is closed by then
+    await Promise.all([
+      ...Array.from({ length: 3 }, () => runSchedules(db, { outletId: actor.outletId, now })),
+      ...sold.slice(1).map(({ receipt }) => voidSale(db, actor, receipt.saleId, { reason: "Salah input", version: 1, idempotencyKey: receipt.saleId }).then(() => dispatchEvents(db, { outletId: actor.outletId, now }))),
+    ]);
+    await dispatchEvents(db, { outletId: actor.outletId, now });
+
+    const { Pool } = await import("@neondatabase/serverless");
+    const { drizzle } = await import("drizzle-orm/neon-serverless");
+    const pool = new Pool({ connectionString: url, max: 1 });
+    try {
+      const restarted = drizzle(pool, { schema }) as unknown as Database;
+      const { insights, actual } = await getSalesAnalytics(restarted, actor, { from: localDate(new Date(Date.now() - 35 * 86_400_000), "Asia/Jakarta") }, now);
+      const today = localDate(now, "Asia/Jakarta");
+      expect(insights).toMatchObject([{ status: "CURRENT", period: { endExclusive: today } }]);
+      expect(insights[0].value!.weekendUnits + insights[0].value!.weekdayUnits).toBe(actual.units);
+      const memory = (await loadMemory(restarted, actor))!;
+      const scope = { workspaceId: actor.workspaceId, outletId: actor.outletId, actorRole: "OWNER", agentRole: "HQ" } as const;
+      expect(memory.store.listRelevantInsights(scope).data!.map((i) => i.id)).toEqual([insights[0].id]);
+    } finally {
+      await pool.end();
+    }
   });
 });

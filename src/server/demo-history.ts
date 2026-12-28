@@ -11,9 +11,9 @@ import { round4, type MovementKind } from "./stock";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const WIB = 7 * HOUR;
-const DAYS = 14;
+const DAYS = 35;
 
-/** Two synthetic weeks for Kedai Kopi Senja, so this week has one to compare with. Day 0 is 14 days ago, day 13 is yesterday; hours are WIB. */
+/** Five synthetic weeks for Kedai Kopi Senja: enough closed days for a demand pattern. Day 0 is 35 days ago, day 34 is yesterday; hours are WIB. */
 const MENU: { name: string; weekday: number; weekend: number; lastDay?: number }[] = [
   { name: "Kopi Susu Senja", weekday: 7, weekend: 11 },
   { name: "Es Teh Melati", weekday: 5, weekend: 8 },
@@ -21,24 +21,34 @@ const MENU: { name: string; weekday: number; weekend: number; lastDay?: number }
   { name: "Es Kopi Gula Aren", weekday: 4, weekend: 5 },
   { name: "Vanilla Latte", weekday: 3, weekend: 4 },
   { name: "Oat Latte Gula Aren", weekday: 3, weekend: 4 },
-  { name: "Caramel Oat Latte", weekday: 2, weekend: 2, lastDay: 9 }, // the syrup runs out, hence stock 0 today
+  { name: "Caramel Oat Latte", weekday: 2, weekend: 2, lastDay: 30 }, // the syrup runs out, hence stock 0 today
 ];
-const OPERATIONS: { day: number; hour: number; kind: "RECEIPT" | "ADJUSTMENT"; item: string; delta: number; reason: string }[] = [
+type Operation = { day: number; hour: number; kind: "RECEIPT" | "ADJUSTMENT"; item: string; delta: number; reason: string };
+/** The deliveries of each of the first three weeks; the last two are written out below. */
+const WEEKLY: Operation[] = [
   { day: 1, hour: 7.6, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 2, hour: 7.5, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 150, reason: "Belanja KemasJaya, 3 slop" },
-  { day: 3, hour: 7.5, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+  { day: 2, hour: 7.5, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 200, reason: "Belanja KemasJaya, 4 slop" },
+  { day: 3, hour: 7.5, kind: "RECEIPT", item: "Susu Oat", delta: 7_000, reason: "Belanja FreshDairy, 7 botol 1L" },
   { day: 4, hour: 7.4, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
-  { day: 5, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 8, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 9, hour: 7.5, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
-  { day: 10, hour: 7.6, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
-  { day: 11, hour: 7.4, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
-  { day: 11, hour: 15.2, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 100, reason: "Belanja KemasJaya, 2 slop" },
-  { day: 12, hour: 10.7, kind: "ADJUSTMENT", item: "Susu Segar", delta: -350, reason: "Susu tumpah saat steaming" },
-  { day: 13, hour: 21, kind: "ADJUSTMENT", item: "Gula Cair", delta: -60, reason: "Selisih hitung fisik tutup toko" },
+  { day: 5, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+];
+const OPERATIONS: Operation[] = [
+  ...[0, 7, 14].flatMap((week) => WEEKLY.map((o) => ({ ...o, day: week + o.day }))),
+  { day: 22, hour: 7.6, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 23, hour: 7.5, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 150, reason: "Belanja KemasJaya, 3 slop" },
+  { day: 24, hour: 7.5, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+  { day: 25, hour: 7.4, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
+  { day: 26, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 29, hour: 7.5, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 30, hour: 7.5, kind: "RECEIPT", item: "Biji Kopi House Blend", delta: 2_000, reason: "Belanja KopiSupply, 2 kantong 1kg" },
+  { day: 31, hour: 7.6, kind: "RECEIPT", item: "Susu Oat", delta: 5_000, reason: "Belanja FreshDairy, 5 botol 1L" },
+  { day: 32, hour: 7.4, kind: "RECEIPT", item: "Susu Segar", delta: 6_000, reason: "Belanja FreshDairy, 6 botol 1L" },
+  { day: 32, hour: 15.2, kind: "RECEIPT", item: "Cup Dingin & Tutup", delta: 100, reason: "Belanja KemasJaya, 2 slop" },
+  { day: 33, hour: 10.7, kind: "ADJUSTMENT", item: "Susu Segar", delta: -350, reason: "Susu tumpah saat steaming" },
+  { day: 34, hour: 21, kind: "ADJUSTMENT", item: "Gula Cair", delta: -60, reason: "Selisih hitung fisik tutup toko" },
 ];
 const BASKET = [1, 2, 1, 3, 1, 2]; // cups per transaction, repeating
-const VOIDED = { day: 10, index: 4, reason: "Pelanggan ganti pesanan" };
+const VOIDED = { day: 31, index: 4, reason: "Pelanggan ganti pesanan" };
 
 type Step = { at: number; kind: MovementKind; deltas: Map<string, number>; saleId?: string; operationId?: string; actorId: string };
 
