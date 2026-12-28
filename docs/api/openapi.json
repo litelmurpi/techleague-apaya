@@ -54,7 +54,7 @@
         "tags": [
           "Session"
         ],
-        "description": "Set a signed HttpOnly session cookie; login identifier/cookie name to be confirmed.",
+        "description": "Set a signed HttpOnly session cookie; login identifier/cookie name to be confirmed. 401 INVALID_CREDENTIALS for an unknown email and a wrong password alike; 429 RATE_LIMITED after 15 wrong attempts per hour from one network address, or 100 for one email.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",
@@ -83,6 +83,9 @@
           },
           "400": {
             "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
