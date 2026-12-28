@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
-import { outlets, promoArtifacts, promoPlans } from "@/db/schema";
+import { asc, eq } from "drizzle-orm";
+import { outlets, promoPlans } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { evaluateMargin, formatRupiah } from "@/lib/umkm-engine";
 import {
@@ -23,7 +23,7 @@ import { promoSales } from "./evaluations";
 import { ApiError, forbidden } from "./errors";
 import { findReplay, saveReplay } from "./idempotency";
 import { loadOutletData, type OutletData } from "./outlet-data";
-import { createPlan, supersedePlans, validatePlanInput } from "./plans";
+import { planChanged, storeChatPlan, validatePlanInput } from "./plans";
 import type { ActorScope } from "./session";
 import { hashRequest, isUuid, requireIdempotencyKey } from "./validate";
 
@@ -156,7 +156,7 @@ export async function runHqChat(
     if (!("message" in turn)) {
       const open = openPlanOf(before, turn.offerId);
       if (open?.planId !== turn.replaces?.planId || open?.version !== turn.replaces?.version) {
-        throw new ApiError(409, "PLAN_CHANGED", "Rencana paket ini sudah berubah sejak kartu ini dibuat, jadi tidak ada yang diganti. Kirim ulang tujuan promonya untuk memakai rencana terbaru.");
+        throw planChanged();
       }
     }
     const run = { role: "OWNER" as const, now: now.getTime() };
@@ -171,7 +171,7 @@ export async function runHqChat(
 
     const proposed = after.plans.slice(before.plans.length).find((p) => p.posterId); // a poster exists only once margin and stock data passed
     const conflict = proposed && "message" in turn ? openPlanOf(before, proposed.offerId) : null;
-    const plan = proposed && !conflict ? await storePlan(tx, actor, before, proposed, "message" in turn ? null : turn.replaces, now) : null;
+    const plan = proposed && !conflict ? await storePlan(tx, actor, proposed, "message" in turn ? null : turn.replaces, now) : null;
     if (proposed && conflict) {
       const reason = `${proposed.offerName}: rencana v${conflict.version} masih terbuka`;
       await writeAudit(tx, { actor, action: "PLAN_AWAITING_INPUT", entityType: "promo_plan", entityId: conflict.planId, payload: { source: "Chat HQ", reason } });
@@ -193,40 +193,10 @@ export async function runHqChat(
   });
 }
 
-/** Stores the proposed plan as the next version for its menu and closes the one the owner chose to replace. */
-async function storePlan(tx: Executor, actor: ActorScope, before: Workspace, proposed: PromoPlan, replaces: Replaces | null, now: Date): Promise<PromoPlan> {
-  const earlier = before.plans.filter((p) => p.offerId === proposed.offerId);
-  const replaced = replaces ? [replaces.planId] : [];
-  const latest = earlier.at(-1);
-  const created = await createPlan(
-    tx,
-    actor,
-    {
-      offerId: proposed.offerId,
-      targetQty: proposed.targetQty,
-      priceIdr: proposed.priceIdr,
-      budgetIdr: proposed.budgetIdr,
-      supersedes: latest ? { planId: latest.id, version: proposed.version - 1 } : undefined,
-    },
-    now
-  );
-  if (created.status !== "CREATED") throw new Error(`Chat and plan service disagree: ${created.status}`); // same engine, same data: rolls back
-
-  await supersedePlans(tx, actor, replaced, now);
-  if (replaced.length) await tx.update(promoArtifacts).set({ status: "OUTDATED" }).where(and(inArray(promoArtifacts.promoPlanId, replaced), eq(promoArtifacts.status, "CURRENT")));
-  await writeAudit(tx, {
-    actor,
-    action: "PLAN_CREATED",
-    entityType: "promo_plan",
-    entityId: created.planId,
-    payload: {
-      source: "Chat HQ",
-      targetQty: proposed.targetQty,
-      price: formatRupiah(proposed.priceIdr),
-      newVersion: created.version,
-      drafts: created.draftIds.length,
-      total: formatRupiah(created.stock.totalIdr),
-    },
-  });
+/** Stores the plan the rules proposed, through the same service as the AI chat. */
+async function storePlan(tx: Executor, actor: ActorScope, proposed: PromoPlan, replaces: Replaces | null, now: Date): Promise<PromoPlan> {
+  const { offerId, targetQty, priceIdr, budgetIdr } = proposed;
+  const created = await storeChatPlan(tx, actor, { offerId, targetQty, priceIdr, budgetIdr, replaces }, "Chat HQ", now);
+  if (created.status !== "CREATED" || created.version !== proposed.version) throw new Error(`Chat and plan service disagree: ${created.status}`); // same engine, same data: rolls back
   return { ...proposed, id: created.planId, draftIds: created.draftIds, posterId: `poster-${created.planId}`, onServer: true };
 }
