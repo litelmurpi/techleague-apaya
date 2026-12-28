@@ -548,6 +548,45 @@ describe("POST /api/chat run lifecycle hardening", () => {
     return { gate, release: () => release() };
   }
 
+  it.each(["60 Paket Wisuda Rp18.000", "50 Paket Wisuda Rp22.000", "50 Matcha Latte Rp18.000", "50 Paket Wisuda"])(
+    "asks for clarification before Finance when HQ guesses or changes the request: %s", async message => {
+      const { handlers, state } = setup();
+      const stream = await events(await post(handlers, owner, { ...promoBody, message }));
+      expect(stream.at(-1)).toMatchObject({ status: "AWAITING_INPUT" });
+      expect(stream.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("jumlah") });
+      expect(stream.some(event => event.type === "card.upsert" || event.type === "run.updated")).toBe(false);
+      expect(state.calls).toEqual(["HQ"]);
+    },
+  );
+
+  it.each(["Paket Wisuda Rp39.000 untuk 60 orang", "60 Paket Wisuda dijual 39.000 per porsi"])(
+    "checks the stated quantity and unit price before delegating: %s", async message => {
+      const { handlers, state } = setup();
+      const input = { offerId: "paket-wisuda", targetQty: 60, priceIdr: 39000 };
+      for (const change of [{ targetQty: 50 }, { priceIdr: 22000 }]) {
+        state.tools.HQ = ["delegate_finance", { ...input, ...change }];
+        const stream = await events(await post(handlers, owner, { message, clientMessageId: change.targetQty ? 'wrong-qty' : 'wrong-price' }));
+        expect(stream.at(-1)).toMatchObject({ status: "AWAITING_INPUT" });
+        expect(stream.some(event => event.type === "card.upsert")).toBe(false);
+      }
+      expect(state.calls).toEqual(["HQ", "HQ"]);
+      state.tools = { HQ: ["delegate_finance", input], FINANCE: ["evaluate_margin", input], OPS: ["check_stock", input] };
+      const accepted = await events(await post(handlers, owner, { message, clientMessageId: "matching" }));
+      expect(accepted.find(event => event.type === "card.upsert")).toMatchObject({ kind: "pricing", typedPayload: input });
+      expect(state.calls).toContain("FINANCE");
+    },
+  );
+
+  it("asks for one menu when the owner names several, whatever the model passes on", async () => {
+    const { handlers, state } = setup();
+    const other = fixture.workspace.offers.find(offer => offer.id !== "paket-wisuda")!.name;
+    const stream = await events(await post(handlers, owner, { ...promoBody, message: `Siapkan 50 Paket Wisuda dan 20 ${other} harga Rp22.000`, clientMessageId: "two-menus" }));
+    expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
+    expect(stream.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("satu menu") });
+    expect(stream.some(event => event.type === "card.upsert" || event.type === "run.updated")).toBe(false);
+    expect(state.calls).toEqual(["HQ"]);
+  });
+
   it("sends the steps of HQ and Finance while Ops is still working, and the cards only at the end", async () => {
     const { handlers, state } = setup();
     const { gate, release } = held();

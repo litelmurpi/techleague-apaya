@@ -19,6 +19,7 @@ import {
   nextAutomationSlot,
   parsePrompt,
   presetKedaiKopiSenja,
+  presetKedaiKopiPagi,
   presetTokoRitelKaryaLokal,
   recalculatePlan,
   recordEvaluation,
@@ -38,6 +39,7 @@ const NOW = Date.UTC(2026, 11, 16, 7, 0, 0); // 16 Des 2026 14.00 WIB
 const owner = { role: "OWNER", now: NOW } as const;
 const A = () => presetKedaiKopiSenja(NOW);
 const B = () => presetTokoRitelKaryaLokal(NOW);
+const Pagi = () => presetKedaiKopiPagi(NOW);
 const offer = (ws: Workspace, id: string) => ws.offers.find((o) => o.id === id)!;
 
 describe("Otomasi WIB", () => {
@@ -297,7 +299,30 @@ describe("Preset A · Kedai Kopi Senja (PRD §8)", () => {
   });
 });
 
-describe("Preset B · Toko Ritel Karya Lokal (AT-15)", () => {
+describe("Preset B · Kedai Kopi Pagi (AT-15)", () => {
+  it("40 Americano Regular at Rp18.000: HPP Rp4.630, 74,28%, short 420 g, 1 kg for Rp160.000", () => {
+    const ws = executePlan(Pagi(), { offerId: "americano-regular", targetQty: 40, priceIdr: 18000 }, owner).ws;
+    expect(ws.plans.at(-1)).toMatchObject({ hppIdr: 4630 });
+    expect(formatPct(evaluateMargin(18000, 4630, 35).marginPct)).toBe("74,28%");
+    const draft = ws.drafts.at(-1)!;
+    expect(draft).toMatchObject({ status: "PENDING", totalIdr: 160000, items: [{ packs: 1, buyQty: 1000, excess: 580 }] });
+    expect(ws.posters.at(-1)).toMatchObject({ businessName: "Kedai Kopi Pagi", priceIdr: 18000, status: "CURRENT" });
+    const done = approveDraft(ws, draft.id, { role: "OWNER", idempotencyKey: "k-pagi", now: NOW }).ws;
+    expect(done.purchaseOrders.map((po) => po.totalIdr)).toEqual([160000]);
+  });
+
+  it("Paket Sarapan at Rp18.000 is under the margin, and a passing price needs two suppliers within the limit", () => {
+    const refused = executePlan(Pagi(), { offerId: "paket-sarapan", targetQty: 30, priceIdr: 18000 }, owner).ws;
+    expect(refused.drafts).toHaveLength(0);
+    const ws = executePlan(Pagi(), { offerId: "paket-sarapan", targetQty: 30, priceIdr: 22000 }, owner).ws;
+    expect(ws.drafts.map((d) => [d.supplierName, d.totalIdr, d.status])).toEqual([
+      ["Grosir Biji Nusa", 160000, "PENDING"],
+      ["Dapur Roti Fajar", 84000, "PENDING"],
+    ]);
+  });
+});
+
+describe("Retail regression · Toko Ritel Karya Lokal (AT-15R)", () => {
   it("HPP Rp61.500, minimum Rp94.616, margin 38,50% at Rp100.000", () => {
     const ws = B();
     const hpp = calculateOfferHpp(offer(ws, "bundling-kampus"), ws.items);
@@ -538,6 +563,50 @@ describe("HQ agent (deterministic)", () => {
     const ws = A();
     const p = parsePrompt("Siapkan 50 paket promo wisuda Sabtu ini harga Rp18.000, anggaran belanja maks Rp250.000.", ws.offers);
     expect(p).toMatchObject({ offerId: "paket-wisuda", targetQty: 50, priceIdr: 18000, budgetIdr: 250000, injection: false });
+  });
+
+  it.each([
+    ["40 Americano Regular @ Rp18.000", "americano-regular", 40], // the words of AT-15
+    ["Siapkan 10 croissant harga Rp15.000", "croissant-mentega", 10],
+    ["Siapkan 40 cup Americano Regular harga Rp18.000", "americano-regular", 40],
+    ["Americano Regular harga 18000 americano", "americano-regular", null], // a price is not a quantity
+    ["Siapkan 3 hari promo Americano Regular harga Rp18.000", "americano-regular", null],
+  ])("reads the quantity in %s", (prompt, offerId, targetQty) => {
+    expect(parsePrompt(prompt, Pagi().offers)).toMatchObject({ offerId, targetQty });
+  });
+
+  const menus = (...names: string[]) => names.map((name) => ({ ...Pagi().offers[0], id: name, name }));
+
+  it.each([
+    "Siapkan 10 Latte dan 20 Kopi Susu harga Rp22.000",
+    "Siapkan 20 Kopi Susu dan 10 Latte harga Rp22.000",
+    "Promo 10 Es Teh dan 20 Latte harga Rp22.000",
+    "Siapkan 10 Latte dan Kopi Susu harga Rp22.000",
+    "Siapkan Kopi Susu dan 10 Latte harga Rp22.000",
+    "Siapkan 10 Latte, 20 cup Caramel Latte harga Rp22.000",
+    "Siapkan 10 Latte dan 10 Kopi Susu harga Rp22.000",
+    "Siapkan promo Latte atau Es Teh harga Rp22.000",
+    "Siapkan 10 atau 20 cup Latte, maks 30 cup, harga Rp22.000",
+  ])("asks for one menu and one quantity, and stores no plan: %s", (prompt) => {
+    const offers = menus("Latte", "Kopi Susu", "Caramel Latte", "Es Teh");
+    expect(parsePrompt(prompt, offers)).toMatchObject({ offerId: null, ambiguousMenu: true });
+    const ws = runHq({ ...Pagi(), offers }, prompt, "HQ", owner);
+    expect(ws.chat.at(-1)).toMatchObject({ status: "AWAITING_INPUT", cards: [{ type: "clarify" }] });
+    expect([ws.plans.length, ws.drafts.length]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["Siapkan 10 Latte harga Rp22.000, cek stok susu dan kopi", "Latte", 10],
+    ["Siapkan 20 Kopi Susu harga Rp22.000", "Kopi Susu", 20],
+    ["Siapkan 10 caramel latte harga Rp22.000", "Caramel Latte", 10],
+    ["Siapkan 10 latte caramel harga Rp22.000", "Caramel Latte", 10],
+    ["Siapkan 15 Es Teh harga Rp8.000", "Es Teh", 15],
+    ["Siapkan Latte 30 cup harga Rp22.000", "Latte", 30],
+    ["Siapkan 10 kopi susu harga Rp22.000, 10 cup saja", "Kopi Susu", 10],
+  ])("keeps the quantity with its menu in %s", (prompt, offerId, targetQty) => {
+    const parsed = parsePrompt(prompt, menus("Latte", "Kopi Susu", "Caramel Latte", "Es Teh"));
+    expect(parsed).toMatchObject({ offerId, targetQty });
+    expect(parsed.ambiguousMenu).toBeUndefined();
   });
 
   it.each([

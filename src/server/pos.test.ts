@@ -373,6 +373,17 @@ describe("menu, demo reset and HTTP", () => {
     expect((await rowsOf(s.owner.outletId)).events).toBe(0);
   });
 
+  it("demo history of Kedai Kopi Pagi holds whatever weekday the demo starts on", async () => {
+    for (let day = 0; day < 7; day++) {
+      const { actor } = await createDemoSession(db, "kedai-kopi-pagi", new Date(NOW.getTime() - day * 86_400_000));
+      await expectLedgerReconciles(actor.outletId);
+      const moves = await db.select().from(stockMovements).where(eq(stockMovements.outletId, actor.outletId));
+      expect(Math.min(...moves.map((m) => Number(m.balanceAfter)))).toBeGreaterThanOrEqual(0);
+      const stock = Object.fromEntries((await listInventory(db, actor)).items.map((i) => [i.name, i.available]));
+      expect(stock).toMatchObject({ "Biji Kopi": 300, "Air Mineral": 30_000, "Es Batu": 12_000, "Cup & Kemasan": 150, Croissant: 24 });
+    }
+  }, 30_000);
+
   it("resetting a demo that has a received PO and a promo sale works", async () => {
     const s = await scenario();
     const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, NOW);

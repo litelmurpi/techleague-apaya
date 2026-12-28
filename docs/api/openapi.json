@@ -396,7 +396,13 @@
                 "type": "object",
                 "properties": {
                   "presetKey": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "kedai-kopi-senja",
+                      "kedai-kopi-pagi",
+                      "toko-ritel-karya-lokal"
+                    ],
+                    "default": "kedai-kopi-senja"
                   },
                   "customFixtureRef": {
                     "$ref": "#/components/schemas/Id"
@@ -549,6 +555,78 @@
                 },
                 "required": [
                   "role"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/demo/preset": {
+      "post": {
+        "operationId": "switch_demo_preset",
+        "summary": "Switch demo business",
+        "tags": [
+          "Session"
+        ],
+        "description": "Demo workspaces only (403 otherwise). Moves the session to the visitor's demo of another preset, in the same role (AT-15). The first visit creates it; the demo they leave keeps its data. Added by Sandy on 27 Des 2026.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "presetKey": {
+                    "type": "string",
+                    "enum": [
+                      "kedai-kopi-senja",
+                      "kedai-kopi-pagi",
+                      "toko-ritel-karya-lokal"
+                    ]
+                  }
+                },
+                "required": [
+                  "presetKey"
                 ]
               }
             }
