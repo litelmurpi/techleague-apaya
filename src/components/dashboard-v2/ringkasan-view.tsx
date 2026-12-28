@@ -125,10 +125,10 @@ function KartuDraf({ d, ws, onPanel, toast }: { d: PoDraft; ws: Workspace; onPan
         <div className="min-w-0"><p className="font-semibold leading-tight">{bisa ? `Beli ${bahan(d)}` : bahan(d)}</p><p className="cb-muted text-[12.5px]">{d.items.length ? `${formatRupiah(d.totalIdr)} · ${d.supplierName}` : `Untuk ${d.offerName}`}</p></div>
       </div>
       {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{ramah(galat)}</p> : poin ? <p className="rk-poin">{bisa ? <CircleCheck size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}{poin.teks}</p> : null}
-      <div className="mt-auto grid grid-cols-2 gap-2">
+      <div className="mt-auto flex flex-wrap gap-2 *:flex-1">
         {bisa ? <button type="button" className="cb-btn cb-btn-ink" disabled={sibuk} onClick={async () => { if (await kirim(() => pintu.setujui(d.id))) toast(`Belanja ${bahan(d)} disetujui`); }}><Check size={16} aria-hidden="true" />Setujui</button>
           : <button type="button" className="cb-btn cb-btn-ink" onClick={() => onPanel(tanpaSupplier ? { type: "supplier", itemId: d.unsourced[0].itemId, draftId: d.id } : { type: "po", id: d.id })}><PackagePlus size={16} aria-hidden="true" />{tanpaSupplier ? "Isi supplier" : "Perbaiki"}</button>}
-        <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id: d.id })}><Search size={16} aria-hidden="true" />Tinjau</button>
+        <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id: d.id })}><Search size={16} aria-hidden="true" />Tinjau draf PO</button>
       </div>
     </div>
   );
@@ -268,4 +268,3 @@ function IsiUang({ periode, onClose }: { periode: Periode; onClose: () => void }
     </>
   );
 }
-

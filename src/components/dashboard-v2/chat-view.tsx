@@ -281,7 +281,7 @@ function Hasil({ c, ws, isOwner, aktif, onHarga, onPanel, onGo }: { c: Card; ws:
       return <>{draftsForCard(ws, c.draftIds).map((id) => { const d = ws.drafts.find((x) => x.id === id); if (!d) return null; const s = STATUS_BELANJA[d.status]; const buka = terbuka(d); return (
         <Baris key={id} icon={ClipboardCheck} ok={d.status === "PENDING" || d.status === "EXECUTED"} judul={d.items.length ? `Belanja ${bahan(d)} ${formatRupiah(d.totalIdr)}` : `${bahan(d)} belum punya supplier`} isi={buka ? (d.items.length ? `${d.supplierName}, dikirim ${Math.max(...d.items.map((x) => x.leadTimeDays))} hari` : undefined) : s.teks}>
           {buka ? <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:*:flex-1">
-            <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id })}>Tinjau</button>
+            <button type="button" className="cb-btn" onClick={() => onPanel({ type: "po", id })}>Tinjau draf PO</button>
             {d.status === "PENDING" ? <Setujui id={id} /> : null}
             {d.unsourced.length ? <button type="button" className="cb-btn cb-btn-ink" onClick={() => onPanel({ type: "supplier", itemId: d.unsourced[0].itemId, draftId: id })}><PackagePlus size={16} aria-hidden="true" />Isi supplier</button> : null}
           </div> : null}
