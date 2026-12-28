@@ -181,7 +181,7 @@ export type AutomationRun = {
 };
 
 export type TraceStep = {
-  agent: AgentKey;
+  agent: AgentKey | "STAFF"; // STAFF: the assistant of the staff, AI chat only
   tool: string;
   status: "ok" | "warn" | "fail" | "wait";
   summary: string;
@@ -190,6 +190,9 @@ export type TraceStep = {
 
 /** An open plan as a chat card showed it. The owner replaces exactly this one, or nothing. */
 export type OpenPlan = { planId: string; version: number; targetQty: number; priceIdr: number };
+
+/** The AI run that asked, so the choice goes on with that run. Absent on rule-based replies. */
+export type PriceQuestion = { conversationId: string; planId: string; version: number };
 
 export type Card =
   | { type: "clarify"; missing: string[]; href?: string; hrefLabel?: string }
@@ -208,10 +211,13 @@ export type Card =
       options: { priceIdr: number; marginPct: number }[];
       actionable: boolean;
       replaces?: OpenPlan | null; // server replies only
+      question?: PriceQuestion;
+      closed?: true; // the question was answered or left
     }
-  | { type: "replace"; offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan }
+  | { type: "replace"; offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces: OpenPlan; question?: PriceQuestion }
   | { type: "margin"; offerName: string; hppLines: HppLine[]; margin: MarginResult }
   | { type: "stock"; offerName: string; targetQty: number; stock: StockPlan }
+  | { type: "facts"; title: string; rows: { label: string; value: string }[]; note?: string }
   | { type: "poster"; posterId: string }
   | { type: "approval"; draftIds: string[] }
   | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean; fromPos?: boolean };
@@ -227,6 +233,8 @@ export type ChatMessage = {
   cards?: Card[];
   /** Stored on the server; absent in the browser simulation. */
   onServer?: true;
+  /** The AI thread and run it belongs to; absent on rule-based turns. */
+  ai?: { conversationId: string; runId: string };
 };
 
 export type Workspace = {

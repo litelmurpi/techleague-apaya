@@ -8,8 +8,10 @@ import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tool
 import type { ModelResolver } from "@/lib/ai/read-only";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { createRunStore } from "./agent-runs";
+import { listAiChat } from "./ai-history";
+import { listChat } from "./chat-history";
 import { ApiError } from "./errors";
-import { assertSameOrigin, fail, requestId } from "./http";
+import { assertSameOrigin, fail, ok, requestId } from "./http";
 import { loadMemory } from "./memory";
 import { listPromos } from "./pos";
 import { runBuckets } from "./rate-limit";
@@ -68,16 +70,25 @@ async function staffArtifacts(db: Database, actor: ActorScope) {
   };
 }
 
-/** Refused before a run is reserved, so it costs no quota. */
-function assertAvailable(actor: ActorScope, resolve: ModelResolver) {
-  const unavailable = (message: string) => new ApiError(503, "AI_UNAVAILABLE", message);
-  if (!actor.isDemo) throw unavailable("Chat AI baru tersedia untuk sesi demo."); // the context reader accepts synthetic data only
+const unavailable = (message: string) => new ApiError(503, "AI_UNAVAILABLE", message);
+
+/** Why the models of this role cannot be used, or null. */
+function modelProblem(actor: ActorScope, resolve: ModelResolver): string | null {
   try {
     for (const role of actor.role === "STAFF" ? (["STAFF"] as const) : (["HQ", "FINANCE", "OPS"] as const)) resolve(role);
+    return null;
   } catch (error) {
-    console.error("AI chat has no model:", error instanceof Error ? error.message : error);
-    throw unavailable("Chat AI belum diaktifkan di server ini.");
+    return error instanceof Error ? error.message : String(error);
   }
+}
+
+/** Refused before a run is reserved, so it costs no quota. */
+function assertAvailable(actor: ActorScope, resolve: ModelResolver) {
+  if (!actor.isDemo) throw unavailable("Chat AI baru tersedia untuk sesi demo."); // the context reader accepts synthetic data only
+  const problem = modelProblem(actor, resolve);
+  if (!problem) return;
+  console.error("AI chat has no model:", problem);
+  throw unavailable("Chat AI belum diaktifkan di server ini.");
 }
 
 export function createAiChat(getDatabase: () => Promise<Database> = getDb, modelResolver: ModelResolver = createModelResolver(), clock = () => new Date()) {
@@ -101,12 +112,12 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
     });
   }
 
-  async function handle(request: Request, run: (chat: ReturnType<typeof handlersFor>, actor: ActorScope) => Promise<Response>): Promise<Response> {
+  async function handle(request: Request, run: (chat: ReturnType<typeof handlersFor>, actor: ActorScope, db: Database) => Promise<Response>): Promise<Response> {
     try {
       if (request.method !== "GET") assertSameOrigin(request);
       const db = await getDatabase();
       const actor = await resolveActor(db, request, clock());
-      return await run(handlersFor(db, actor), actor);
+      return await run(handlersFor(db, actor), actor, db);
     } catch (error) {
       return fail(error, requestId(request));
     }
@@ -117,6 +128,13 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
       handle(request, (chat, actor) => {
         assertAvailable(actor, modelResolver);
         return chat.postChat(request);
+      }),
+    /** The Chat HQ page: everything this person and the agents said, and whether the next message goes to the AI. */
+    history: (request: Request) =>
+      handle(request, async (_, actor, db) => {
+        const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
+        const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
+        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) }, requestId(request));
       }),
     run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
     messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),

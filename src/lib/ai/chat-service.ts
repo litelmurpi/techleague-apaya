@@ -4,6 +4,7 @@ import { formatRupiah } from "../umkm-engine";
 import { presetKedaiKopiSenja, type Role } from "../workspace-model";
 import { createFixtureContext, parseScopedFixture } from "./context";
 import { createForecastRunner } from "./forecast";
+import type { Progress } from "./progress";
 import { canonicalId, createMemoryStore, createTrustedScope, type MemoryStore } from "./memory";
 import { createModelResolver } from "./models";
 import { createPromoArtifactStore, type PoDraftRecord, type PosterRecord, type PromoArtifactStore } from "./promo-tools";
@@ -269,9 +270,15 @@ function projectResult(result: RawResult, role: Role) {
   }
 
   const totalIdr = stock?.data && typeof stock.data.totalIdr === "number" ? stock.data.totalIdr : null;
-  const text = result.pendingAction
-    ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
+  const held = [
+    ...new Set(((stock?.data?.drafts ?? []) as { blockReasons?: string[] }[]).flatMap(d => d.blockReasons ?? [])),
+    ...((stock?.data?.missingStock ?? []) as { name: string }[]).map(item => `Stok ${item.name} belum dicatat.`),
+  ];
+  const text = result.pendingAction && result.reason === "OPEN_PLAN_EXISTS"
+    ? `Harga ${formatRupiah(result.pendingAction.options[0])} lolos margin, tetapi rencana lain untuk menu ini masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`
+    : result.pendingAction ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
+    : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`
     : result.status === "AWAITING_INPUT" ? "Butuh klarifikasi atau data tambahan sebelum melanjutkan."
     : role === "OWNER" && totalIdr !== null ? `Rencana lolos margin. Estimasi pembelian bahan ${formatRupiah(totalIdr)} (simulasi; tidak ada PO yang disetujui).`
       + (draft ? ` Draft PO v${draft.version} menunggu persetujuan owner.` : "") + (poster ? " Poster promo PNG siap ditinjau." : "")
@@ -341,9 +348,9 @@ export function createChatHandlers(deps: ChatDeps) {
     return { actor, scope: { workspaceId: actor.workspaceId, outletId: actor.outletId, actorId: actor.actorId, actorRole: actor.role } };
   }
 
-  function promoFor(actor: ActorAuth, memory: OutletMemory) {
+  function promoFor(actor: ActorAuth, memory: OutletMemory, progress: Progress) {
     return createPromoSession(memory.readFixture, actor.workspaceId, deps.modelResolver, {
-      memoryStore: memory.store, outletId: actor.outletId, artifactStore, clock: clockMs,
+      memoryStore: memory.store, outletId: actor.outletId, artifactStore, clock: clockMs, progress,
       getOpenPlan: deps.getOpenPlan ? offerId => deps.getOpenPlan!(actor, offerId) : undefined,
     });
   }
@@ -358,7 +365,7 @@ export function createChatHandlers(deps: ChatDeps) {
   }
 
   /** Staff, PERSONAL and MULTI_MENTION routes: read-only specialists with role-scoped business tools from the shared artifact store. */
-  async function runSpecialists(session: LiveSession, actor: ActorAuth, message: string, target: MessageRequest["target"], runId: string, memory: OutletMemory): Promise<RawResult> {
+  async function runSpecialists(session: LiveSession, actor: ActorAuth, message: string, target: MessageRequest["target"], runId: string, memory: OutletMemory, progress: Progress): Promise<RawResult> {
     if (session.busy) return { status: "FAILED", reason: "SESSION_BUSY", trace: [] };
     session.busy = true;
     try {
@@ -373,7 +380,7 @@ export function createChatHandlers(deps: ChatDeps) {
         const result = await runReadOnlyAgent(agent, context, deps.modelResolver, message, signal, history, {
           fixture, workspaceId, outletId, actorId, artifactStore, memoryStore: memory.store, forecastRunner, clock: clockMs,
           ...(agent === "FINANCE" ? { trustedScope: createTrustedScope({ workspaceId, outletId, agentRole: "FINANCE", runId }) } : {}),
-        });
+        }, progress);
         if (result.status !== "FAILED") session.history.set(agent, [...history, message].slice(-3));
         replies.push({ agent, ...result });
         if (signal.aborted) break;
@@ -523,6 +530,28 @@ export function createChatHandlers(deps: ChatDeps) {
       }
     }
 
+    // The steps go out while the agents work. Cards and text wait for the commit in `finish`.
+    let currentAgent: string | null = null;
+    let stepsOpen = true; // a tool that outlives its run must not write behind the result
+    const progress: Progress = {
+      agent(name, modelId) {
+        if (!stepsOpen || name === currentAgent) return;
+        currentAgent = name;
+        emit({ type: "agent.started", subRunId: randomUUID(), agent: name as Agent, modelId });
+      },
+      tool({ agent: name, modelId, tool }) {
+        progress.agent(name, modelId);
+        const traceId = randomUUID();
+        const by = name as Agent;
+        if (stepsOpen) emit({ type: "tool.started", traceId, agent: by, tool, status: "running" });
+        return (status, durationMs) => {
+          if (!stepsOpen) return;
+          run.trace.push({ traceId, agent: by, modelId, tool, status, durationMs });
+          emit({ type: "tool.completed", traceId, resultRef: { entityType: "trace", id: traceId }, safeSummary: `${tool}: ${status}`, durationMs: Math.max(0, Math.round(durationMs)), status });
+        };
+      },
+    };
+
     async function execute() {
       const messageId = randomUUID();
       try {
@@ -538,7 +567,7 @@ export function createChatHandlers(deps: ChatDeps) {
             if (session.promoBusy) throw new Error("Promo session busy.");
             session.promoBusy = true;
             try {
-              promo = promoFor(actor, memory);
+              promo = promoFor(actor, memory, progress);
               result = "action" in input
                 ? await promo.selectPrice(input.action, resumePlan) as RawResult
                 : await promo.start(input.message) as RawResult;
@@ -546,24 +575,13 @@ export function createChatHandlers(deps: ChatDeps) {
               session.promoBusy = false;
             }
           } else {
-            result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId, memory);
+            result = await runSpecialists(session, actor, input.message, actor.role === "OWNER" ? input.target : undefined, runId, memory, progress);
           }
         } catch {
           result = { status: "FAILED", reason: "RUN_FAILED", trace: [] };
         }
 
-        let currentAgent: string | null = null;
-        for (const step of result.trace ?? []) {
-          const agent = step.agent as Agent;
-          if (agent !== currentAgent) {
-            currentAgent = agent;
-            emit({ type: "agent.started", subRunId: randomUUID(), agent, modelId: step.modelId ?? "unknown" });
-          }
-          const traceId = randomUUID();
-          run.trace.push({ traceId, agent, modelId: step.modelId ?? "unknown", tool: step.tool, status: step.status, durationMs: step.durationMs });
-          emit({ type: "tool.started", traceId, agent, tool: step.tool, status: "running" });
-          emit({ type: "tool.completed", traceId, resultRef: { entityType: "trace", id: traceId }, safeSummary: `${step.tool}: ${step.status}`, durationMs: Math.max(0, Math.round(step.durationMs)), status: step.status });
-        }
+        stepsOpen = false;
         const { cards, text } = projectResult(result, actor.role);
         const visibleCards = actor.role === "STAFF" ? cards.map(card => ({ ...card, typedPayload: sanitizeForStaff(card.typedPayload) as Record<string, unknown> })) : cards;
         const resultEvents: EventBody[] = visibleCards.map(card => ({ type: "card.upsert", ...card }));
