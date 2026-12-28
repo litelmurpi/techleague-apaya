@@ -4,33 +4,41 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
-import { movePreset, moveSession } from "@/lib/session-role";
+import { ApiFailure, api } from "@/lib/api";
 import type { Role } from "@/lib/workspace-model";
-import { actions } from "@/lib/workspace-store";
+import { pintu } from "@/components/dashboard-v2/pintu";
 import { Btn, Field, inputCls } from "./ui";
 import { ThemeToggle, useThemeScope } from "./theme-toggle";
 
-const QUICK: { label: string; detail: string; ws: string; preset: string; role: Role; icon: LucideIcon; tag: string }[] = [
-  { label: "Masuk sebagai Pemilik", detail: "Kedai Kopi Senja · F&B", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "OWNER", icon: ShieldCheck, tag: "OWNER" },
-  { label: "Masuk sebagai Staf", detail: "Kedai Kopi Senja · uji AT-09", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "STAFF", icon: UserRound, tag: "STAFF" },
-  { label: "Coba kedai kedua", detail: "Kedai Kopi Pagi · F&B", ws: "ws-kopi-pagi", preset: "kedai-kopi-pagi", role: "OWNER", icon: Coffee, tag: "OWNER" },
+const QUICK: { label: string; detail: string; preset: string; role: Role; icon: LucideIcon; tag: string }[] = [
+  { label: "Masuk sebagai Pemilik", detail: "Kedai Kopi Senja · F&B", preset: "kedai-kopi-senja", role: "OWNER", icon: ShieldCheck, tag: "OWNER" },
+  { label: "Masuk sebagai Staf", detail: "Kedai Kopi Senja · uji AT-09", preset: "kedai-kopi-senja", role: "STAFF", icon: UserRound, tag: "STAFF" },
+  { label: "Coba kedai kedua", detail: "Kedai Kopi Pagi · F&B", preset: "kedai-kopi-pagi", role: "OWNER", icon: Coffee, tag: "OWNER" },
 ];
 
 export function LoginCard() {
-  const router = useRouter();
   useThemeScope();
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
 
-  async function enter({ ws, preset, role }: Pick<(typeof QUICK)[number], "ws" | "preset" | "role">) {
+  async function enter({ preset, role }: Pick<(typeof QUICK)[number], "preset" | "role">) {
+    setBusy(true);
+    setError(null);
     try {
-      // A session from an earlier visit follows the choice made here.
-      await moveSession(role);
-      await movePreset(preset);
+      // A session from an earlier visit moves to the choice made here; without one a new demo starts, as OWNER.
+      await api("/api/demo/preset", { body: { presetKey: preset } }).catch((e) => {
+        if (e instanceof ApiFailure && e.status === 401) return api("/api/demo", { body: { presetKey: preset } });
+        throw e;
+      });
+      await api("/api/demo/role", { body: { role } });
     } catch (e) {
-      return setError(e instanceof Error ? e.message : "Sesi gagal diganti.");
+      setBusy(false);
+      return setError(e instanceof Error ? e.message : "Sesi gagal dibuka.");
     }
-    actions.enterDemo(ws, role);
-    router.push(role === "STAFF" ? "/dashboard/pos" : "/dashboard");
+    // Read the new session first, so the dashboard never shows what it held for the previous one.
+    await pintu.muatUlang();
+    router.push("/dashboard");
   }
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -91,12 +99,12 @@ export function LoginCard() {
                   {error}
                 </p>
               ) : null}
-              <Btn type="submit" variant="primary" icon={LogIn} className="mt-1 w-full">
+              <Btn type="submit" variant="primary" disabled={busy} icon={LogIn} className="mt-1 w-full">
                 Masuk
               </Btn>
             </form>
             <p className="rounded-[10px] bg-[var(--d-soft)] px-3 py-2 text-[12.5px] text-[var(--d-mute)]">
-              Mockup frontend: sesi demo lokal di browser ini, belum terhubung ke autentikasi backend.
+              Akun sungguhan belum tersedia. Email dan kata sandi tidak dikirim ke mana pun; tombol Masuk membuka sesi demo.
             </p>
           </section>
 
@@ -110,7 +118,8 @@ export function LoginCard() {
                 <li key={q.label}>
                   <button
                     type="button"
-                    onClick={() => enter(q)}
+                    disabled={busy}
+                    onClick={() => void enter(q)}
                     className="flex w-full items-center gap-3 rounded-[12px] border border-[#26292a] bg-[var(--d-rail-2)] p-3 text-left transition-colors hover:border-[#3a3e40] hover:bg-[#1d2021]"
                   >
                     <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[#262829]">
@@ -125,7 +134,7 @@ export function LoginCard() {
                 </li>
               ))}
             </ul>
-            <p className="mt-auto pt-2 text-[12.5px] text-[var(--d-rail-mute)]">Data contoh sintetis. Reset kapan saja dari sidebar.</p>
+            <p className="mt-auto pt-2 text-[12.5px] text-[var(--d-rail-mute)]">Data contoh sintetis. Reset kapan saja dari Pengaturan.</p>
           </section>
         </div>
       </main>

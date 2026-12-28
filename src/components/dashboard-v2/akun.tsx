@@ -3,19 +3,24 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Plus, Store, Trash2 } from "lucide-react";
-import type { BusinessType, Role, Workspace } from "./mesin/workspace-model";
+import { Check, Plus, Store } from "lucide-react";
+import type { BusinessType, Role, Sesi } from "./kedai";
 import { pintu, useKirim } from "./pintu";
-import { Isian, KepalaPanel, Konfirmasi, PanelKanan, angka, ribuan } from "./bagian";
+import { Isian, KepalaPanel, PanelKanan, angka, ribuan } from "./bagian";
 import { ramah } from "./bahasa";
 
 const inisial = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase()).join("");
-const MILIK_SENDIRI = "ws-custom-";
+const CONTOH = [{ key: "kedai-kopi-senja", nama: "Kedai Kopi Senja" }, { key: "kedai-kopi-pagi", nama: "Kedai Kopi Pagi" }, { key: "toko-ritel-karya-lokal", nama: "Toko Ritel Karya Lokal" }];
+const AKUN: { role: Role; nama: string; jabatan: string }[] = [{ role: "OWNER", nama: "Pemilik", jabatan: "Melihat uang dan memutuskan" }, { role: "STAFF", nama: "Staf", jabatan: "Kasir, stok, dan tugas" }];
 
-export function GantiAkun({ role, ws, usaha, pemilik, staf, toast }: { role: Role; ws: Workspace; usaha: Workspace[]; pemilik: string; staf: string; toast: (t: string) => void }) {
+/** Usaha yang bisa dibuka di sesi demo ini: contoh bawaan, dan satu usaha buatan sendiri. */
+export const daftarUsaha = (sesi: Sesi) => [...CONTOH, ...(sesi.ownBusiness ? [{ key: "custom", nama: sesi.ownBusiness.name }] : [])];
+
+export function GantiAkun({ sesi, toast }: { sesi: Sesi; toast: (t: string) => void }) {
+  const role = sesi.actor.role, usaha = daftarUsaha(sesi), dibuka = sesi.workspace.presetKey ?? "custom";
   const [buka, setBuka] = useState(false);
   const [form, setForm] = useState(0);
-  const [hapus, setHapus] = useState<Workspace | null>(null);
+  const [sibuk, setSibuk] = useState(false);
   const akar = useRef<HTMLDivElement>(null), tombol = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!buka) return;
@@ -24,31 +29,28 @@ export function GantiAkun({ role, ws, usaha, pemilik, staf, toast }: { role: Rol
     window.addEventListener("pointerdown", luar); window.addEventListener("keydown", esc);
     return () => { window.removeEventListener("pointerdown", luar); window.removeEventListener("keydown", esc); };
   }, [buka]);
-  const akun: { role: Role; nama: string; jabatan: string }[] = [{ role: "OWNER", nama: pemilik, jabatan: "Pemilik" }, { role: "STAFF", nama: staf, jabatan: "Staf" }];
-  const aku = akun.find((a) => a.role === role)!;
-  const ganti = async (a: (typeof akun)[number]) => { setBuka(false); if (a.role === role) return; const r = await pintu.gantiAkun(a.role); toast(r.ok ? `Masuk sebagai ${a.nama}, ${a.jabatan}` : r.message); };
-  const pindah = async (w: Workspace) => { setBuka(false); if (w.id === ws.id) return; const r = await pintu.pindahUsaha(w.id); toast(r.ok ? `Pindah ke ${w.name}` : r.message); };
+  const aku = AKUN.find((a) => a.role === role)!;
+  const jalankan = async (kerja: ReturnType<typeof pintu.gantiAkun>, pesan: string) => { setBuka(false); setSibuk(true); const r = await kerja; setSibuk(false); toast(r.ok ? pesan : r.message); };
+  const ganti = (a: (typeof AKUN)[number]) => (a.role === role ? setBuka(false) : void jalankan(pintu.gantiAkun(a.role), `Sekarang sebagai ${a.nama}`));
+  const pindah = (w: { key: string; nama: string }) => (w.key === dibuka ? setBuka(false) : void jalankan(pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`));
 
   return (
     <div ref={akar} className="relative">
-      <button ref={tombol} type="button" className="rk-akun" aria-haspopup="true" aria-expanded={buka} aria-label={`Ganti akun, sekarang ${aku.nama}, ${aku.jabatan}`} onClick={() => setBuka((x) => !x)}>
-        <span className="rk-foto" data-peran={role} aria-hidden="true">{inisial(aku.nama)}</span><span className="max-sm:hidden lg:max-[1200px]:hidden">{aku.jabatan}</span>
+      <button ref={tombol} type="button" className="rk-akun" aria-haspopup="true" aria-expanded={buka} aria-label={`Ganti akun, sekarang ${aku.nama}`} disabled={sibuk} onClick={() => setBuka((x) => !x)}>
+        <span className="rk-foto" data-peran={role} aria-hidden="true">{inisial(aku.nama)}</span><span className="max-sm:hidden lg:max-[1200px]:hidden">{aku.nama}</span>
       </button>
       <AnimatePresence>
         {buka ? (
           <motion.div className="cb-float absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] rounded-[22px] p-2" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={{ duration: 0.22 }}>
             <p className="cb-muted px-3 pb-1 pt-2 text-[12.5px] font-medium">Ganti akun</p>
-            <ul>{akun.map((a) => <li key={a.role}><button type="button" className="rk-baris py-2.5!" aria-current={a.role === role ? "true" : undefined} onClick={() => void ganti(a)}><span className="rk-foto" data-peran={a.role} aria-hidden="true">{inisial(a.nama)}</span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{a.nama}</b><span className="cb-muted text-[12.5px]">{a.jabatan}</span></span>{a.role === role ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
+            <ul>{AKUN.map((a) => <li key={a.role}><button type="button" className="rk-baris py-2.5!" aria-current={a.role === role ? "true" : undefined} onClick={() => ganti(a)}><span className="rk-foto" data-peran={a.role} aria-hidden="true">{inisial(a.nama)}</span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{a.nama}</b><span className="cb-muted text-[12.5px]">{a.jabatan}</span></span>{a.role === role ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
             <p className="cb-muted px-3 pb-1 pt-3 text-[12.5px] font-medium">Usaha</p>
-            <ul>{usaha.map((w) => <li key={w.id} className="flex items-center gap-1"><button type="button" className="rk-baris min-w-0 flex-1 py-2.5!" aria-current={w.id === ws.id ? "true" : undefined} onClick={() => void pindah(w)}><Store size={17} className="cb-muted flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate font-medium">{w.name}</span>{w.id === ws.id ? <Check size={17} aria-hidden="true" /> : null}</button>{role === "OWNER" && w.id.startsWith(MILIK_SENDIRI) ? <button type="button" className="grid h-11 w-11 flex-none place-items-center rounded-full text-[var(--cb-down)] hover:bg-[var(--cb-well)]" aria-label={`Hapus ${w.name}`} onClick={() => { setBuka(false); setHapus(w); }}><Trash2 size={17} aria-hidden="true" /></button> : null}</li>)}</ul>
-            {role === "OWNER" && !usaha.some((w) => w.id.startsWith(MILIK_SENDIRI)) ? <button type="button" className="rk-baris py-2.5! font-medium" onClick={() => { setBuka(false); setForm(Date.now()); }}><Plus size={17} className="cb-muted flex-none" aria-hidden="true" />Buat usaha sendiri</button> : null}
+            <ul>{usaha.map((w) => <li key={w.key}><button type="button" className="rk-baris py-2.5!" aria-current={w.key === dibuka ? "true" : undefined} onClick={() => pindah(w)}><Store size={17} className="cb-muted flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate font-medium">{w.nama}</span>{w.key === dibuka ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
+            {role === "OWNER" && !sesi.ownBusiness ? <button type="button" className="rk-baris py-2.5! font-medium" onClick={() => { setBuka(false); setForm(Date.now()); }}><Plus size={17} className="cb-muted flex-none" aria-hidden="true" />Buat usaha sendiri</button> : null}
           </motion.div>
         ) : null}
       </AnimatePresence>
       <PanelKanan buka={form > 0} onClose={() => setForm(0)} judulId="usaha-panel">{form ? <FormUsaha key={form} onClose={() => setForm(0)} toast={toast} /> : null}</PanelKanan>
-      <Konfirmasi buka={!!hapus} judul="Hapus usaha?" aksi="Hapus usaha" onBatal={() => setHapus(null)} onYa={async () => { if (!hapus) return; const r = await pintu.hapusUsaha(hapus.id); toast(r.ok ? `${hapus.name} dihapus` : r.message); setHapus(null); }}>
-        <b className="font-semibold text-[var(--cb-text)]">{hapus?.name}</b> beserta {hapus?.offers.length ?? 0} menu, {hapus?.items.length ?? 0} bahan, {hapus?.sales?.length ?? 0} transaksi, dan semua percakapannya akan hilang. Ini tidak bisa dikembalikan.
-      </Konfirmasi>
     </div>
   );
 }

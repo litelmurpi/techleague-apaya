@@ -5,9 +5,9 @@ import { useState, type FormEvent } from "react";
 import { Calculator, CircleAlert } from "lucide-react";
 import { Isian, KepalaPanel, angka, ribuan } from "./bagian";
 import { ramah, untungTeks } from "./bahasa";
-import { rencanaTerbuka } from "./chat-hq";
-import { calculateOfferHpp, evaluateMargin, formatRupiah } from "./mesin/umkm-engine";
-import type { Workspace } from "./mesin/workspace-model";
+import { rencanaTerbuka } from "./belanja-model";
+import { calculateOfferHpp, evaluateMargin, formatRupiah } from "@/lib/umkm-engine";
+import type { Workspace } from "./kedai";
 import { pintu, useKirim } from "./pintu";
 
 export function FormRencana({ ws, onClose, onJadi }: { ws: Workspace; onClose: () => void; onJadi: (offerId: string) => void }) {

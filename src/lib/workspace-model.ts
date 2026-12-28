@@ -705,7 +705,7 @@ export function executePlan(input: Workspace, req: PlanRequest, { role, now }: P
   });
   if (!offer) {
     steps.push({ agent: "HQ", tool: "resolve_offer", status: "wait", summary: "Produk/paket tidak ditemukan di katalog", ms: 0 });
-    cards.push({ type: "clarify", missing: ["Produk atau paket yang ada di katalog"], href: "/dashboard/data", hrefLabel: "Buka Data Usaha" });
+    cards.push({ type: "clarify", missing: ["Produk atau paket yang ada di katalog"], href: "/dashboard/menu", hrefLabel: "Buka Data Usaha" });
     return { ws, steps, cards, text: "Paket itu belum ada di katalog. Pilih paket yang terdaftar atau tambahkan di Data Usaha.", status: "AWAITING_INPUT", planId: null };
   }
 
@@ -714,7 +714,7 @@ export function executePlan(input: Workspace, req: PlanRequest, { role, now }: P
   if (!hpp.ok) {
     const names = hpp.issues.map((i) => `${i.name} (${issueLabel(i.reason)})`);
     steps.push({ agent: "FINANCE", tool: "get_offer_cost", status: "fail", summary: `Kalkulasi berhenti: ${names.join(", ")}`, ms: hppMs });
-    cards.push({ type: "clarify", missing: names, href: "/dashboard/data", hrefLabel: "Lengkapi di Data Usaha" });
+    cards.push({ type: "clarify", missing: names, href: "/dashboard/menu", hrefLabel: "Lengkapi di Data Usaha" });
     pushAudit(ws, now, "AGENT", "PLAN_AWAITING_INPUT", offer.name, `Data kurang: ${names.join(", ")}`, "BLOCKED");
     return {
       ws,
@@ -811,7 +811,7 @@ export function executePlan(input: Workspace, req: PlanRequest, { role, now }: P
   if (stock.missingStock.length > 0) {
     const names = stock.missingStock.map((m) => `Stok ${m.name} kosong (belum dicatat)`);
     steps.push({ agent: "OPS", tool: "check_stock", status: "fail", summary: names.join(", "), ms: stockMs });
-    cards.push({ type: "clarify", missing: names, href: "/dashboard/data", hrefLabel: "Catat stok di Data Usaha" });
+    cards.push({ type: "clarify", missing: names, href: "/dashboard/menu", hrefLabel: "Catat stok di Data Usaha" });
     plan.status = "AWAITING_PRICE";
     return { ws, steps, cards, text: "Margin aman, tetapi catatan stok belum lengkap. Catat stoknya dulu agar Ops bisa menghitung kebutuhan.", status: "AWAITING_INPUT", planId: plan.id };
   }
@@ -1229,7 +1229,7 @@ export function recommendations(ev: CampaignEvaluation, thresholdPct: number, pe
   return out;
 }
 
-export function perishableNamesFor(ws: Workspace, offerId: string): string[] {
+export function perishableNamesFor(ws: Pick<Workspace, "offers" | "items">, offerId: string): string[] {
   const offer = ws.offers.find((o) => o.id === offerId);
   return (offer?.components ?? [])
     .map((c) => ws.items.find((i) => i.id === c.itemId))
@@ -1540,7 +1540,7 @@ function answer(ws: Workspace, prompt: string, route: Route, actor: PlanActor): 
       ws,
       status: "AWAITING_INPUT",
       steps: [ctx, { agent: "HQ", tool: "parse_goal", status: "wait", summary: `Butuh klarifikasi: ${missing.join("; ")}`, ms: 0 }],
-      cards: [{ type: "clarify", missing, ...(ws.offers.length ? {} : { href: "/dashboard/data", hrefLabel: "Tambah produk di Data Usaha" }) }],
+      cards: [{ type: "clarify", missing, ...(ws.offers.length ? {} : { href: "/dashboard/menu", hrefLabel: "Tambah produk di Data Usaha" }) }],
       text: "Saya butuh data berikut sebelum menghitung apa pun:",
     };
   }
@@ -1569,7 +1569,7 @@ function readOnlyAnswer(ws: Workspace, ctx: TraceStep, route: Route, offerId: st
     if (!hpp.ok) {
       const names = hpp.issues.map((i) => `${i.name} (${issueLabel(i.reason)})`);
       steps.push({ agent: "FINANCE", tool: "get_offer_cost", status: "fail", summary: names.join(", "), ms: 0 });
-      cards.push({ type: "clarify", missing: names, href: "/dashboard/data", hrefLabel: "Lengkapi di Data Usaha" });
+      cards.push({ type: "clarify", missing: names, href: "/dashboard/menu", hrefLabel: "Lengkapi di Data Usaha" });
       return { ws, steps, cards, text: "Data biaya belum lengkap:", status: "AWAITING_INPUT" };
     }
   }

@@ -1,22 +1,29 @@
 "use client";
 // Stok untuk Staf: barang datang dari pesanan atau belanja langsung, sisa bahan, dan buku stok. Tanpa harga dan total.
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ArrowDownUp, Check, Package, PackageCheck, PackagePlus, Plus, Search, Truck } from "lucide-react";
-import { formatQty, type InventoryItem } from "./mesin/umkm-engine";
-import type { Workspace } from "./mesin/workspace-model";
+import { formatQty } from "@/lib/umkm-engine";
+import { stokStaf, type Bahan, type BarisMutasi, type Pesanan, type StokBahan, type Workspace } from "./kedai";
 import { Bola, Isian, Judul, KepalaPanel, Kosong, Kotak, PanelKanan, Tab } from "./bagian";
 import { waktuTeks } from "./bahasa";
 import { BESAR, cukupUntuk, desimal, keAngka, keTeks } from "./data-view";
-import { bukuStok, pantauan, pesananTerbuka, type BarisMutasi, type StokBahan } from "./operasional";
-import { pintu, useKirim } from "./pintu";
+import { pintu, useAngka, useKirim } from "./pintu";
 
-type Pesanan = ReturnType<typeof pesananTerbuka>[number];
 type Form = { p?: Pesanan; kunci: number };
 export const STATUS_STOK: Record<StokBahan["status"], [string, string]> = { HABIS: ["Habis", "stop"], MENIPIS: ["Menipis", "awas"], KOSONG: ["Belum dihitung", "awas"], AMAN: ["Aman", ""] };
 const JENIS: Record<BarisMutasi["jenis"], string> = { TERJUAL: "Terjual", BATAL: "Transaksi dibatalkan", DATANG: "Barang datang", KOREKSI: "Koreksi" };
 
-export function StokView({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
+/** Pemilik melihat perkiraan habisnya; Staf hanya status, karena perkiraan memakai data penjualan dan supplier. */
+export function StokView({ isOwner, ...p }: { ws: Workspace; isOwner: boolean; toast: (t: string) => void }) {
+  return isOwner ? <StokPemilik {...p} /> : <Isi {...p} stok={stokStaf(p.ws)} />;
+}
+function StokPemilik(p: { ws: Workspace; toast: (t: string) => void }) {
+  const { ringkas } = useAngka("7");
+  return <Isi {...p} stok={ringkas?.stok ?? stokStaf(p.ws)} />;
+}
+
+function Isi({ ws, stok, toast }: { ws: Workspace; stok: StokBahan[]; toast: (t: string) => void }) {
   const [tab, setTab] = useState<"sisa" | "riwayat">("sisa");
   const [cari, setCari] = useState("");
   const [form, setForm] = useState<Form | null>(null);
@@ -25,9 +32,9 @@ export function StokView({ ws, toast }: { ws: Workspace; toast: (t: string) => v
   const [now] = useState(Date.now);
   const buka = (p?: Pesanan) => setForm({ p, kunci: (isi?.kunci ?? 0) + 1 });
   const tutup = (pesan?: string) => { setForm(null); if (pesan) toast(pesan); };
-  const pesanan = pesananTerbuka(ws);
+  const pesanan = ws.pesanan;
   const cocok = (n: string) => n.toLowerCase().includes(cari.trim().toLowerCase());
-  const daftar = pantauan(ws, now).filter((s) => cocok(s.nama));
+  const daftar = stok.filter((s) => cocok(s.nama) && ws.items.some((b) => b.id === s.itemId));
 
   return (
     <div className="rk grid gap-4">
@@ -35,9 +42,9 @@ export function StokView({ ws, toast }: { ws: Workspace; toast: (t: string) => v
         <Kotak label="Menunggu barang datang" className="p-5">
           <Judul icon={Truck} extra={<span className="rk-hitung">{pesanan.length}</span>}>Menunggu barang datang</Judul>
           <ul className="mt-2 divide-y divide-[var(--cb-line)]">{pesanan.map((p) => (
-            <li key={p.po.id} className="flex flex-wrap items-center gap-3 py-3">
+            <li key={p.id} className="flex flex-wrap items-center gap-3 py-3">
               <Bola icon={Truck} warna="ops" />
-              <div className="min-w-[180px] flex-1"><p className="font-semibold">{p.baris.filter((b) => b.sisa > 0).map((b) => `${b.nama} ${formatQty(b.sisa, b.unit)}`).join(", ")}</p><p className="cb-muted text-[13px]">{p.po.poNumber}, dipesan {waktuTeks(p.po.createdAt, now)}{p.po.diterima ? ", sudah datang sebagian" : ""}</p></div>
+              <div className="min-w-[180px] flex-1"><p className="font-semibold">{p.baris.filter((b) => b.sisa > 0).map((b) => `${b.nama} ${formatQty(b.sisa, b.unit)}`).join(", ")}</p><p className="cb-muted text-[13px]">{p.poNumber}, dipesan {waktuTeks(p.at, now)}{p.baris.some((b) => b.datang > 0) ? ", sudah datang sebagian" : ""}</p></div>
               <button type="button" className="cb-btn cb-btn-ink max-sm:h-12! max-sm:w-full" onClick={() => buka(p)}><PackageCheck size={16} aria-hidden="true" />Barang datang</button>
             </li>
           ))}</ul>
@@ -71,7 +78,7 @@ export function StokView({ ws, toast }: { ws: Workspace; toast: (t: string) => v
 
 function Buku({ ws, cocok, now }: { ws: Workspace; cocok: (n: string) => boolean; now: number }) {
   const [banyak, setBanyak] = useState(40);
-  const semua = useMemo(() => bukuStok(ws), [ws]);
+  const semua = ws.mutasi;
   const baris = semua.filter((m) => cocok(m.nama));
   return (
     <Kotak key="riwayat" label="Buku stok" className="px-5 py-2 max-sm:px-4">
@@ -96,11 +103,11 @@ function FormPesanan({ p, onClose }: { p: Pesanan; onClose: (pesan?: string) => 
   const simpan = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const alasan = String(new FormData(e.currentTarget).get("catatan") ?? "");
-    if (await kirim(() => pintu.terimaBarang({ poId: p.po.id, isi: Object.fromEntries(baris.map((b) => [b.itemId, keAngka(isi[b.itemId]) * BESAR[b.unit].kali])), alasan }))) onClose("Stok bertambah");
+    if (await kirim(() => pintu.terimaBarang({ pesanan: p, isi: Object.fromEntries(baris.map((b) => [b.itemId, keAngka(isi[b.itemId]) * BESAR[b.unit].kali])), alasan }))) onClose("Stok bertambah");
   };
   return (
     <form onSubmit={simpan} onChange={() => setGalat("")} noValidate className="flex min-h-0 flex-1 flex-col">
-      <KepalaPanel id="stok-panel" judul="Barang datang" sub={p.po.poNumber} onClose={() => onClose()} />
+      <KepalaPanel id="stok-panel" judul="Barang datang" sub={p.poNumber} onClose={() => onClose()} />
       <div className="cb-scroll grid flex-1 content-start gap-4 overflow-y-auto px-6 pb-6 max-sm:px-5">
         {baris.map((b) => <div key={b.itemId} className="cb-well grid gap-3 rounded-[20px] p-4"><p className="flex justify-between gap-3"><b className="font-semibold">{b.nama}</b><span className="cb-muted">Ditunggu {formatQty(b.sisa, b.unit)}</span></p><Jumlah label="Yang datang" satuan={BESAR[b.unit].nama} value={isi[b.itemId]} onChange={(v) => setIsi((x) => ({ ...x, [b.itemId]: v }))} /></div>)}
         <Isian label="Catatan"><input name="catatan" className="cb-input h-12!" maxLength={150} placeholder="Boleh dikosongkan" /></Isian>
@@ -110,7 +117,7 @@ function FormPesanan({ p, onClose }: { p: Pesanan; onClose: (pesan?: string) => 
   );
 }
 
-function FormMasuk({ bahan, onClose }: { bahan: InventoryItem[]; onClose: (pesan?: string) => void }) {
+function FormMasuk({ bahan, onClose }: { bahan: Bahan[]; onClose: (pesan?: string) => void }) {
   const [item, setItem] = useState(bahan[0]?.id ?? "");
   const [jumlah, setJumlah] = useState("");
   const { sibuk, galat, setGalat, kirim } = useKirim("Barang gagal dicatat.");

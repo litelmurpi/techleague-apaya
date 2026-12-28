@@ -3072,7 +3072,7 @@
                               "sales": {
                                 "anyOf": [
                                   {
-                                    "$ref": "#/components/schemas/SalesAmounts"
+                                    "$ref": "#/components/schemas/SalesPointAmounts"
                                   },
                                   {
                                     "type": "null"
@@ -3083,7 +3083,7 @@
                               "previous": {
                                 "anyOf": [
                                   {
-                                    "$ref": "#/components/schemas/SalesAmounts"
+                                    "$ref": "#/components/schemas/SalesPointAmounts"
                                   },
                                   {
                                     "type": "null"
@@ -8780,6 +8780,26 @@
           "grossProfitIdr"
         ],
         "description": "Committed POS sales only, from the price and HPP stored on each sale line. A voided sale leaves the day it was sold on."
+      },
+      "SalesPointAmounts": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SalesAmounts"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "transactions": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "transactions"
+            ]
+          }
+        ],
+        "description": "One day or hour of the series. The transactions of all points add up to those of the period."
       },
       "SalesTotals": {
         "allOf": [

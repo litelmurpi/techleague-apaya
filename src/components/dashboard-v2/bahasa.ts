@@ -1,6 +1,7 @@
 // Menerjemahkan teks mesin (HPP, PENDING, guardrail) ke bahasa pemilik kedai. Tidak ada hitungan bisnis di sini.
 // ponytail: pemetaan teks; pindah ke field terstruktur bila mesin nanti mengirim hasil per kolom.
-import type { AgentKey, AuditEvent, AutomationJob, AutomationRun, PlanStatus } from "./mesin/workspace-model";
+import { auditActionLabel } from "@/lib/audit-view";
+import type { AgentKey, AuditEvent, PlanStatus } from "./kedai";
 
 const HARI_MS = 86_400_000;
 const WIB_MS = 7 * 3_600_000;
@@ -55,29 +56,6 @@ const GANTI: [RegExp, string][] = [
 export const untungTeks = (pct: number) => `${Math.floor(pct)}%`;
 export const ramah = (s: string) => GANTI.reduce((t, [a, b]) => t.replace(a, b), s.replace(/\b(?:Finance|Ops|Creative): (.)/g, (_, c: string) => c.toUpperCase()).replace(/\d+ draf PO menunggu persetujuan · \d+ draf diblokir\./g, (x) => antrean(x))).replace(/\bv\d+\b ?/g, "").replace(/(\d+),\d\d%/g, "$1%").replace(/ {2,}/g, " ").trim();
 
-const NAMA_HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-const POLA = { daily: "Setiap hari", weekdays: "Senin sampai Jumat", weekly: "Setiap Senin", monthly: "Setiap tanggal 1" };
-/** "Setiap Selasa, Kamis dan Sabtu", diurutkan mulai Senin. */
-export function jadwalTeks({ cadence, days }: Pick<AutomationJob, "cadence" | "days">): string {
-  if (!days) return POLA[cadence];
-  if (days.length === 7) return POLA.daily;
-  const n = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => NAMA_HARI[d]);
-  return `Setiap ${n.length > 1 ? `${n.slice(0, -1).join(", ")} dan ${n.at(-1)}` : n[0]}`;
-}
-
-/** Menebak pekerjaan dari tulisan bebas. Yang tidak dikenali menjadi pengingat biasa, bukan janji yang tidak bisa dikerjakan. */
-export function tafsirTugas(teks: string): "OPS" | "FINANCE" | "HQ" | "CATATAN" {
-  const t = teks.toLowerCase();
-  if (/belanja|keputusan|persetujuan/.test(t) && /ingat|belum|menunggu|tunggu/.test(t)) return "HQ";
-  if (/^\s*(tolong\s+)?ingat/.test(t)) return "CATATAN";
-  if (/\bstok\b|\bbahan\b|\brestok\b|\bhabis\b|\bmenipis\b/.test(t)) return "OPS";
-  if (/\buntung\b|\bmodal\b|\bmargin\b|\brugi\b/.test(t)) return "FINANCE";
-  return "CATATAN";
-}
-
-const TUGAS: Record<string, string> = { "automation-stock": "Cek stok", "automation-margin": "Cek untung menu", "automation-reminder": "Ingatkan belanja" };
-export const judulTugas = (job?: Pick<AutomationJob, "id" | "name">) => (job ? (TUGAS[job.id] ?? job.name) : "Tugas yang sudah dihapus");
-
 function antrean(s: string): string {
   const m = /(\d+) draf PO menunggu persetujuan · (\d+) draf diblokir/.exec(s);
   if (!m) return "";
@@ -86,34 +64,18 @@ function antrean(s: string): string {
   return `${[tunggu && `${tunggu} belanja menunggu keputusanmu`, tahan && `${tahan} belanja tertahan`].filter(Boolean).join(", ")}.`;
 }
 
-/** Hasil satu tugas otomatis dalam satu atau dua kalimat. */
-export function hasilRamah(run: Pick<AutomationRun, "summary" | "status">): string {
-  const s = run.summary;
-  if (s.startsWith("Pengingat: ")) return s.slice(11);
-  const cukup = /^(.+) · Stok cukup untuk (\d+) paket/.exec(s);
-  if (cukup) return `Stok cukup untuk ${cukup[2]} ${cukup[1]}.`;
-  const kurang = [...s.matchAll(/([^.·]+?) · stok (.+?) dari (.+?) dibutuhkan\./g)].map((m) => `${m[1].trim()} tinggal ${m[2]}, perlu ${m[3]}.`);
-  if (kurang.length) {
-    const lanjut = run.status === "drafted" ? (/Diblokir/.test(s) ? "Belanjanya tertahan dan perlu kamu cek." : "Belanjanya sudah disiapkan.")
-      : run.status === "linked" ? "Belanja untuk bahan ini sudah ada." : /Lengkapi HPP/.test(s) ? "Lengkapi modalnya di Menu & Supplier supaya belanjanya bisa disiapkan." : "";
-    return [...kurang, lanjut].filter(Boolean).join(" ");
-  }
-  const untung = /^(.+?) · HPP (Rp[\d.]+)\/paket\. Margin ([\d,]+)% pada (Rp[\d.]+) \((lolos batas|di bawah batas)\)/.exec(s);
-  if (untung) return `${untung[1]} ${untung[5] === "lolos batas" ? "masih untung" : "untungnya di bawah batasmu, cuma"} ${untung[3].replace(/,\d+$/, "")}% di harga ${untung[4]}. ${antrean(s)}`.trim();
-  return antrean(s) && /^\d+ draf/.test(s) ? antrean(s) : ramah(s);
-}
-
+/** Kejadian yang penting bagi pemilik, dalam kata-katanya. Kode lain memakai label audit bersama. */
 const AKSI: Record<string, string> = {
-  PO_APPROVED: "Belanja disetujui", PO_RECEIVED: "Barang datang", PO_RECEIVE: "Catat barang datang gagal", PO_REJECTED: "Belanja ditolak", PO_REVISED: "Belanja diubah", PO_DRAFT_CREATED: "Belanja disiapkan",
-  PO_DRAFT_STALE: "Belanja perlu dihitung ulang", PO_APPROVE: "Persetujuan gagal", PO_REJECT: "Penolakan gagal", PO_REVISE: "Perubahan belanja gagal",
-  PLAN_CREATED: "Promo direncanakan", PLAN_MARGIN_FAILED: "Harga promo di bawah batas", PLAN_AWAITING_INPUT: "Promo menunggu data", PLAN_RECALCULATE: "Hitung ulang gagal",
-  ITEM_CREATED: "Bahan ditambahkan", ITEM_UPDATED: "Bahan diubah", ITEM_CREATE: "Tambah bahan gagal", ITEM_UPDATE: "Ubah bahan gagal",
-  OFFER_CREATED: "Menu ditambahkan", OFFER_CREATE: "Tambah menu gagal", OFFER_UPDATED: "Menu diubah", OFFER_UPDATE: "Ubah menu gagal", QUOTE_CREATED: "Supplier ditambahkan", QUOTE_UPDATED: "Harga supplier diubah", QUOTE_UPSERT: "Simpan supplier gagal",
-  POLICY_UPDATED: "Batas usaha diubah", POLICY_UPDATE: "Ubah batas gagal", EVALUATION_RECORDED: "Hasil promo dicatat", EVALUATION_RECORD: "Catat hasil gagal",
-  AUTOMATION_CREATE: "Tugas otomatis ditambahkan", AUTOMATION_UPDATE: "Tugas otomatis diubah", AUTOMATION_DELETE: "Tugas otomatis dihapus", AUTOMATION_TOGGLE: "Tugas otomatis dinyalakan atau dimatikan", AUTOMATION_RUN: "Tugas otomatis dijalankan",
-  STOCK_RECEIVED: "Barang datang", STOCK_ADJUSTED: "Stok dikoreksi", TASK_CREATED: "Tugas dikirim ke staf", TASK_COMPLETED: "Tugas staf selesai", REPORT_SCHEDULE: "Jadwal laporan diubah",
-  SALE_CREATED: "Penjualan kasir", SALE_VOIDED: "Transaksi dibatalkan",
-  GUARDRAIL_BLOCKED: "Permintaan melewati batas ditolak", WORKSPACE_CREATED: "Usaha dibuat",
+  PLAN_CREATED: "Promo direncanakan", PLAN_CREATE_DENIED: "Buat promo ditolak", PLAN_MARGIN_FAILED: "Harga promo di bawah batas", PLAN_AWAITING_INPUT: "Promo menunggu data",
+  GUARDRAIL_BLOCKED: "Permintaan melewati batas ditolak",
+  PO_APPROVED: "Belanja disetujui", PO_APPROVE_REJECTED: "Persetujuan gagal", PO_APPROVE_DENIED: "Setujui belanja ditolak", PO_REJECTED: "Belanja ditolak", PO_REJECT_DENIED: "Tolak belanja ditolak", PO_REVISED: "Belanja diubah", PO_REVISE_DENIED: "Ubah belanja ditolak",
+  EVALUATION_RECORDED: "Hasil promo dicatat", EVALUATION_RECORD_DENIED: "Catat hasil promo ditolak",
+  ITEM_CREATED: "Bahan ditambahkan", ITEM_CREATE_DENIED: "Tambah bahan ditolak", ITEM_UPDATED: "Bahan diubah", ITEM_UPDATE_DENIED: "Ubah bahan ditolak",
+  OFFER_CREATED: "Menu ditambahkan", OFFER_CREATE_DENIED: "Tambah menu ditolak", OFFER_UPDATED: "Menu diubah", OFFER_UPDATE_DENIED: "Ubah menu ditolak",
+  QUOTE_CREATED: "Supplier ditambahkan", QUOTE_CREATE_DENIED: "Tambah supplier ditolak", QUOTE_UPDATED: "Harga supplier diubah", QUOTE_UPDATE_DENIED: "Ubah supplier ditolak",
+  POLICY_UPDATED: "Batas usaha diubah", POLICY_UPDATE_DENIED: "Ubah batas ditolak",
+  AUTOMATION_UPDATED: "Jadwal laporan diubah", AUTOMATION_UPDATE_DENIED: "Ubah jadwal ditolak", AUTOMATION_RUN_DENIED: "Jalankan jadwal ditolak",
+  TASK_CREATED: "Tugas dikirim ke staf", SALE_COMMITTED: "Penjualan kasir", SALE_VOIDED: "Transaksi dibatalkan", STOCK_RECEIVED: "Barang datang",
 };
-export const aksiTeks = (e: Pick<AuditEvent, "action">) => AKSI[e.action] ?? kapital(e.action.toLowerCase().replaceAll("_", " "));
+export const aksiTeks = (e: Pick<AuditEvent, "action">) => AKSI[e.action] ?? auditActionLabel(e.action);
 export const PELAKU: Record<AuditEvent["actor"], string> = { OWNER: "Pemilik", STAFF: "Staf", AGENT: "HQ", SYSTEM: "Otomatis" };

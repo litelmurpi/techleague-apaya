@@ -5,12 +5,12 @@
 import { useState, type FormEvent } from "react";
 import { motion } from "motion/react";
 import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, FilePen, PackagePlus, RefreshCw, Save } from "lucide-react";
-import { formatQty, formatRupiah } from "./mesin/umkm-engine";
-import type { PoDraft, Workspace } from "./mesin/workspace-model";
+import { formatQty, formatRupiah } from "@/lib/umkm-engine";
+import type { PoDraft, Workspace } from "./kedai";
 import { kedaiKini, pintu, useKirim } from "./pintu";
 import { Isian, KepalaPanel, Karakter, angka, persen, ribuan, type Panel } from "./bagian";
 import { ramah, untungTeks, waktuTeks } from "./bahasa";
-import { bahan, drafTerbuka, terbuka } from "./belanja-model";
+import { bahan, drafTerbuka, keAngka, keTeks, terbuka } from "./belanja-model";
 
 export { bahan, drafTerbuka, terbuka };
 export const STATUS_BELANJA: Record<PoDraft["status"], { teks: string; nada: "ok" | "awas" | "stop" | "tunggu" }> = {
@@ -148,7 +148,8 @@ export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut }: { d: 
 
 /** Mengisi supplier lalu, bila datang dari belanja yang tertahan, langsung menghitung ulang belanja itu. */
 export function FormSupplier({ itemId, draftId, quoteId, ws, judulId, onClose, onPanel }: { itemId: string; draftId?: string; quoteId?: string; ws: Workspace; judulId: string; onClose: () => void; onPanel: (p: Panel) => void }) {
-  const lama = ws.quotes.find((q) => q.id === quoteId);
+  // Versinya ditahan sejak formulir dibuka, supaya perubahan dari tempat lain ketahuan saat disimpan.
+  const [lama] = useState(() => ws.quotes.find((q) => q.id === quoteId));
   const [item, setItem] = useState(lama?.itemId ?? (itemId || ws.items[0]?.id) ?? "");
   const [harga, setHarga] = useState(String(lama?.pricePerPackIdr ?? ""));
   const { sibuk, galat, setGalat, kirim } = useKirim("Supplier gagal disimpan.");
@@ -157,13 +158,13 @@ export function FormSupplier({ itemId, draftId, quoteId, ws, judulId, onClose, o
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const s = (k: string) => String(f.get(k) ?? "").trim();
-    const isi = Number(s("isi")), min = Number(s("min") || 1), hariKirim = Number(s("kirim") || 1);
+    const isi = keAngka(s("isi")), min = Number(s("min") || 1), hariKirim = Number(s("kirim") || 1);
     if (s("nama").length < 2) return setGalat("Isi nama suppliernya.");
     if (!s("kemasan")) return setGalat("Isi nama kemasannya, misalnya Botol 1 L.");
     if (!(isi > 0)) return setGalat("Isi kemasan harus lebih dari 0.");
     if (!(Number(harga) > 0)) return setGalat("Isi harga per kemasan.");
     const offerId = ws.plans.find((p) => p.id === ws.drafts.find((d) => d.id === draftId)?.planId)?.offerId;
-    if (!(await kirim(() => pintu.simpanSupplier({ id: quoteId, supplierId: lama?.supplierId ?? s("nama").toLowerCase().replace(/\W+/g, "-"), supplierName: s("nama"), itemId: item, packSize: isi, packLabel: s("kemasan"), pricePerPackIdr: Number(harga), moqPacks: min, leadTimeDays: hariKirim, isActive: !lama || f.get("aktif") === "on" })))) return;
+    if (!(await kirim(() => pintu.simpanSupplier(lama, { supplierName: s("nama"), itemId: item, packSize: isi, packLabel: s("kemasan"), pricePerPackIdr: Number(harga), moqPacks: min, leadTimeDays: hariKirim, isActive: !lama || f.get("aktif") === "on" })))) return;
     if (!draftId) return onClose();
     const baru = (await kirim(() => pintu.hitungUlang(draftId))) ? drafBaru(offerId) : undefined;
     if (baru) onPanel({ type: "po", id: baru.id }); else onClose();
@@ -175,7 +176,7 @@ export function FormSupplier({ itemId, draftId, quoteId, ws, judulId, onClose, o
         {!itemId && !lama ? <Isian lebar label="Bahan"><select className="cb-input h-12!" value={item} onChange={(e) => setItem(e.target.value)}>{ws.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Isian> : null}
         <Isian lebar label="Nama supplier"><input name="nama" className="cb-input h-12!" defaultValue={lama?.supplierName} maxLength={60} autoComplete="off" /></Isian>
         <Isian label="Kemasan"><input name="kemasan" className="cb-input h-12!" defaultValue={lama?.packLabel} placeholder="Botol 1 L" maxLength={30} /></Isian>
-        <Isian label={`Isi per kemasan (${b?.baseUnit ?? "pcs"})`}><input name="isi" className="cb-input h-12!" inputMode="numeric" defaultValue={lama?.packSize} maxLength={7} /></Isian>
+        <Isian label={`Isi per kemasan (${b?.baseUnit ?? "pcs"})`}><input name="isi" className="cb-input h-12!" inputMode="decimal" defaultValue={lama ? keTeks(lama.packSize) : undefined} maxLength={9} /></Isian>
         <Isian lebar label="Harga per kemasan (Rp)"><input className="cb-input h-12!" inputMode="numeric" value={ribuan(harga)} onChange={(e) => setHarga(angka(e.target.value))} maxLength={12} /></Isian>
         <Isian label="Minimal beli (kemasan)"><input name="min" className="cb-input h-12!" inputMode="numeric" defaultValue={lama?.moqPacks ?? 1} maxLength={4} /></Isian>
         <Isian label="Lama kirim (hari)"><input name="kirim" className="cb-input h-12!" inputMode="numeric" defaultValue={lama?.leadTimeDays ?? 1} maxLength={3} /></Isian>

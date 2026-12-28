@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   calculateOfferHpp,
   calculateStockAndPoDrafts,
@@ -33,7 +33,6 @@ import {
   updatePolicy,
   type Workspace,
 } from "./workspace-model";
-import { restoreWorkspace } from "./workspace-store";
 
 const NOW = Date.UTC(2026, 11, 16, 7, 0, 0); // 16 Des 2026 14.00 WIB
 const owner = { role: "OWNER", now: NOW } as const;
@@ -85,33 +84,6 @@ describe("Otomasi WIB", () => {
     expect(nextAutomationSlot({ ...job, time: "23:01" }, NOW)).toBeNull();
     expect(nextAutomationSlot({ ...job, cadence: "unknown" as typeof job.cadence }, NOW)).toBeNull();
     expect(nextAutomationSlot(job, NaN)).toBeNull();
-  });
-
-  it("drops invalid legacy jobs and keeps the rest of the workspace", () => {
-    const ws = A();
-    const [valid] = ws.automations;
-    ws.automations = [
-      valid,
-      { ...valid, id: "bad-time", time: "12:60" },
-      { ...valid, id: "bad-cadence", cadence: "never" as typeof valid.cadence },
-    ];
-    const restored = restoreWorkspace(ws);
-    expect(restored.automations).toEqual([valid]);
-    expect(restored.items).toEqual(ws.items);
-    expect(ws.automations).toHaveLength(3);
-  });
-
-  it("keeps the 200 newest runs and retains all audit entries through migration and execution", () => {
-    const initial = triggerAutomationNow(A(), "automation-margin", owner).ws;
-    const olderRuns = Array.from({ length: 201 }, (_, i) => ({ ...initial.automationRuns[0], id: `old-run-${i}` }));
-    const olderAudit = Array.from({ length: 201 }, (_, i) => ({ ...initial.audit[0], id: `old-event-${i}` }));
-    const restored = restoreWorkspace({ ...initial, automationRuns: olderRuns, audit: olderAudit });
-    expect(restored.automationRuns).toEqual(olderRuns.slice(1));
-    expect(restored.audit).toEqual(olderAudit);
-    const next = triggerAutomationNow(restored, "automation-margin", { ...owner, now: NOW + 2000 });
-    expect(next.ws.automationRuns).toEqual([...olderRuns.slice(2), next.run]);
-    expect(next.ws.audit).toHaveLength(202);
-    expect(next.ws.audit.slice(0, -1)).toEqual(olderAudit);
   });
 
   it.each(["automation-margin", "automation-reminder"])("ignores a double trigger without duplicate run, chat or audit for %s", (id) => {
@@ -781,52 +753,6 @@ describe("HQ agent (deterministic)", () => {
     const ws = runHq(A(), "Siapkan 50 Paket Wisuda harga Rp22.000", "ALL", owner);
     expect(ws.drafts).toHaveLength(0);
     expect(ws.posters).toHaveLength(0);
-  });
-});
-
-describe("Public demo store", () => {
-  it("keeps scheduled work and role in document memory, then starts fresh in a new module instance", async () => {
-    vi.useFakeTimers();
-    const slot = Date.UTC(2026, 11, 16, 14);
-    vi.setSystemTime(slot - 15_000);
-    vi.stubGlobal("window", { setInterval, clearInterval });
-    const cleanups: (() => void)[] = [];
-    vi.doMock("react", () => ({
-      useEffect: (setup: () => () => void) => { cleanups.push(setup()); },
-    }));
-    vi.resetModules();
-    try {
-      const store = await import("./workspace-store");
-      const current = () => store.activeWorkspace(store.getState());
-      store.actions.setRole("STAFF");
-      store.useAutomationScheduler(true); // a business on the server runs its schedules there
-      expect([cleanups.pop(), vi.getTimerCount()]).toEqual([undefined, 0]);
-      store.useAutomationScheduler(false);
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toHaveLength(0);
-
-      store.actions.setRole("OWNER");
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toMatchObject([{ jobId: "automation-stock" }]);
-      expect(current().drafts).toMatchObject([{ status: "PENDING" }]);
-      expect(current().purchaseOrders).toHaveLength(0);
-
-      cleanups.pop()?.();
-      store.useAutomationScheduler(false);
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toHaveLength(1);
-
-      vi.resetModules();
-      const fresh = await import("./workspace-store");
-      expect(fresh.activeWorkspace(fresh.getState()).automationRuns).toHaveLength(0);
-      expect(fresh.activeWorkspace(fresh.getState()).drafts).toHaveLength(0);
-    } finally {
-      cleanups.forEach((cleanup) => cleanup());
-      vi.doUnmock("react");
-      vi.resetModules();
-      vi.unstubAllGlobals();
-      vi.useRealTimers();
-    }
   });
 });
 

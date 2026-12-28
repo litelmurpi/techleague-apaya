@@ -3,26 +3,26 @@
 
 import { useState, type FormEvent } from "react";
 import { Check, CircleAlert, Coffee, Package, Pencil, Plus, Save, Search, Trash2, Truck } from "lucide-react";
-import { calculateOfferHpp, formatQty, formatRupiah, minPriceIdr, normalizeQty, type BaseUnit, type CatalogOffer, type InventoryItem } from "./mesin/umkm-engine";
-import type { Workspace } from "./mesin/workspace-model";
+import { calculateOfferHpp, formatQty, formatRupiah, minPriceIdr, normalizeQty, type BaseUnit, type CatalogOffer } from "@/lib/umkm-engine";
+import type { Bahan, Menu, Workspace } from "./kedai";
 import { Bola, Isian, KepalaPanel, Kosong, Kotak, PanelKanan, Tab, angka, persen, ribuan } from "./bagian";
 import { FormSupplier } from "./belanja";
+import { keAngka, keTeks } from "./belanja-model";
 import { ramah } from "./bahasa";
-import { pintu, useKirim } from "./pintu";
+import { kedaiKini, pintu, useKirim } from "./pintu";
 
 type Bagian = "bahan" | "menu" | "supplier" | "batas";
-type Form = { jenis: "bahan"; item?: InventoryItem } | { jenis: "menu"; offer?: CatalogOffer } | { jenis: "supplier"; quoteId?: string; itemId?: string };
+type Form = { jenis: "bahan"; item?: Bahan } | { jenis: "menu"; offer?: Menu } | { jenis: "supplier"; quoteId?: string; itemId?: string };
 const ID = "data-panel-judul";
 
 /** Pemilik mengisi per liter atau kilogram, mesin menyimpan per ml atau gram. */
 export const BESAR: Record<BaseUnit, { nama: string; kali: number }> = { ml: { nama: "liter", kali: 1000 }, g: { nama: "kg", kali: 1000 }, pcs: { nama: "pcs", kali: 1 } };
 export const desimal = (s: string) => s.replace(/[^\d,]/g, "").replace(/(,.*),/g, "$1");
-export const keAngka = (s: string) => Number(s.replace(",", "."));
-export const keTeks = (n: number) => String(Math.round(n * 1000) / 1000).replace(".", ",");
+export { keAngka, keTeks };
 const modal = (o: CatalogOffer, ws: Workspace) => calculateOfferHpp(o, ws.items);
 
 /** Berapa porsi yang masih bisa dibuat dari satu bahan, dihitung dari resep yang paling boros. */
-export function cukupUntuk(item: InventoryItem, ws: Workspace): { porsi: number; menu: string } | null {
+export function cukupUntuk(item: Bahan, ws: Workspace): { porsi: number; menu: string } | null {
   let hasil: { porsi: number; menu: string } | null = null;
   for (const o of ws.offers) if (o.active !== false) for (const c of o.components) {
     if (c.itemId !== item.id) continue;
@@ -126,7 +126,7 @@ function Kaki({ galat, sibuk }: { galat: string; sibuk: boolean }) {
   return <footer className="border-t border-[var(--cb-line)] p-6 max-sm:p-5">{galat ? <p role="alert" className="mb-3 font-semibold text-[var(--cb-down)]">{ramah(galat)}</p> : null}<button type="submit" className="cb-btn cb-btn-ink h-12! w-full" disabled={sibuk}><Save size={16} aria-hidden="true" />{sibuk ? "Menyimpan" : "Simpan"}</button></footer>;
 }
 
-function FormBahan({ item, onClose }: { item?: InventoryItem; onClose: (pesan?: string) => void }) {
+function FormBahan({ item, onClose }: { item?: Bahan; onClose: (pesan?: string) => void }) {
   const [unit, setUnit] = useState<BaseUnit>(item?.baseUnit ?? "ml");
   const { nama: satuan, kali } = BESAR[unit];
   const [nama, setNama] = useState(item?.name ?? "");
@@ -146,7 +146,7 @@ function FormBahan({ item, onClose }: { item?: InventoryItem; onClose: (pesan?: 
     if (stock !== null && !Number.isFinite(stock)) return setGalat("Periksa lagi angka stoknya.");
     if (berubah && stock === null) return setGalat("Isi angka stoknya. Tulis 0 kalau habis.");
     if (berubah && alasan.trim().length < 3) return setGalat("Tulis alasan stoknya diubah.");
-    if (await kirim(() => (item ? pintu.ubahBahan(item.id, { name: nama.trim(), unitCostIdr, isPerishable: basi }, berubah ? { jadi: stock!, alasan } : undefined)
+    if (await kirim(() => (item ? pintu.ubahBahan(item, { name: nama.trim(), unitCostIdr, isPerishable: basi }, berubah ? { jadi: stock!, alasan } : undefined)
       : pintu.tambahBahan({ name: nama, kind: jual ? "SKU_PRODUCT" : kemasan ? "PACKAGING" : "RAW_MATERIAL", baseUnit: unit, unitCostIdr, stock, isPerishable: basi })))) onClose(`${nama.trim()} tersimpan`);
   };
   return (
@@ -166,7 +166,7 @@ function FormBahan({ item, onClose }: { item?: InventoryItem; onClose: (pesan?: 
 }
 const kapitalSatuan = (u: BaseUnit) => (u === "ml" ? "Liter" : u === "g" ? "Kilogram" : "Buah");
 
-function FormMenu({ offer, ws, onClose }: { offer?: CatalogOffer; ws: Workspace; onClose: (pesan?: string) => void }) {
+function FormMenu({ offer, ws, onClose }: { offer?: Menu; ws: Workspace; onClose: (pesan?: string) => void }) {
   const [nama, setNama] = useState(offer?.name ?? "");
   const [resep, setResep] = useState<{ itemId: string; qty: string }[]>(offer ? offer.components.map((c) => { const b = ws.items.find((x) => x.id === c.itemId); const q = b ? normalizeQty(c.qty, c.unit ?? b.baseUnit, b.baseUnit) : null; return { itemId: c.itemId, qty: keTeks(q?.ok ? q.qty : c.qty) }; }) : [{ itemId: ws.items[0]?.id ?? "", qty: "" }]);
   const [harga, setHarga] = useState(String(offer?.priceIdr ?? ""));
@@ -182,7 +182,7 @@ function FormMenu({ offer, ws, onClose }: { offer?: CatalogOffer; ws: Workspace;
     if (nama.trim().length < 3) return setGalat("Isi nama menunya, minimal 3 huruf.");
     if (isi.length !== resep.length) return setGalat("Isi takaran semua bahannya.");
     const data = { name: nama.trim(), isBundle: paket, components: isi, priceIdr: Number(harga) || null, active: aktif };
-    if (await kirim(() => pintu.simpanMenu(offer?.id, data))) onClose(`${nama.trim()} tersimpan`);
+    if (await kirim(() => pintu.simpanMenu(offer, data))) onClose(`${nama.trim()} tersimpan`);
   };
   return (
     <form onSubmit={simpan} onChange={() => setGalat("")} noValidate className="flex min-h-0 flex-1 flex-col">
@@ -213,6 +213,8 @@ function FormMenu({ offer, ws, onClose }: { offer?: CatalogOffer; ws: Workspace;
 function Batas({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
   const [untung, setUntung] = useState(keTeks(ws.policy.marginThresholdPct));
   const [belanja, setBelanja] = useState(ws.policy.spendingLimitIdr === null ? "" : String(ws.policy.spendingLimitIdr));
+  // Versi yang sedang diubah; sesudah tersimpan, formulir memakai versi yang baru.
+  const [versi, setVersi] = useState(ws.policy.version);
   const { sibuk, galat, setGalat, kirim } = useKirim("Batas gagal disimpan.");
   const pct = keAngka(untung), limit = belanja === "" ? null : Number(belanja);
   const berubah = pct !== ws.policy.marginThresholdPct || limit !== ws.policy.spendingLimitIdr;
@@ -221,7 +223,7 @@ function Batas({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
   const simpan = async (e: FormEvent) => {
     e.preventDefault();
     if (untung === "" || !(pct >= 0 && pct < 100)) return setGalat("Untung minimal harus antara 0 dan 99%.");
-    if (await kirim(() => pintu.simpanBatas({ marginThresholdPct: pct, spendingLimitIdr: limit }))) toast("Batas usaha tersimpan");
+    if (await kirim(() => pintu.simpanBatas({ marginThresholdPct: pct, spendingLimitIdr: limit, version: versi }))) { setVersi(kedaiKini().policy.version); toast("Batas usaha tersimpan"); }
   };
   return (
     <Kotak key="batas" label="Batas usaha" className="max-w-[720px] p-6 max-sm:p-5">

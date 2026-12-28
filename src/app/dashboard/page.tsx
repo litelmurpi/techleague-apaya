@@ -1,8 +1,4 @@
-import type { Metadata } from "next";
-import { Overview } from "@/components/dashboard/overview";
-
-export const metadata: Metadata = { title: "Ringkasan" };
-
+// Isinya dari Kerangka di layout: halaman pertama menurut akun.
 export default function Page() {
-  return <Overview />;
+  return null;
 }

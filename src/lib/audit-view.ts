@@ -55,21 +55,6 @@ const ACTION_LABEL: Record<string, string> = {
   STOCK_ADJUSTED: "Stok dikoreksi",
   STOCK_ADJUST_DENIED: "Koreksi stok ditolak",
 };
-const ENTITY_LABEL: Record<string, string> = {
-  promo_plan: "Rencana",
-  po_draft: "Draf PO",
-  purchase_order: "PO",
-  sale: "Penjualan",
-  stock_operation: "Mutasi stok",
-  inventory_item: "Komponen",
-  catalog_offer: "Produk",
-  supplier_quote: "Penawaran",
-  campaign_evaluation: "Evaluasi",
-  automation: "Otomasi",
-  report: "Laporan",
-  staff_task: "Tugas staf",
-  outlet: "Outlet",
-};
 /** Payload fields worth reading, in display order. Ids and flags are left out on purpose. */
 const FIELD_LABEL: Record<string, string> = {
   source: "",
@@ -95,8 +80,6 @@ const FIELD_LABEL: Record<string, string> = {
 
 /** Unknown actions (from another builder) still show, by their code. */
 export const auditActionLabel = (action: string) => ACTION_LABEL[action] ?? action;
-
-export const auditTarget = (e: AuditEntry) => `${ENTITY_LABEL[e.entityType] ?? e.entityType} ${e.entityId.slice(0, 8)}`;
 
 export function auditOutcome(action: string): "OK" | "DENIED" | "CONFLICT" | "BLOCKED" {
   if (action.endsWith("_DENIED")) return "DENIED";

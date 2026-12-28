@@ -32,7 +32,7 @@ describe("Data Usaha: ingredients", () => {
     const actor = await owner();
     const before = await say(actor, "Siapkan 10 cup Matcha Latte harga Rp25.000.");
     expect(before.plan).toBeNull();
-    expect(before.messages.at(-1)!.cards).toContainEqual(expect.objectContaining({ type: "clarify", href: "/dashboard/data" }));
+    expect(before.messages.at(-1)!.cards).toContainEqual(expect.objectContaining({ type: "clarify", href: "/dashboard/menu" }));
 
     const matcha = await item(actor, "Bubuk Matcha");
     expect(matcha.unitCostIdr).toBeNull();

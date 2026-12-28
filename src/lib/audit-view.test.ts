@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditActionLabel, auditDetail, auditOutcome, auditTarget, type AuditEntry } from "./audit-view";
+import { auditActionLabel, auditDetail, auditOutcome, type AuditEntry } from "./audit-view";
 
 const entry = (over: Partial<AuditEntry>): AuditEntry => ({
   id: "1",
@@ -16,7 +16,6 @@ describe("audit view", () => {
   it("reads like a sentence and leaves ids and flags out", () => {
     const e = entry({ payload: { poNumber: "PO-1", draftId: "x", supplier: "FreshDairy", total: "Rp240.000", stockChanged: false } });
     expect(auditDetail(e)).toBe("PO-1 · FreshDairy · total Rp240.000");
-    expect(auditTarget(e)).toBe("PO 00b34b6f");
   });
 
   it("shows stock changes with sign and unit, and skips unchanged revision fields", () => {

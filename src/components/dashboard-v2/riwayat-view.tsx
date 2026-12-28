@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { History, Search } from "lucide-react";
-import type { Actor, Workspace } from "./mesin/workspace-model";
+import type { Actor, Workspace } from "./kedai";
 import { Kosong, Kotak, Tab } from "./bagian";
 import { PELAKU, aksiTeks, hariTeks, kapital, ramah, waktuTeks } from "./bahasa";
 
@@ -11,10 +11,10 @@ const HASIL: Record<string, [string, string]> = { DENIED: ["Tidak diizinkan", "s
 
 const JENIS = [
   { id: "belanja", label: "Belanja", pola: /^PO_/ },
-  { id: "promo", label: "Promo", pola: /^(PLAN|EVALUATION|GUARDRAIL)/ },
+  { id: "promo", label: "Promo", pola: /^(PLAN|EVALUATION|GUARDRAIL|HQ_CHAT)/ },
   { id: "kasir", label: "Kasir", pola: /^SALE_/ },
   { id: "stok", label: "Stok", pola: /^STOCK_/ },
-  { id: "data", label: "Menu dan supplier", pola: /^(ITEM|OFFER|QUOTE|POLICY|WORKSPACE)/ },
+  { id: "data", label: "Menu dan supplier", pola: /^(ITEM|OFFER|QUOTE|POLICY|BUSINESS)/ },
   { id: "tugas", label: "Tugas dan laporan", pola: /^(TASK|AUTOMATION|REPORT)/ },
 ];
 
@@ -25,7 +25,7 @@ export function RiwayatView({ ws }: { ws: Workspace }) {
   const [banyak, setBanyak] = useState(30);
   const [now] = useState(Date.now);
   const masuk = (a: Actor) => siapa === "semua" || (siapa === "hq" ? a === "AGENT" || a === "SYSTEM" : a === siapa);
-  const semua = ws.audit.map((e) => ({ e, judul: aksiTeks(e), isi: ramah(`${/^(draft|plan|auto|run)-?\S*$/.test(e.target) ? "" : `${e.target}. `}${e.detail}`) }))
+  const semua = ws.audit.map((e) => ({ e, judul: aksiTeks(e), isi: ramah(e.detail) }))
     .sort((a, b) => b.e.at - a.e.at)
     .filter((x) => masuk(x.e.actor) && (!jenis || JENIS.find((j) => j.id === jenis)!.pola.test(x.e.action)) && `${x.judul} ${x.isi}`.toLowerCase().includes(cari.trim().toLowerCase()));
   const hari = new Map<string, typeof semua>();

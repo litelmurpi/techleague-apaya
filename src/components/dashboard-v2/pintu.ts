@@ -1,33 +1,34 @@
 "use client";
-// SATU PINTU DATA. Semua halaman membaca lewat useKedai() dan menulis lewat `pintu`; tidak ada halaman yang menyentuh store langsung.
-// Sekarang isinya mesin lokal di browser. Untuk menyambung ke server, ganti ISI fungsi di berkas ini saja: bentuk masukan dan
-// `Hasil` tetap, jadi halaman tidak berubah. Pasangan endpoint setiap fungsi ditulis di atasnya; penjelasannya di README.md.
+// SATU PINTU DATA. Semua halaman membaca lewat useKedai() dan useAngka(), dan menulis lewat `pintu`.
+// Setiap tulisan menunggu data terkait terbaca ulang, jadi `kedaiKini()` sesudahnya sudah berisi hasilnya.
 
 import { useCallback, useState } from "react";
-import { buatAlur } from "./alur";
-import { tanyaAsisten } from "./asisten-staf";
-import { pilihHargaHq, tanyaHq, type PilihanHarga } from "./chat-hq";
-import type { CatalogOffer, InventoryItem, Policy, SupplierQuote } from "./mesin/umkm-engine";
-import { addItem, addOffer, approveDraft, createAutomation, deleteAutomation, executePlan, recalculatePlan, recordEvaluation, rejectDraft, reviseDraft, toggleAutomationStatus, triggerAutomationNow, updateAutomation, updateItem, updateOffer, updatePolicy, upsertQuote, type ActionResult, type AgentKey, type AutomationInput, type ChatMessage, type CustomWorkspaceInput, type RevisionInput, type Role, type Workspace } from "./mesin/workspace-model";
-import { actions, activeWorkspace, getState, useActiveWorkspace } from "./mesin/workspace-store";
-import { aturLaporan, buatTugas, koreksiStok, selesaikanTugas, terimaBarang, type JenisLaporan } from "./operasional";
-import { batalkan, jual, type Keranjang } from "./penjualan";
-import { gantiNama, hapusPercakapan, sematkan } from "./percakapan";
+import { ApiFailure, api } from "@/lib/api";
+import { errorText, followRun, type LiveRun } from "@/lib/ai-chat-view";
+import type { BusinessType, OpenPlan, PriceQuestion, RevisionInput } from "@/lib/workspace-model";
+import { sendChat, type ChatRequest } from "@/lib/chat-client";
+import { closeWrite, createWriter, isRefusal, openWrite } from "@/lib/pending-writes";
+import type { BaseUnit, CatalogOffer, InventoryItem, Policy, SupplierQuote } from "@/lib/umkm-engine";
+import type { AgentKey, ChatMessage, Jadwal, PoDraft, Role, Sesi, Workspace } from "./kedai";
+import { kini, mulai, pindah, segarkan, useKeadaan, type Kunci } from "./server";
 
-/** `status` mengikuti HTTP: 400 isian salah, 403 bukan haknya, 404 tidak ada, 409 datanya sudah berubah. */
-type Hasil = { ok: boolean; status: number; message: string };
-type Ubah = (ws: Workspace, role: Role, now: number) => { ws: Workspace; result: ActionResult } | Workspace;
+export { useAngka, useKeadaan, useHidup, mulai } from "./server";
 
+/** `status` mengikuti HTTP: 400 isian salah, 403 bukan haknya, 404 tidak ada, 409 datanya sudah berubah. 0 = server tidak menjawab. */
+export type Hasil = { ok: boolean; status: number; message: string };
 const OK: Hasil = { ok: true, status: 200, message: "" };
-async function lokal(fn: Ubah): Promise<Hasil> { return actions.apply(fn) ?? OK; }
 
-/** Data usaha yang sedang dibuka, akun yang dipakai, dan daftar usaha. null selama belum siap. */
-export function useKedai(): { ws: Workspace; role: Role; usaha: Workspace[] } | null {
-  const s = useActiveWorkspace();
-  return s && { ws: s.ws, role: s.role, usaha: s.state.workspaces };
+/** Data usaha yang sedang dibuka dan akun yang dipakai. null selama belum siap. */
+export function useKedai(): { ws: Workspace; role: Role; sesi: Sesi; basi: boolean } | null {
+  const k = useKeadaan();
+  return k.tahap === "SIAP" ? { ws: k.ws, role: k.sesi.actor.role, sesi: k.sesi, basi: k.basi } : null;
 }
 /** Isi terbaru setelah sebuah aksi selesai, untuk langkah lanjutan di luar render. */
-export const kedaiKini = (): Workspace => activeWorkspace(getState());
+export function kedaiKini(): Workspace {
+  const k = kini();
+  if (k.tahap !== "SIAP") throw new Error("Data usaha belum siap.");
+  return k.ws;
+}
 
 /** Satu kiriman pada satu waktu, dengan tanda sibuk dan pesan galat. `kirim` mengembalikan true bila berhasil. */
 export function useKirim(gagal = "Belum tersimpan. Coba lagi.") {
@@ -39,112 +40,175 @@ export function useKirim(gagal = "Belum tersimpan. Coba lagi.") {
       const r = await kerja();
       if (!r.ok) setGalat(r.message || gagal);
       return r.ok;
-    } catch { setGalat("Koneksi terputus. Periksa jaringan, lalu coba lagi."); return false; }
+    } catch { setGalat("Terjadi kesalahan. Muat ulang halaman, lalu coba lagi."); return false; }
     finally { setSibuk(false); }
   }, [gagal]);
   return { sibuk, galat, setGalat, kirim };
 }
 
-export type BalasanChat = { pesan: ChatMessage[]; percakapan: string; simpan: () => void };
+const BELANJA: Kunci[] = ["draf", "rencana", "po", "pesanan", "promo", "kabar", "audit"];
+/** Stok ikut menentukan porsi menu, tugas, dan apakah belanja masih sesuai data terbaru. */
+const STOK: Kunci[] = ["stok", "menu", "mutasi", "tugas", ...BELANJA];
+
+/** Kunci pengaman dari pending-writes: kiriman yang tidak sempat dijawab lalu diulang tidak tercatat dua kali. */
+const tulis = createWriter();
+const patch = (path: string, body: unknown) => api(path, { method: "PATCH", body });
+
+async function jalan(kerja: () => Promise<unknown>, kunci: Kunci[], angka = false): Promise<Hasil> {
+  try { await kerja(); }
+  catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    // Ditolak berarti yang di layar mungkin sudah lama; sebagian langkah juga bisa sudah tersimpan.
+    if (e.status) await segarkan(kunci, angka);
+    return { ok: false, status: e.status, message: e.code === "VERSION_CONFLICT" ? "Datanya sudah berubah sejak formulir ini dibuka. Tutup, buka lagi, lalu ulangi." : e.message };
+  }
+  await segarkan(kunci, angka);
+  return OK;
+}
+const tidakAda = async (message: string): Promise<Hasil> => ({ ok: false, status: 404, message });
+const drafKe = (id: string, aksi: string, isi: (d: PoDraft) => object, kunciTetap?: string): Promise<Hasil> => {
+  const d = kedaiKini().drafts.find((x) => x.id === id);
+  if (!d) return tidakAda("Belanja ini tidak ditemukan. Muat ulang halaman.");
+  return jalan(() => api(`/api/drafts/${id}/${aksi}`, { body: { version: d.planVersion, ...isi(d) }, idempotencyKey: kunciTetap }), BELANJA);
+};
+
+/* ── Chat HQ ── */
+export type PilihanHarga = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces?: OpenPlan | null; question?: PriceQuestion };
+export type IsiChat = { teks: string } | { harga: PilihanHarga };
+/** `ulang` = balasannya sudah ada di percakapan. `tanpaAi` = pesan yang sama masih bisa dijawab dengan aturan. */
+export type HasilChat = { ok: true; pesan: ChatMessage[]; ulang: boolean } | { ok: false; status: number; message: string; tanpaAi: boolean };
+
+const jawabanBaru = (pesan: ChatMessage[], sebelum: Set<string>): HasilChat => ({ ok: true, pesan, ulang: pesan.length > 0 && pesan.every((m) => sebelum.has(m.id)) });
+
+/** null = server ternyata tidak punya model; pesan yang sama lalu dijawab aturan. */
+async function tanyaAi(isi: ChatRequest, sebelum: Set<string>, onLangkah: (l: LiveRun) => void): Promise<HasilChat | null> {
+  const id = await openWrite("/api/chat", isi);
+  let hidup: LiveRun = { ended: [], now: [] };
+  try {
+    const { runId, status } = await sendChat({ ...isi, clientMessageId: id }, (e) => { hidup = followRun(hidup, e); onLangkah(hidup); });
+    closeWrite(id);
+    await segarkan(["chat", ...BELANJA]);
+    if (status === "FAILED") return { ok: false, status: 502, message: "AI belum bisa menjawab pesan ini.", tanpaAi: true };
+    return jawabanBaru(kedaiKini().chat.filter((m) => m.ai?.runId === runId), sebelum);
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    if (isRefusal(e) && e.code !== "RUN_IN_PROGRESS") closeWrite(id);
+    if (e.code === "AI_UNAVAILABLE") { closeWrite(id); return null; }
+    if (e.status) await segarkan(["chat"]);
+    return { ok: false, status: e.status, message: errorText(e), tanpaAi: e.code === "RATE_LIMITED" };
+  }
+}
+
+async function tanyaAturan(body: object, sebelum: Set<string>): Promise<HasilChat> {
+  const id = await openWrite("/api/plans/chat", body);
+  try {
+    const { messages } = await api<{ messages: ChatMessage[] }>("/api/plans/chat", { body: { ...body, clientMessageId: id } });
+    closeWrite(id);
+    await segarkan(BELANJA); // kartu di balasan menunjuk ke draf ini
+    return jawabanBaru(messages, sebelum);
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    if (isRefusal(e)) closeWrite(id);
+    if (e.status) await segarkan(["chat", ...BELANJA]);
+    return { ok: false, status: e.status, message: e.status ? e.message : errorText(e), tanpaAi: false };
+  }
+}
+
+type SupplierIsi = Omit<SupplierQuote, "id" | "supplierId">;
 
 export const pintu = {
   /* ── belanja dan promo ── */
-  /** POST /api/drafts/{id}/approve {version}, Idempotency-Key approve-{id} */
-  setujui: (id: string) => lokal((w, role, now) => approveDraft(w, id, { role, idempotencyKey: `approve-${id}`, now })),
-  /** POST /api/drafts/{id}/reject {version, reason} */
-  tolak: (id: string, reason: string) => lokal((w, role, now) => rejectDraft(w, id, { role, reason, now })),
-  /** POST /api/drafts/{id}/revise {version, targetQty?, priceIdr?, supplierOverrides?} */
-  ubahBelanja: (id: string, revision: RevisionInput) => lokal((w, role, now) => reviseDraft(w, id, { role, revision, now })),
-  /** POST /api/drafts/{id}/revise {version} */
-  hitungUlang: (id: string) => lokal((w, role, now) => recalculatePlan(w, id, { role, now })),
-  /** POST /api/plans {offerId, targetQty, priceIdr}; harga di bawah batas = 409 MARGIN_FAIL dengan harga terendahnya */
-  buatRencana: (offerId: string, targetQty: number, priceIdr: number) => lokal((w, role, now) => {
-    const h = executePlan(w, { offerId, targetQty, priceIdr }, { role, now });
-    const p = h.ws.plans.at(-1), jadi = h.ws.plans.length > w.plans.length && !!p?.posterId;
-    return jadi ? { ws: h.ws, result: { ok: true, status: 201, message: "Rencana dibuat." } } : { ws: w, result: { ok: false, status: 409, message: p && !p.margin.passes && h.ws.plans.length > w.plans.length ? `Untungnya di bawah batasmu. Harga paling rendah Rp${p.margin.minPriceIdr.toLocaleString("id-ID")}.` : h.text } };
-  }),
-  /** POST /api/plans/{id}/evaluation {source, actualUnitsSold, posRef} */
-  catatHasil: (planId: string, terjual: number, sumber: "POS" | "MANUAL") => lokal((w, role, now) => {
-    const h = recordEvaluation(w, planId, terjual, { role, now });
-    if (h.result.ok && h.ws.evaluations.length > w.evaluations.length) h.ws.evaluations.at(-1)!.source = sumber;
-    return h;
-  }),
+  setujui: (id: string) => drafKe(id, "approve", () => ({}), `approve-${id}`),
+  tolak: (id: string, reason: string) => drafKe(id, "reject", () => ({ reason })),
+  ubahBelanja: (id: string, revision: RevisionInput) => drafKe(id, "revise", () => revision),
+  hitungUlang: (id: string) => drafKe(id, "revise", () => ({})),
+  buatRencana: (offerId: string, targetQty: number, priceIdr: number) => jalan(() => tulis("/api/plans", { offerId, targetQty, priceIdr }), BELANJA),
+  /** `posRef` = angka kasir yang sedang tampil; kalau kasir menjual lagi, server minta angkanya dibaca ulang. */
+  catatHasil: (planId: string, terjual: number, source: "POS" | "MANUAL", posRef: string | undefined) => jalan(() => tulis(`/api/plans/${planId}/evaluation`, { source, actualUnitsSold: terjual, posRef }), BELANJA),
 
   /* ── chat ── */
-  /** POST /api/plans/chat {route, message | action, clientMessageId}; jawaban AI lewat POST /api/chat. `simpan` memasukkan balasan ke layar. */
-  async chat(route: AgentKey, percakapan: string, isi: string | PilihanHarga): Promise<BalasanChat | null> {
-    // Uraian hitungan ikut disimpan bersama pesannya, jadi tetap benar walau stok atau harga berubah nanti.
-    const hitung = (w: Workspace, role: Role, now: number) => {
-      const h = typeof isi !== "string" ? pilihHargaHq(w, isi, { role, now }) : role === "STAFF" ? tanyaAsisten(w, isi, now) : tanyaHq(w, isi, route, { role, now });
-      const m = h.chat.at(-1);
-      if (h !== w) h.chat.slice(w.chat.length).forEach((x) => { x.percakapan = percakapan; });
-      if (h !== w && role === "OWNER" && m?.role === "agent") m.alur = buatAlur(w, h);
-      return h;
-    };
-    const s = getState(), awal = activeWorkspace(s), akhir = hitung(awal, s.role, Date.now());
-    return akhir === awal ? null : { pesan: akhir.chat.slice(awal.chat.length), percakapan, simpan: () => { actions.apply(hitung); } };
+  /** `percakapan` = id percakapan AI yang dilanjutkan, null untuk yang baru. */
+  async chat(agen: AgentKey, percakapan: string | null, isi: IsiChat, { pakaiAi = true, onLangkah = () => {} }: { pakaiAi?: boolean; onLangkah?: (l: LiveRun) => void } = {}): Promise<HasilChat> {
+    const k = kini();
+    if (k.tahap !== "SIAP") return { ok: false, status: 0, message: "Data usaha belum siap.", tanpaAi: false };
+    const sebelum = new Set(k.ws.chat.map((m) => m.id)), staf = k.sesi.actor.role === "STAFF";
+    let ai: ChatRequest | null, aturan: object;
+    if ("teks" in isi) {
+      ai = { conversationId: percakapan, message: isi.teks, ...(staf ? {} : { target: agen === "HQ" ? { mode: "HQ" as const } : { mode: "PERSONAL" as const, agents: [agen] as [Exclude<AgentKey, "HQ">] } }) };
+      aturan = { route: agen, message: isi.teks };
+    } else {
+      const { offerId, targetQty, priceIdr, budgetIdr, replaces, question: q } = isi.harga;
+      ai = q ? { conversationId: q.conversationId, action: { type: "SELECT_PRICE", planId: q.planId, version: q.version, priceIdr } } : null;
+      // Yang diganti hanya rencana yang tampil di kartu. Kalau sekarang yang terbuka rencana lain, server menolak.
+      aturan = { action: { type: "SELECT_PRICE", offerId, targetQty, priceIdr, budgetIdr, replaces: replaces ? { planId: replaces.planId, version: replaces.version } : null } };
+    }
+    if (pakaiAi && k.ws.aiAktif && ai) {
+      const r = await tanyaAi(ai, sebelum, onLangkah);
+      if (r) return r;
+      await segarkan(["chat"]);
+    }
+    if (staf) return { ok: false, status: 503, message: "Asisten sedang tidak aktif.", tanpaAi: false };
+    return tanyaAturan(aturan, sebelum);
   },
-  /** Belum ada endpoint: perlu kolom sematan dan judul di percakapan. */
-  sematkan: (agen: AgentKey, isOwner: boolean, id: string, ya: boolean) => lokal((w) => sematkan(w, agen, isOwner, id, ya)),
-  /** Belum ada endpoint. */
-  gantiNama: (agen: AgentKey, isOwner: boolean, id: string, judul: string) => lokal((w) => gantiNama(w, agen, isOwner, id, judul)),
-  /** Belum ada endpoint. */
-  hapusPercakapan: (agen: AgentKey, isOwner: boolean, id: string) => lokal((w) => hapusPercakapan(w, agen, isOwner, id)),
+  segarkanChat: () => segarkan(["chat"]),
 
   /* ── menu, bahan, supplier, batas ── */
-  /** POST /api/catalog, atau PATCH /api/catalog dengan {id, version} */
-  simpanMenu: (id: string | undefined, data: Omit<CatalogOffer, "id">) => lokal((w, role, now) => (id ? updateOffer(w, id, data, { role, now }) : addOffer(w, data, { role, now }))),
-  /** POST /api/inventory-items */
-  tambahBahan: (data: Omit<InventoryItem, "id">) => lokal((w, role, now) => addItem(w, data, { role, now })),
-  /** PATCH /api/inventory-items {id, version, ...}, lalu POST /api/inventory/adjustments {counted, unit, version, reason} bila stoknya ikut diubah */
-  ubahBahan: (id: string, data: Pick<InventoryItem, "name" | "unitCostIdr" | "isPerishable">, stok?: { jadi: number; alasan: string }) => lokal((w, role, now) => {
-    const h = updateItem(w, id, data, { role, now });
-    return h.result.ok && stok ? koreksiStok(h.ws, { itemId: id, ...stok }, { role, now }) : h;
-  }),
-  /** POST /api/suppliers, atau PATCH /api/suppliers dengan {id, version} */
-  simpanSupplier: (data: Omit<SupplierQuote, "id"> & { id?: string }) => lokal((w, role, now) => upsertQuote(w, data, { role, now })),
-  /** PATCH /api/policy {version, marginMinPct, spendingLimitIdr} */
-  simpanBatas: (data: Policy) => lokal((w, role, now) => updatePolicy(w, data, { role, now })),
+  simpanMenu: (lama: { id: string; version?: number } | undefined, { name, priceIdr, isBundle, active, components }: Omit<CatalogOffer, "id">) => {
+    const isi = { name, priceIdr: priceIdr ?? null, isBundle, active: active ?? true, components: components.map(({ itemId, qty, unit }) => ({ itemId, qty, ...(unit ? { unit } : {}) })) };
+    return jalan(() => (lama ? patch("/api/catalog", { id: lama.id, version: lama.version, ...isi }) : tulis("/api/catalog", isi)), ["menu", ...BELANJA]);
+  },
+  tambahBahan: ({ baseUnit, ...isi }: Omit<InventoryItem, "id">) => jalan(() => tulis("/api/inventory-items", { ...isi, unit: baseUnit }), STOK, true),
+  /** Dua langkah di server: rincian bahan, lalu hasil hitung stoknya. Yang tidak berubah tidak dicatat. */
+  ubahBahan: (lama: { id: string; version?: number; stockVersion?: number; baseUnit: BaseUnit }, isi: Pick<InventoryItem, "name" | "unitCostIdr" | "isPerishable">, stok?: { jadi: number; alasan: string }) => jalan(async () => {
+    await patch("/api/inventory-items", { id: lama.id, version: lama.version, ...isi });
+    if (stok) await tulis("/api/inventory/adjustments", { items: [{ itemId: lama.id, counted: stok.jadi, unit: lama.baseUnit, version: lama.stockVersion }], reason: stok.alasan });
+  }, STOK, true),
+  simpanSupplier: (lama: { id: string; version?: number } | undefined, q: SupplierIsi) => {
+    const isi = { supplierName: q.supplierName, packQty: q.packSize, packLabel: q.packLabel, packPriceIdr: q.pricePerPackIdr, moq: q.moqPacks, leadTimeDays: q.leadTimeDays, active: q.isActive };
+    return jalan(() => (lama ? patch("/api/suppliers", { id: lama.id, version: lama.version, ...isi }) : tulis("/api/suppliers", { itemId: q.itemId, ...isi })), ["supplier", ...BELANJA], true);
+  },
+  simpanBatas: ({ marginThresholdPct, spendingLimitIdr, version }: Policy & { version?: number }) => jalan(() => patch("/api/policy", { version, marginMinPct: marginThresholdPct, spendingLimitIdr }), ["batas", ...BELANJA]),
 
   /* ── kasir dan stok ── */
-  /** POST /api/pos/sales {cart, promoRef?}, Idempotency-Key per pesanan */
-  jual: (isi: Keranjang, planId?: string) => lokal((w, role, now) => jual(w, isi, { role, now, planId })),
-  /** POST /api/pos/sales/{id}/void {reason, version} */
-  batalkanTransaksi: (id: string, alasan: string) => lokal((w, role, now) => batalkan(w, id, alasan, { role, now })),
-  /** POST /api/inventory/receipts {items, poRef?, reason} */
-  terimaBarang: (data: { poId?: string; isi: Record<string, number>; alasan: string }) => lokal((w, role, now) => terimaBarang(w, data, { role, now })),
-  /** POST /api/inventory/adjustments {items: [{itemId, counted, unit, version}], reason} */
-  koreksiStok: (data: { itemId: string; jadi: number; alasan: string; tugasId?: string }) => lokal((w, role, now) => koreksiStok(w, data, { role, now })),
+  /** `harga` = yang tampil di kasir. Server memakai harganya sendiri dan menolak kalau keduanya sudah berbeda. */
+  jual: (baris: { offerId: string; qty: number; harga: number }[], promo?: { planId: string }) => jalan(() => tulis("/api/pos/sales", {
+    cart: baris.map(({ offerId, qty, harga }) => ({ offerId, qty, sellingPriceIdr: harga })), ...(promo ? { promoRef: promo.planId } : {}),
+  }), ["jual", ...STOK], true),
+  batalkanTransaksi: (t: { id: string; version: number }, reason: string) => jalan(() => tulis(`/api/pos/sales/${t.id}/void`, { reason, version: t.version }), ["jual", "laporan", ...STOK], true),
+  /** `isi` dalam satuan dasar per bahan. */
+  terimaBarang: ({ pesanan, isi, alasan }: { pesanan?: { id: string; poNumber: string }; isi: Record<string, number>; alasan: string }) => {
+    const items = Object.entries(isi).filter(([, qty]) => qty !== 0).map(([itemId, qty]) => ({ itemId, qty, unit: kedaiKini().items.find((b) => b.id === itemId)?.baseUnit }));
+    const catatan = alasan.trim();
+    return jalan(() => tulis("/api/inventory/receipts", { items, ...(pesanan ? { poRef: pesanan.id } : {}), reason: pesanan ? `Barang ${pesanan.poNumber}${catatan ? `: ${catatan}` : ""}` : catatan }), STOK, true);
+  },
+  /** Menambah selisih hasil hitung ke stok sekarang, bukan menimpanya: penjualan sesudah dihitung tetap terhitung. */
+  samakanStok: (t: { itemId: string; hitung: number; tercatat: number | null; alasan: string }) => {
+    const b = kedaiKini().items.find((x) => x.id === t.itemId);
+    if (!b) return tidakAda("Bahan ini sudah tidak ada.");
+    const item = t.tercatat === null || b.stock === null ? { itemId: b.id, counted: t.hitung, unit: b.baseUnit, version: b.stockVersion } : { itemId: b.id, delta: Math.round((t.hitung - t.tercatat) * 1e4) / 1e4, unit: b.baseUnit };
+    return jalan(() => tulis("/api/inventory/adjustments", { items: [item], reason: t.alasan }), STOK, true);
+  },
 
   /* ── tugas, laporan, kabar ── */
-  /** POST /api/tasks {title, itemId?} */
-  buatTugas: (data: { judul: string; itemId?: string }) => lokal((w, role, now) => buatTugas(w, data, { role, now })),
-  /** POST /api/tasks/{id}/complete {version, note, observedQty?, unit?} */
-  selesaikanTugas: (id: string, data: { catatan: string; hitung?: number }) => lokal((w, role, now) => selesaikanTugas(w, id, data, { role, now })),
-  /** PATCH /api/automations/{id} {version, enabled} */
-  aturLaporan: (jenis: JenisLaporan, nyala: boolean) => lokal((w, role, now) => aturLaporan(w, jenis, nyala, { role, now })),
-  /** POST /api/inbox/seen {seenAt} */
-  bacaKabar: () => lokal((w, _role, now) => ({ ...w, inboxSeenAt: now })),
-
-  /* ── tugas otomatis buatan sendiri: belum ada endpoint, server baru punya jadwal laporan ── */
-  simpanOtomatis: (id: string | undefined, data: AutomationInput) => lokal((w, role, now) => (id ? updateAutomation(w, id, data, { role, now }) : createAutomation(w, data, { role, now }))),
-  nyalakanOtomatis: (id: string) => lokal((w, role, now) => toggleAutomationStatus(w, id, { role, now })),
-  jalankanOtomatis: (id: string) => lokal((w, role, now) => triggerAutomationNow(w, id, { role, now })),
-  hapusOtomatis: (id: string) => lokal((w, role, now) => deleteAutomation(w, id, { role, now })),
+  buatTugas: ({ judul, itemId }: { judul: string; itemId?: string }) => jalan(() => tulis("/api/tasks", { title: judul, ...(itemId ? { itemId } : {}) }), ["tugas", "audit"]),
+  selesaikanTugas: (t: { id: string; version: number }, { catatan, hitung }: { catatan: string; hitung?: { jumlah: number; unit: BaseUnit } }) =>
+    jalan(() => tulis(`/api/tasks/${t.id}/complete`, { version: t.version, note: catatan, ...(hitung ? { observedQty: hitung.jumlah, unit: hitung.unit } : {}) }), ["tugas", "kabar", "audit"]),
+  aturLaporan: (j: Pick<Jadwal, "id" | "version">, enabled: boolean) => jalan(() => patch(`/api/automations/${j.id}`, { version: j.version, enabled }), ["jadwal", "audit"]),
+  /** Semua kabar sampai yang terbaru di layar dianggap terbaca. */
+  bacaKabar: (sampai: number) => jalan(() => api("/api/inbox/seen", { body: { seenAt: new Date(sampai).toISOString() } }), ["kabar"]),
+  segarkanHalaman: (kunci: Kunci[]) => segarkan(kunci),
 
   /* ── akun dan usaha ── */
-  /** POST /api/demo/role {role} */
-  async gantiAkun(role: Role): Promise<Hasil> { actions.setRole(role); return OK; },
-  /** POST /api/demo/preset {presetKey} */
-  async pindahUsaha(id: string): Promise<Hasil> { actions.setActive(id); return OK; },
-  /** POST /api/demo/business {name, businessType, marginMinPct, spendingLimitIdr} */
-  async buatUsaha(data: CustomWorkspaceInput): Promise<Hasil> {
-    actions.createWorkspace(data); return OK;
-  },
-  /** Belum ada endpoint: usaha buatan sendiri di server hilang sendiri setelah 24 jam. */
-  async hapusUsaha(id: string): Promise<Hasil> { return actions.removeWorkspace(id) ? OK : { ok: false, status: 403, message: "Usaha ini tidak bisa dihapus." }; },
-  /** Belum ada endpoint untuk mengganti nama usaha. */
-  namaUsaha: (name: string) => lokal((w) => ({ ...w, name })),
-  /** POST /api/demo/reset */
-  async pulihkanDemo(): Promise<Hasil> { actions.reset(); return OK; },
+  gantiAkun: (role: Role) => ganti("/api/demo/role", { role }),
+  pindahUsaha: (presetKey: string) => ganti("/api/demo/preset", { presetKey }),
+  buatUsaha: ({ name, businessType, marginThresholdPct, spendingLimitIdr }: { name: string; businessType: BusinessType; marginThresholdPct: number; spendingLimitIdr: number | null }) =>
+    ganti("/api/demo/business", { name, businessType, marginMinPct: marginThresholdPct, spendingLimitIdr }),
+  pulihkanDemo: () => ganti("/api/demo/reset", {}),
+  mulaiDemo: () => ganti("/api/demo", {}),
+  muatUlang: () => mulai(),
 };
+
+async function ganti(path: string, body: unknown): Promise<Hasil> {
+  try { await pindah(path, body); return OK; }
+  catch (e) { if (e instanceof ApiFailure) return { ok: false, status: e.status, message: e.message }; throw e; }
+}

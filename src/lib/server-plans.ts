@@ -1,5 +1,5 @@
 import { evaluateMargin, type CampaignEvaluation, type DraftStatus, type RecordedSales } from "./umkm-engine";
-import { makePoster, type ChatMessage, type PlanStatus, type PromoPlan, type Workspace } from "./workspace-model";
+import { makePoster, type PlanStatus, type PromoPlan, type Workspace } from "./workspace-model";
 
 // Brings plans stored on the server into the browser workspace, where Promo, Evaluasi and Ringkasan read them.
 
@@ -83,26 +83,5 @@ export function mergeServerPlans(input: Workspace, plans: ServerPlan[], drafts: 
     ...ws.evaluations.filter((e) => !gone.has(e.planId) && !plans.some((s) => s.id === e.planId)),
     ...stored.sort((a, b) => a.createdAt - b.createdAt),
   ];
-  return ws;
-}
-
-const stored = (m: ChatMessage): ChatMessage => ({ ...m, onServer: true });
-
-/** The conversations stored on the server. They replace what came from there before, so nothing of an older demo stays. */
-export function mergeServerChat(ws: Workspace, messages: ChatMessage[]): Workspace {
-  const chat = [...ws.chat.filter((m) => !m.onServer), ...messages.map(stored)];
-  return { ...ws, chat: chat.sort((a, b) => a.at - b.at) }; // stable: both messages of a turn have the same time
-}
-
-/** Adds one server chat turn. The reply's plan is richer (recipe, stock) than the listed one, so it fills that in. */
-export function addChatReply(input: Workspace, reply: { messages: ChatMessage[]; plan: PromoPlan | null }): Workspace {
-  const ws = structuredClone(input);
-  ws.chat.push(...reply.messages.filter((m) => !ws.chat.some((x) => x.id === m.id)).map(stored));
-  if (reply.plan) {
-    const { hppLines, margin, stock } = reply.plan;
-    const known = ws.plans.find((p) => p.id === reply.plan!.id);
-    if (known) Object.assign(known, { hppLines, margin, stock });
-    else addPlan(ws, { ...reply.plan, offerId: localOfferId(ws, reply.plan.offerName, reply.plan.offerId) });
-  }
   return ws;
 }

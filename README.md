@@ -14,7 +14,7 @@ Contoh dengan data demo Kedai Kopi Senja:
 2. Finance menghitung HPP Rp12.500. Margin 30,56% ada di bawah batas 35%, jadi agen berhenti dan menawarkan harga lain.
 3. Pemilik memilih Rp22.000. Ops mengecek stok, membandingkan supplier, lalu menyiapkan draf PO.
 4. Creative menyiapkan poster dengan harga yang sudah lolos.
-5. Pemilik menyetujui, merevisi, atau menolak draf. Keputusannya tercatat di Audit Log.
+5. Pemilik menyetujui, merevisi, atau menolak draf. Keputusannya tercatat di Riwayat.
 6. Setelah promo selesai, hasil penjualan dari POS dibandingkan dengan target.
 
 ## Pembagian kerja agen
@@ -78,13 +78,13 @@ Tanpa pengaturan apa pun, data disimpan di memori dan hilang saat server dimatik
 
 ### Mencoba demo
 
-1. Buka <http://localhost:3000/dashboard>, lalu klik **Mulai sesi demo**.
-2. Buka **Chat HQ** dan klik contoh **50 Paket Wisuda Rp18.000**.
+1. Buka <http://localhost:3000/dashboard>, lalu klik **Mulai demo**.
+2. Buka **Chat HQ** dan klik contoh **Siapkan 50 Paket Wisuda harga Rp18.000**.
 3. Pilih harga **Rp22.000**, lalu tinjau draf PO dan setujui.
-4. Buka **Audit Log** untuk melihat catatannya.
-5. Pilih **Kedai Kopi Pagi** di kiri atas untuk mencoba kedai kedua, lalu klik contoh **40 Americano Regular Rp18.000** di Chat HQ. Menu, resep, dan supplier-nya berbeda, tetapi mesin hitungnya sama.
-6. Atau pilih **Buat usaha sendiri** di daftar yang sama. Usahanya mulai kosong: isi komponen, produk, dan penawaran supplier di **Data Usaha**, lalu minta promo di Chat HQ.
-7. Ganti peran ke **Staf** di sidebar untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
+4. Buka **Usaha**, lalu **Riwayat** untuk melihat catatannya.
+5. Pilih **Kedai Kopi Pagi** dari foto profil di kanan atas untuk mencoba kedai kedua, lalu tulis **Siapkan 40 Americano Regular harga Rp18.000** di Chat HQ. Menu, resep, dan supplier-nya berbeda, tetapi mesin hitungnya sama.
+6. Atau pilih **Buat usaha sendiri** di daftar yang sama. Usahanya mulai kosong: isi bahan, menu, dan supplier di **Menu & Supplier**, lalu minta promo di Chat HQ.
+7. Ganti akun ke **Staf** dari foto profil untuk melihat tampilan kasir dan tugas. Asisten Staf baru aktif kalau model AI sudah diatur.
 
 Semua data demo sintetis. Setiap sesi mendapat outlet sendiri, dan data tiap kedai tersimpan terpisah. **Reset demo** mengembalikan kedai yang sedang dibuka ke awal. Usaha buatan sendiri tersimpan di server selama 24 jam, satu per pengunjung, dan **Reset demo** menghapusnya.
 
@@ -138,7 +138,7 @@ Tes memakai PGlite dan model tiruan, jadi tidak butuh database atau API key. Di 
 
 Per 27 Desember 2026:
 
-- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal berbasis aturan, tugas staf, Inbox, Data Usaha, Audit Log, dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi), dan usaha buatan sendiri.
+- **Sudah jalan di lokal:** POS, stok, Chat HQ, persetujuan PO, evaluasi, laporan terjadwal berbasis aturan, tugas staf, Kabar, Menu & Supplier, Riwayat, dua kedai contoh (Kedai Kopi Senja dan Kedai Kopi Pagi), dan usaha buatan sendiri.
 - **Masih dikerjakan:** pekerja AI yang menjalankan job otomatis di latar belakang ([PR #30](https://github.com/litelmurpi/techleague-apaya/pull/30), masih draf). Laporan terjadwal saat ini ditulis server dengan aturan tetap, tanpa model AI.
 - **Belum dites dengan layanan asli:** Gemini dan Neon. Alur AI baru diuji dengan model tiruan, dan belum ada hasil dari staging.
 - **Belum ada:** pendaftaran akun. Form masuk di `/login` masih contoh tampilan, jadi gunakan sesi demo.

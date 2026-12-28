@@ -24,6 +24,10 @@ export type CatalogOffer = {
   name: string;
   isBundle: boolean;
   components: OfferComponent[];
+  /** Price at the till; empty = not for sale yet. */
+  priceIdr?: number | null;
+  /** false = kept out of the till and the chat; absent = active. */
+  active?: boolean;
 };
 
 export type SupplierQuote = {

@@ -1,26 +1,27 @@
 "use client";
-// Kasir untuk Staf: menu, keranjang, promo, kembalian, dan daftar transaksi (dipakai juga di Laporan untuk Pemilik). Harga serta stok dihitung di penjualan.ts.
+// Kasir untuk Staf: menu, keranjang, promo, kembalian, dan daftar transaksi (dipakai juga di Laporan untuk Pemilik). Harga serta stok dihitung di server; penjualan.ts hanya menghitung sisa porsi untuk layar.
 
 import { useState, type FormEvent } from "react";
 import { Ban, Check, Minus, Plus, ReceiptText, Search, ShoppingBasket, Tag, X } from "lucide-react";
-import { calculateOfferHpp, formatRupiah, type CatalogOffer } from "./mesin/umkm-engine";
-import type { Penjualan, Workspace } from "./mesin/workspace-model";
+import { formatRupiah } from "@/lib/umkm-engine";
+import type { Menu, Penjualan, PromoKasir, Workspace } from "./kedai";
 import { Isian, KepalaPanel, Kosong, Kotak, PanelKanan, Tab, angka, ribuan } from "./bagian";
 import { kapital, waktuTeks } from "./bahasa";
-import { promoAktif, sisaPorsi, type Keranjang } from "./penjualan";
+import { sisaPorsi, type Keranjang } from "./penjualan";
 import { pintu, useKirim } from "./pintu";
 
 const UANG = [20_000, 50_000, 100_000];
+const HALANGAN: Record<NonNullable<Menu["halangan"]>, string> = { NO_PRICE: "Harga belum diisi", DATA_INCOMPLETE: "Resep belum lengkap", OUT_OF_STOCK: "Bahan habis" };
 type Umum = { ws: Workspace; toast: (t: string) => void };
 
-export function KasirView({ ws, toast }: Umum) {
+export function KasirView({ ws, isOwner, toast }: Umum & { isOwner: boolean }) {
   const [tab, setTab] = useState<"jual" | "transaksi">("jual");
   return (
     <div className="rk grid gap-4">
       <div className="max-sm:w-full sm:w-max"><Tab label="Bagian kasir" value={tab} onChange={setTab} items={[{ id: "jual", label: "Pesanan baru" }, { id: "transaksi", label: "Transaksi" }]} /></div>
       {/* Pesanan tetap terpasang supaya keranjang tidak hilang saat melihat transaksi. */}
       <div hidden={tab !== "jual"}><Jual ws={ws} toast={toast} /></div>
-      {tab === "transaksi" ? <Transaksi ws={ws} isOwner={false} toast={toast} /> : null}
+      {tab === "transaksi" ? <Transaksi ws={ws} isOwner={isOwner} toast={toast} /> : null}
     </div>
   );
 }
@@ -35,22 +36,25 @@ function Jual({ ws, toast }: Umum) {
   const [struk, setStruk] = useState<{ total: number; kembali: number | null } | null>(null);
 
   const daftar = ws.offers.filter((o) => o.active !== false);
-  const promos = promoAktif(ws);
-  const promo = promos.find((p) => p.plan.id === promoId);
-  const harga = (o: CatalogOffer) => (promo?.plan.offerId === o.id ? promo.plan.priceIdr : (o.priceIdr ?? null));
-  const sisa = (o: CatalogOffer) => Math.max(0, Math.min(sisaPorsi(ws, o.id, isi), promo?.plan.offerId === o.id ? promo.sisa - (isi[o.id] ?? 0) : Infinity));
-  const halangan = (o: CatalogOffer) => (!harga(o) ? "Harga belum diisi" : !calculateOfferHpp(o, ws.items).ok ? "Resep belum lengkap" : !sisaPorsi(ws, o.id, {}) ? "Bahan habis" : null);
+  const promos = ws.promoKasir;
+  const promo = promos.find((p) => p.planId === promoId);
+  const harga = (o: Menu) => (promo?.offerId === o.id ? promo.priceIdr : (o.priceIdr ?? null));
+  /** Porsi promo yang masih bisa masuk keranjang ini: sisa bahannya, dan jatah promo dari server. */
+  const maksPromo = (p: PromoKasir) => Math.min(p.maks ?? Infinity, sisaPorsi(ws, p.offerId, { ...isi, [p.offerId]: 0 }));
+  const sisa = (o: Menu) => Math.max(0, Math.min(sisaPorsi(ws, o.id, isi), promo?.offerId === o.id ? maksPromo(promo) - (isi[o.id] ?? 0) : Infinity));
+  // Menu tanpa harga biasa tetap bisa dijual dengan harga promo.
+  const halangan = (o: Menu) => (o.halangan === "NO_PRICE" && harga(o) ? (sisaPorsi(ws, o.id, {}) ? null : HALANGAN.OUT_OF_STOCK) : o.halangan ? HALANGAN[o.halangan] : null);
   const baris = daftar.flatMap((o) => { const h = harga(o); return isi[o.id] && h ? [{ o, h, n: isi[o.id] }] : []; });
   const total = baris.reduce((s, b) => s + b.h * b.n, 0), jumlah = baris.reduce((s, b) => s + b.n, 0);
   const diterima = Number(uang) || 0;
   const tampil = daftar.filter((o) => o.name.toLowerCase().includes(cari.trim().toLowerCase()));
 
-  const atur = (o: CatalogOffer, d: 1 | -1) => {
+  const atur = (o: Menu, d: 1 | -1) => {
     setGalat(""); setStruk(null);
     if (d > 0 && !sisa(o)) return;
     const n = Math.max(0, (isi[o.id] ?? 0) + d);
     setIsi((x) => ({ ...x, [o.id]: n }));
-    if (!n && promo?.plan.offerId === o.id) setPromoId("");
+    if (!n && promo?.offerId === o.id) setPromoId("");
   };
   const pakaiPromo = (id: string, offerId: string, maks: number) => {
     setGalat(""); setStruk(null);
@@ -59,7 +63,7 @@ function Jual({ ws, toast }: Umum) {
   };
   const kosongkan = () => { setIsi({}); setPromoId(""); setUang(""); setGalat(""); };
   const bayar = async () => {
-    if (!(await kirim(() => pintu.jual(isi, promo?.plan.id)))) return;
+    if (!(await kirim(() => pintu.jual(baris.map(({ o, h, n }) => ({ offerId: o.id, qty: n, harga: h })), promo && isi[promo.offerId] ? promo : undefined)))) return;
     setStruk({ total, kembali: diterima ? diterima - total : null });
     kosongkan(); toast("Transaksi tersimpan");
   };
@@ -74,7 +78,7 @@ function Jual({ ws, toast }: Umum) {
         ) : !baris.length ? <Kosong icon={ShoppingBasket} teks="Ketuk menu untuk mulai" /> : (
           <ul className="divide-y divide-[var(--cb-line)]">{baris.map(({ o, h, n }) => (
             <li key={o.id} className="flex items-center gap-3 py-3">
-              <div className="min-w-0 flex-1"><p className="font-semibold leading-tight">{o.name}</p><p className="cb-muted text-[13px]">{formatRupiah(h * n)}{promo?.plan.offerId === o.id ? ", harga promo" : ""}</p></div>
+              <div className="min-w-0 flex-1"><p className="font-semibold leading-tight">{o.name}</p><p className="cb-muted text-[13px]">{formatRupiah(h * n)}{promo?.offerId === o.id ? ", harga promo" : ""}</p></div>
               <div className="cb-well flex items-center rounded-full">
                 <button type="button" className="grid h-11 w-11 place-items-center rounded-full" aria-label={`Kurangi ${o.name}`} onClick={() => atur(o, -1)}><Minus size={16} aria-hidden="true" /></button>
                 <b className="w-6 text-center font-semibold">{n}</b>
@@ -103,7 +107,7 @@ function Jual({ ws, toast }: Umum) {
         {promos.length ? (
           <Kotak label="Promo aktif" className="p-4">
             <h2 className="flex items-center gap-2 font-semibold"><Tag size={17} className="cb-muted" aria-hidden="true" />Promo aktif</h2>
-            <div className="mt-3 flex flex-wrap gap-2">{promos.map(({ plan: p, sisa: n }) => { const maks = Math.min(n, sisaPorsi(ws, p.offerId, { ...isi, [p.offerId]: 0 })); return <button key={p.id} type="button" aria-pressed={promoId === p.id} disabled={!maks} className={`cb-btn h-11! ${promoId === p.id ? "cb-btn-ink" : ""}`} onClick={() => pakaiPromo(p.id, p.offerId, maks)}>{promoId === p.id ? <X size={15} aria-hidden="true" /> : null}{p.offerName} {formatRupiah(p.priceIdr)}, {maks ? `sisa ${n}` : n ? "bahan habis" : "target habis"}</button>; })}</div>
+            <div className="mt-3 flex flex-wrap gap-2">{promos.map((p) => { const maks = maksPromo(p), pakai = promoId === p.planId; return <button key={p.planId} type="button" aria-pressed={pakai} disabled={!maks} className={`cb-btn h-11! ${pakai ? "cb-btn-ink" : ""}`} onClick={() => pakaiPromo(p.planId, p.offerId, maks)}>{pakai ? <X size={15} aria-hidden="true" /> : null}{p.offerName} {formatRupiah(p.priceIdr)}{maks ? "" : ", bahan habis"}</button>; })}</div>
           </Kotak>
         ) : null}
         <label className="relative"><span className="sr-only">Cari menu</span><Search size={17} className="cb-muted pointer-events-none absolute left-4 top-1/2 z-[1] -translate-y-1/2" aria-hidden="true" /><input type="search" className="cb-input h-12! rounded-full! pl-11!" placeholder="Cari menu" value={cari} onChange={(e) => setCari(e.target.value)} /></label>
@@ -127,22 +131,21 @@ function Jual({ ws, toast }: Umum) {
   );
 }
 
-const jumlahRp = (s: Penjualan) => s.baris.reduce((t, b) => t + b.qty * b.hargaIdr, 0);
 export function Transaksi({ ws, isOwner, toast }: Umum & { isOwner: boolean }) {
   const [batal, setBatal] = useState<Penjualan | null>(null);
   const [isi, setIsi] = useState<Penjualan | null>(null);
   if (batal && batal !== isi) setIsi(batal);
   const [banyak, setBanyak] = useState(30);
   const [now] = useState(Date.now);
-  const semua = [...(ws.sales ?? [])].reverse();
+  const semua = ws.sales;
   if (!semua.length) return <Kotak label="Transaksi"><Kosong icon={ReceiptText} teks="Belum ada transaksi" /></Kotak>;
   return (
     <Kotak label="Transaksi terbaru" className="px-5 py-2 max-sm:px-4">
       <ul className="divide-y divide-[var(--cb-line)]">{semua.slice(0, banyak).map((t) => (
         <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
-          <div className="min-w-[200px] flex-1"><p className="font-semibold">{t.baris.map((b) => `${b.qty} ${b.nama}`).join(", ")}</p><p className="cb-muted text-[13px]">{kapital(waktuTeks(t.at, now))}{t.baris.some((b) => b.planId) ? ", harga promo" : ""}{t.alasanBatal ? `. Dibatalkan: ${t.alasanBatal}` : ""}</p></div>
-          <b className={`text-[16px] font-semibold ${t.batalAt ? "cb-muted line-through" : ""}`}>{formatRupiah(jumlahRp(t))}</b>
-          {t.batalAt ? <span className="rk-status is-stop">Dibatalkan</span> : isOwner ? <button type="button" className="cb-btn" onClick={() => setBatal(t)}><Ban size={15} aria-hidden="true" />Batalkan</button> : null}
+          <div className="min-w-[200px] flex-1"><p className="font-semibold">{t.baris.map((b) => `${b.qty} ${b.nama}`).join(", ")}</p><p className="cb-muted text-[13px]">{kapital(waktuTeks(t.at, now))}{t.promo ? ", harga promo" : ""}{t.alasanBatal ? `. Dibatalkan: ${t.alasanBatal}` : ""}</p></div>
+          <b className={`text-[16px] font-semibold ${t.batal ? "cb-muted line-through" : ""}`}>{formatRupiah(t.totalIdr)}</b>
+          {t.batal ? <span className="rk-status is-stop">Dibatalkan</span> : isOwner ? <button type="button" className="cb-btn" onClick={() => setBatal(t)}><Ban size={15} aria-hidden="true" />Batalkan</button> : null}
         </li>
       ))}</ul>
       {semua.length > banyak ? <button type="button" className="cb-btn mx-auto my-3 flex!" onClick={() => setBanyak((n) => n + 30)}><Plus size={16} aria-hidden="true" />Tampilkan lagi</button> : null}
@@ -156,13 +159,13 @@ function FormBatal({ t, toast, onClose }: { t: Penjualan; toast: (t: string) => 
   const simpan = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const alasan = String(new FormData(e.currentTarget).get("alasan") ?? "");
-    if (await kirim(() => pintu.batalkanTransaksi(t.id, alasan))) { toast("Transaksi dibatalkan, stok dikembalikan"); onClose(); }
+    if (await kirim(() => pintu.batalkanTransaksi(t, alasan))) { toast("Transaksi dibatalkan, stok dikembalikan"); onClose(); }
   };
   return (
     <form onSubmit={simpan} onChange={() => setGalat("")} noValidate className="flex min-h-0 flex-1 flex-col">
-      <KepalaPanel id="batal-panel" judul="Batalkan transaksi" sub={formatRupiah(jumlahRp(t))} onClose={onClose} />
+      <KepalaPanel id="batal-panel" judul="Batalkan transaksi" sub={formatRupiah(t.totalIdr)} onClose={onClose} />
       <div className="cb-scroll flex-1 space-y-5 overflow-y-auto px-6 pb-6 max-sm:px-5">
-        <ul className="cb-well rounded-[20px] px-5 py-2">{t.baris.map((b) => <li key={b.offerId} className="flex justify-between gap-4 py-2"><span>{b.qty} {b.nama}</span><b className="font-semibold">{formatRupiah(b.qty * b.hargaIdr)}</b></li>)}</ul>
+        <ul className="cb-well rounded-[20px] px-5 py-2">{t.baris.map((b) => <li key={b.offerId ?? b.nama} className="flex justify-between gap-4 py-2"><span>{b.qty} {b.nama}</span><b className="font-semibold">{formatRupiah(b.qty * b.hargaIdr)}</b></li>)}</ul>
         <Isian label="Alasan"><input name="alasan" autoFocus className="cb-input h-12!" maxLength={200} placeholder="Salah input pesanan" /></Isian>
       </div>
       <footer className="border-t border-[var(--cb-line)] p-6 max-sm:p-5">{galat ? <p role="alert" className="mb-3 font-semibold text-[var(--cb-down)]">{galat}</p> : null}<button type="submit" className="cb-btn cb-btn-ink h-12! w-full" disabled={sibuk}><Ban size={16} aria-hidden="true" />Batalkan dan kembalikan stok</button></footer>

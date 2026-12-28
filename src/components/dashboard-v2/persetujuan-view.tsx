@@ -3,12 +3,14 @@
 
 import { useState } from "react";
 import { Calculator, CircleCheck, Megaphone, PackageCheck, ReceiptText, Truck } from "lucide-react";
-import { formatRupiah } from "./mesin/umkm-engine";
-import type { Workspace } from "./mesin/workspace-model";
+import { formatRupiah } from "@/lib/umkm-engine";
+import type { PurchaseOrder, Workspace } from "./kedai";
 import { Bola, Karakter, Kosong, Kotak, PanelKanan, Tab, type Panel, type Tujuan } from "./bagian";
 import { FormRencana } from "./rencana-form";
 import { IsiBelanja, STATUS_BELANJA, bahan, drafBaru, drafTerbuka, terbuka } from "./belanja";
 import { waktuTeks } from "./bahasa";
+
+const DATANG: Record<PurchaseOrder["datang"], string> = { LENGKAP: "Sudah datang", SEBAGIAN: "Datang sebagian", BELUM: "Menunggu barang" };
 
 export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: string) => void; ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   const [tab, setTab] = useState<"tunggu" | "selesai">("tunggu");
@@ -54,7 +56,7 @@ export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: strin
         <Kotak i={2} label="Belanja tercatat" className="p-5 lg:col-span-2">
           <h2 className="text-[16px] font-semibold">Belanja tercatat</h2>
           <ul className="mt-2 divide-y divide-[var(--cb-line)]">
-            {[...ws.purchaseOrders].reverse().map((po) => <li key={po.id} className="flex flex-wrap items-center gap-3 py-3"><Bola icon={po.receivedAt ? PackageCheck : Truck} warna={po.receivedAt ? "untung" : "mati"} /><span className="min-w-0 flex-1"><b className="block font-semibold">{po.supplierName}</b><span className="cb-muted block text-[12.5px]">{po.poNumber}, {po.receivedAt ? `datang ${waktuTeks(po.receivedAt, now)}` : `dipesan ${waktuTeks(po.createdAt, now)}`}</span></span><b className="font-semibold">{formatRupiah(po.totalIdr)}</b><span className={`rk-status ${po.receivedAt ? "" : "is-tunggu"}`}>{po.receivedAt ? "Sudah datang" : po.diterima ? "Datang sebagian" : "Menunggu barang"}</span></li>)}
+            {[...ws.purchaseOrders].reverse().map((po) => <li key={po.id} className="flex flex-wrap items-center gap-3 py-3"><Bola icon={po.datang === "LENGKAP" ? PackageCheck : Truck} warna={po.datang === "LENGKAP" ? "untung" : "mati"} /><span className="min-w-0 flex-1"><b className="block font-semibold">{po.supplierName}</b><span className="cb-muted block text-[12.5px]">{po.poNumber}, dipesan {waktuTeks(po.createdAt, now)}</span></span><b className="font-semibold">{formatRupiah(po.totalIdr)}</b><span className={`rk-status ${po.datang === "LENGKAP" ? "" : "is-tunggu"}`}>{DATANG[po.datang]}</span></li>)}
           </ul>
         </Kotak>
       ) : null}

@@ -131,7 +131,7 @@ Decisions taken while building (please object if you disagree):
 
 ### 2.3. Implemented by Sandy (24 Des 2026): POS, BOM snapshot, stock ledger
 
-Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon-session-approval`). Code: `src/server/pos.ts`, `src/server/stock.ts`, UI at `/dashboard/pos`. Payloads are in OpenAPI.
+Status: **Local ready** on branch `feat/pos-stock-ledger` (stacked on `feat/neon-session-approval`). Code: `src/server/pos.ts`, `src/server/stock.ts`, UI at `/dashboard/kasir` and `/dashboard/stok`. Payloads are in OpenAPI.
 
 | Route | Behaviour as built |
 |---|---|
@@ -160,26 +160,26 @@ Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/po
 - **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. The page keeps the key of a write without an answer in `sessionStorage`, per session, outlet and content (only a hash of it), so a retry after a reload is still a replay (`src/lib/pending-writes.ts`). `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
 - **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
 - **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
-- **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
+- **UI:** `/dashboard/persetujuan` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
 
 ### 2.5. Implemented by Sandy (24 Des 2026): Audit Log page and demo reset
 
 Status: **In review** on branch `feat/audit-log-and-demo-reset` (stacked on `feat/approvals-api-wiring`).
 
 - **List envelope:** `GET /api/drafts`, `/api/purchase-orders` and `/api/audit` now return `data: {items, nextCursor}` as OpenAPI specifies. They returned a bare array before. Only the audit log pages so far; elsewhere `nextCursor` is null.
-- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500) and `cursor`: pass `nextCursor` to read the events before the last one received. New events do not shift the pages. `/dashboard/audit` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
-- **"Reset demo"** (sidebar and Chat HQ) calls `POST /api/demo/reset` first, then resets the browser simulation. If the server call fails, neither side is reset. Server-backed pages reload through `onDemoReset` in `src/lib/demo-reset.ts`.
+- **`GET /api/audit`:** event is `{id, action, actorRole, entityType, entityId, payload, createdAt}`, query `limit` (default 100, max 500) and `cursor`: pass `nextCursor` to read the events before the last one received. New events do not shift the pages. `/dashboard/riwayat` reads it. Labels live in `src/lib/audit-view.ts`; an unknown action still shows by its code, so add a label when you add an action.
+- **"Reset demo"** (Pengaturan) calls `POST /api/demo/reset`, then reads everything again. If the call fails, nothing changes and the page says why.
 
 ### 2.6. Implemented by Sandy (24 Des 2026): Dashboard Analytics
 
 Status: **In review** on branch `feat/dashboard-analytics` (stacked on `feat/audit-log-and-demo-reset`).
 
-- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. `insights` is described in §2.15; `jobs` is not returned yet.
+- **`GET /api/dashboard/analytics?from&to`:** OWNER, STAFF gets 403. Dates are inclusive calendar days at the outlet, default the last seven days including today, at most 366 days. Returns `{asOf, today, actual, previous, granularity, series, products, stock}`; `series` is per hour for a single day, otherwise per day, and carries the previous period next to the current one. Every point holds units, revenue, HPP, gross profit and `transactions`; null means not on record or still to come. `insights` is described in §2.15; `jobs` is not returned yet.
 - **Sales figures:** committed POS sales only, from the price and HPP stored on each sale line. Gross profit is revenue minus HPP, as in `getSalesSummary`. A voided sale leaves the day it was sold on.
 - **Unknown is not zero:** days before the first recorded sale and hours still to come are `null`; a quiet day or hour is 0. `coverage` is days since the first recorded sale / days in the period, shown as "cakupan pencatatan POS"; it assumes the till is used every day from then on. Insights (AT-23) need closed days that were really observed. This differs from `getSalesSummary`, which counts day and product pairs in the fixture.
 - **Comparison:** `previous` has the same length and ends at the same time of day when the period includes today. It is null when it is not fully on record.
 - **Stock outlook (agreed with Azfa, 25 Dec):** every item with its days left. `OUT` at zero, `UNKNOWN` when never counted, `LOW` when stock lasts at most the lead time of the fastest **active** quote plus one day at the average use of the last seven closed days, compared before rounding. Without an active quote `leadTimeDays` is null and the item is never `LOW`, only `OUT` at zero. Use counts on the day of the sale: a void corrects that day, so voiding an older sale changes current stock but not the recent average. The buffer is `RESTOCK_BUFFER_DAYS` in `src/server/analytics.ts`. It is computed on read; §2.9 stores an episode when the same rule finds an item low.
-- **UI:** the top of `/dashboard` (Ringkasan) reads this route. The promo panels below it read server plans, drafts and audit since §2.7; the rest is still the browser simulation and says so.
+- **UI:** the top of `/dashboard` (Ringkasan) reads this route. Since dashboard v2 every page reads the server; there is no browser simulation left.
 
 ### 2.7. Implemented by Sandy (24 Des 2026): Chat HQ drafts in Persetujuan
 
@@ -192,7 +192,7 @@ Status: **In review** ([PR #10](https://github.com/litelmurpi/techleague-apaya/p
 - **Budget:** `promo_plans.budget_idr` (migration `0003_plan_budget`) keeps a spending limit given in the chat, so approval and revision check that limit. The effective limit is the stricter of this and the outlet policy, worked out again each time. Null uses the outlet policy.
 - **`GET /api/plans`:** OWNER, newest first, `{items, nextCursor}`.
 - **`/api/chat` (Ilyas) is unchanged.** Its `prepare_po_draft` can store plans the same way, with `createPlan` and `supersedePlans`; the page can then switch to it and this route can go. The adapter between the two (session, stored draft ids, SSE events) still has to be agreed with Ilyas; until then Chat HQ says on screen that it is a rule-based demo without an AI model.
-- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. A business without the server session (a custom one, or another preset) stays a browser simulation and is labelled so. The conversation is stored too and comes back after a reload (§2.14). Each reply is kept only to answer a retry.
+- **UI:** Chat HQ, Persetujuan and Ringkasan show one shared list of drafts, so a decision on one page shows on the others. The conversation is stored too and comes back after a reload (§2.14). Each reply is kept only to answer a retry.
 - **Still simulated:** Evaluasi and drafts made by Otomasi. Data Usaha moved to the server in §2.8.
 
 ### 2.8. Implemented by Sandy (24 Des 2026): Data Usaha on the server
@@ -211,7 +211,7 @@ Status: **In review** on branch `feat/business-data-api` (stacked on `feat/chat-
 - **Versions, not idempotency keys:** `PATCH` sends the `version` it read and gets 409 `VERSION_CONFLICT` if the row changed. A repeated create is 409 `DUPLICATE_NAME` or `DUPLICATE_QUOTE`. Counts still use `Idempotency-Key`. Versions come from migration `0004_data_usaha_versions`.
 - **Drafts:** every write takes the outlet row lock. Nothing updates drafts; a draft whose cost, stock, quote, recipe or policy changed is reported `STALE` by its hash and cannot be approved (AT-08). Changes are compared on the stored values, to four decimals.
 - **Inactive menu items** leave the POS and Chat HQ, and a new plan or a revision for one is 409 `OFFER_INACTIVE`. Its open drafts are reported `STALE` and cannot be approved; rejecting still works.
-- **UI:** `/dashboard/data` edits the server for the business of the demo session. Those figures also replace the preset ones behind Evaluasi, Otomasi and the policy in the header. A custom business or another preset stays a browser simulation and says so.
+- **UI:** `/dashboard/menu` edits the server for the business of the demo session, and every other page reads the same figures.
 - **Not built:** deleting rows (deactivate instead), renaming an ingredient in the page (the API can), stock thresholds and `enabledTriggers` (Azfa), a custom business on the server.
 
 ### 2.9. Implemented by Sandy (24 Des 2026): event dispatcher and durable job queue
@@ -234,7 +234,7 @@ Report schedules and the Otomasi page are in §2.11, staff tasks in §2.12, the 
 
 ### 2.10. Implemented by Sandy (24 Des 2026): Evaluasi on the server
 
-Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/event-dispatcher-jobs`). Code: `src/server/evaluations.ts`, `/dashboard/evaluation`, migration `0006_evaluation_source`.
+Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/event-dispatcher-jobs`). Code: `src/server/evaluations.ts`, `/dashboard/promo`, migration `0006_evaluation_source`.
 
 - **`POST /api/plans/{id}/evaluation`:** body `{source, actualUnitsSold, posRef, notes?}` with `Idempotency-Key`. `posRef` is the `posSales.ref` the owner reviewed (left out: no till sales). If the sales on record are no longer exactly those, also with the same number of units, it is 409 `SALES_CHANGED` and nothing is stored. `actualUnitsSold` is always the total, so a sale is never counted twice.
   - `POS`: the figure the owner saw. It must equal what the till has recorded.
@@ -244,13 +244,13 @@ Status: **In review** on branch `feat/evaluation-on-server` (stacked on `feat/ev
 - **Retry:** the key belongs to the whole request (plan and version, `source`, `actualUnitsSold`, `posRef`, `notes`). The same request gives the first result, also when the sales have changed since; other content under the key is 409 `IDEMPOTENCY_CONFLICT`.
 - **`GET /api/plans`:** each plan adds `posSales: {units, cogsIdr, transactions, ref}` and `evaluations`, newest first.
 - **A stored evaluation does not change.** After a later sale or void the page says that the till now has another figure and asks to save again.
-- **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. A custom business or another preset stays a browser simulation. Chat HQ previews the till sales when the message names no number.
+- **UI:** Evaluasi and "Laba kotor promo terakhir" in Ringkasan read the server. Chat HQ previews the till sales when the message names no number.
 
 Differs from the first proposal: no `version`: **one plan id is one immutable version**. Offer, target, price, HPP and budget of a stored plan never change, a revision is a new plan id, and `planVersion` in the answer is the version of that id and no `period` (all sales of the promo count). For Ilyas: `get_campaign_evaluation` can read `evaluations` from `listPlans`; the outcome also reaches the agents through §2.15, and the recommendations are still computed in the browser.
 
 ### 2.11. Implemented by Sandy (24 Des 2026): report schedules and the Otomasi page
 
-Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evaluation-on-server`). Code: `src/server/reports.ts`, `src/components/dashboard/report-schedules.tsx`, migration `0007_report_schedules` (`automations`, `reports`). Owner only; staff get 403.
+Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evaluation-on-server`). Code: `src/server/reports.ts`, `src/components/dashboard-v2/laporan-view.tsx`, migration `0007_report_schedules` (`automations`, `reports`). Owner only; staff get 403.
 
 - **Schedules:** each outlet has two, `DAILY_REPORT` (yesterday) and `MONTHLY_REPORT` (last month, on the 1st), at 07:00 on the outlet's clock. The hour is fixed in P0 (Azfa, 25 Dec): the owner can only turn a schedule on or off. They are on in a demo and off elsewhere until the owner turns them on (PRD §5).
 - **Reports:** calculated by the server from committed POS sales, with the same query as the dashboard. A report never waits for a model.
@@ -270,11 +270,11 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
-**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
+**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery. The cron entry has not run on Vercel yet, because nothing is deployed.
 
 ### 2.12. Implemented by Sandy (24 Des 2026): staff tasks and the staff workspace
 
-Status: **In review** on branch `feat/staff-tasks` (stacked on `feat/report-schedules`). Code: `src/server/tasks.ts`, `src/components/dashboard/tasks.tsx`, migration `0008_staff_tasks`.
+Status: **In review** on branch `feat/staff-tasks` (stacked on `feat/report-schedules`). Code: `src/server/tasks.ts`, `src/components/dashboard-v2/tugas-staf-view.tsx`, migration `0008_staff_tasks`.
 
 - **From the stock watch (AT-21):** when the dispatcher opens a shortage episode (§2.9) it also adds the task "Periksa stok <item>", in the same transaction and without a model. An item without an active supplier opens no episode (§2.9), so it gets no check from the shortage rule. No task is added while another one about the item is open, also when the owner wrote it. A check stays open when the stock recovers, until somebody records a result (agreed with Azfa). An item whose stock was never recorded gets one check too, without a shortage behind it (`sourceRef` is null). These two follow Azfa's `evaluateStaffCheckTaskRule` and `evaluateStockTrigger` in PR #15.
 - **From the owner:** a title and optionally an item to count. An item has **one open check at a time**, in both orders: with a check open, also one of the stock watch, a task about that item is 409 `TASK_ALREADY_OPEN` with `details.taskId`. A task without an item is always possible.
@@ -297,7 +297,7 @@ Proposed, needs agreement:
 
 ### 2.13. Implemented by Sandy (24 Des 2026): owner Inbox
 
-Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks`). Code: `src/server/inbox.ts`, `src/components/dashboard/inbox.tsx`, migration `0009_inbox_seen` (`memberships.inbox_seen_at`).
+Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks`). Code: `src/server/inbox.ts`, `src/components/dashboard-v2/laporan-view.tsx`, migration `0009_inbox_seen` (`memberships.inbox_seen_at`).
 
 - **Nothing is copied into an inbox.** Every entry is read from where it is stored, so it cannot disagree with the page it links to.
 - **`OPEN` (waits for the owner):** open shortages (§2.9) and PO drafts that are `PENDING`, `BLOCKED` or `STALE`. Approving, rejecting or revising happens in Persetujuan, never here.
@@ -324,7 +324,6 @@ Status: **In review** on branch `feat/chat-history` (stacked on `feat/owner-inbo
 - **After a lost answer:** the page keeps the id across a reload. If the repeated message turns out to be answered already, the page says so and stops; asking it again as a new message is a separate button. One click is one request.
 - **Figures in old cards** are those of that moment. The status of a draft is read live, and picking a price from an old card is calculated again.
 - **Deletion:** "Reset demo" and the removal of expired demos delete conversations with the outlet.
-- **Not stored:** the browser simulation of a custom business or another preset.
 
 **Proposed for `/api/chat` (Ilyas), not connected yet:** the same two tables with `source = 'AI'`, as many conversations per user as needed. Since §2.21 they show up in `GET /api/plans/chat`.
 
@@ -385,7 +384,7 @@ Status: **In review** ([PR #22](https://github.com/litelmurpi/techleague-apaya/p
 
 ### 2.18. Implemented by Sandy (26 Des 2026): receiving goods of a PO
 
-Status: **In review** ([PR #23](https://github.com/litelmurpi/techleague-apaya/pull/23)) on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/pos`. No migration.
+Status: **In review** ([PR #23](https://github.com/litelmurpi/techleague-apaya/pull/23)) on branch `feat/receive-purchase-order` (stacked on `feat/demo-cleanup`). Code: `listOpenOrders` in `src/server/stock.ts`, UI in the Stok tab of `/dashboard/kasir` and `/dashboard/stok`. No migration.
 
 - **`GET /api/inventory/receipts` (new, proposed):** the POs of the outlet that still wait for goods, oldest first: `{poRef, poNumber, orderedAt, lines: [{itemId, name, unit, ordered, received, remaining}]}`. An order leaves the list when every line is complete.
 - **Roles:** OWNER and STAFF, because both may receive goods (§2.3). No price or total for either; `supplierName` is added for OWNER only. `GET /api/purchase-orders` stays OWNER only.

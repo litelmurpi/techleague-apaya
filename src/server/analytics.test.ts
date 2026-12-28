@@ -109,6 +109,8 @@ describe("sales analytics", () => {
       ...(await byHand(s.owner.outletId, wib("2026-12-11"), new Date(NOW.getTime() - 7 * 24 * HOUR))),
     });
     expect(week.series.reduce((sum, p) => sum + p.previous!.revenueIdr, 0)).toBe(week.previous!.revenueIdr);
+    expect(week.series.reduce((sum, p) => sum + p.previous!.transactions, 0)).toBe(week.previous!.transactions);
+    expect(week.series.reduce((sum, p) => sum + (p.sales?.transactions ?? 0), 0)).toBe(week.actual.transactions);
   });
 
   it("splits a single day into hours, with hours still to come left empty", async () => {

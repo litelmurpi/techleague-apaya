@@ -1,11 +1,11 @@
 "use client";
 // Promo: satu promo dari kesiapan, poster, sampai hasilnya. Menggabungkan Promo & Poster dengan Evaluasi.
 
-import { terjualPromo } from "./penjualan";
 import { useState, type FormEvent } from "react";
 import { Check, CircleAlert, CircleCheck, ClipboardCheck, Copy, Lightbulb, Megaphone, MessageSquare, Package, Save, TrendingUp } from "lucide-react";
-import { evaluateCampaign, formatQty, formatRupiah } from "./mesin/umkm-engine";
-import { recommendations, perishableNamesFor, type PromoPlan, type Workspace } from "./mesin/workspace-model";
+import { evaluateCampaign, formatQty, formatRupiah } from "@/lib/umkm-engine";
+import { perishableNamesFor, recommendations } from "@/lib/workspace-model";
+import type { PromoPlan, Workspace } from "./kedai";
 import { pintu, useKirim } from "./pintu";
 import { PosterDownload } from "@/components/dashboard/poster";
 import { Isian, Judul, Karakter, Kosong, Kotak, angka, persen, type Panel, type Tujuan } from "./bagian";
@@ -15,7 +15,7 @@ import { STATUS_PROMO, kapital, ramah, untungTeks, waktuTeks } from "./bahasa";
 export function PromoView({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   const [pilih, setPilih] = useState<string | null>(null);
   const [now] = useState(Date.now);
-  const promo = ws.plans.filter((p) => !p.automationId && (p.status !== "SUPERSEDED" || ws.evaluations.some((e) => e.planId === p.id))).sort((a, b) => b.createdAt - a.createdAt);
+  const promo = ws.plans.filter((p) => (p.status !== "SUPERSEDED" || ws.evaluations.some((e) => e.planId === p.id))).sort((a, b) => b.createdAt - a.createdAt);
   const p = promo.find((x) => x.id === pilih) ?? promo.find((x) => x.posterId) ?? promo[0];
   const rencana = <button type="button" className="cb-btn cb-btn-ink max-sm:h-12! max-sm:w-full" onClick={() => onGo("chat")}><Megaphone size={16} aria-hidden="true" />Rencanakan promo</button>;
   if (!p) return <Kotak label="Promo"><Kosong icon={Megaphone} teks="Belum ada promo">{rencana}</Kosong></Kotak>;
@@ -49,7 +49,7 @@ function Rincian({ p, ws, onPanel, onGo }: { p: PromoPlan; ws: Workspace; onPane
     ...(poster ? [{ ok: poster.status === "CURRENT", teks: poster.status === "CURRENT" ? "Poster siap" : "Poster versi lama" }] : []),
   ];
   const selesai = ws.evaluations.findLast((e) => e.planId === p.id);
-  const bisaCatat = !p.automationId && (p.status === "EXECUTED" || p.status === "READY");
+  const bisaCatat = p.status === "EXECUTED" || p.status === "READY";
 
   return (
     <div className="@container grid gap-4">
@@ -67,12 +67,12 @@ function Rincian({ p, ws, onPanel, onGo }: { p: PromoPlan; ws: Workspace; onPane
           {bisaCatat || selesai ? <HasilPromo p={p} ws={ws} bisaCatat={bisaCatat} /> : null}
           {p.stock ? <Kotak i={3} label="Kebutuhan bahan" className="p-5">
             <Judul icon={Package}>Kebutuhan bahan</Judul>
-            <ul className="mt-2 divide-y divide-[var(--cb-line)]">{p.stock.lines.map((l) => <li key={l.itemId} className="flex items-center justify-between gap-4 py-2.5"><span>{l.name}<span className="cb-muted block text-[12.5px]">Perlu {formatQty(l.need, l.baseUnit)}, stok saat itu {l.stock === null ? "belum dihitung" : formatQty(l.stock, l.baseUnit)}</span></span><span className={`rk-status ${l.sufficient ? "" : "is-awas"}`}>{l.sufficient ? "Cukup" : `Kurang ${formatQty(l.shortage, l.baseUnit)}`}</span></li>)}</ul>
+            <ul className="mt-2 divide-y divide-[var(--cb-line)]">{p.stock.lines.map((l) => <li key={l.itemId} className="flex items-center justify-between gap-4 py-2.5"><span>{l.name}<span className="cb-muted block text-[12.5px]">Perlu {formatQty(l.need, l.baseUnit)}, stok sekarang {l.stock === null ? "belum dihitung" : formatQty(l.stock, l.baseUnit)}</span></span><span className={`rk-status ${l.sufficient ? "" : "is-awas"}`}>{l.sufficient ? "Cukup" : `Kurang ${formatQty(l.shortage, l.baseUnit)}`}</span></li>)}</ul>
           </Kotak> : null}
-          <Kotak i={3} label="Bahan per porsi" className="p-5">
+          {p.hppLines.length ? <Kotak i={3} label="Bahan per porsi" className="p-5">
             <Judul icon={TrendingUp}>Modal per porsi</Judul>
             <ul className="mt-2 divide-y divide-[var(--cb-line)]">{p.hppLines.map((l) => <li key={l.itemId} className="flex justify-between gap-4 py-2.5"><span>{l.name} <span className="cb-muted">{formatQty(l.qty, l.baseUnit)}</span></span><b className="font-semibold">{formatRupiah(l.costIdr)}</b></li>)}</ul>
-          </Kotak>
+          </Kotak> : null}
         </div>
         {poster ? (
           <div className="grid gap-4">
@@ -97,19 +97,19 @@ function Salin({ label, teks }: { label: string; teks: string }) {
 }
 
 function HasilPromo({ p, ws, bisaCatat }: { p: PromoPlan; ws: Workspace; bisaCatat: boolean }) {
-  const simpanan = ws.evaluations.filter((e) => e.planId === p.id).reverse(), akhir = simpanan[0], kasir = terjualPromo(ws, p.id);
+  const simpanan = ws.evaluations.filter((e) => e.planId === p.id).reverse(), akhir = simpanan[0], kasir = p.posSales?.units ?? 0;
   const [now] = useState(Date.now);
   const [sumber, setSumber] = useState<"POS" | "MANUAL">(akhir?.source ?? (kasir ? "POS" : "MANUAL"));
   const [isi, setIsi] = useState(String(akhir?.actualUnitsSold ?? ""));
   const { sibuk, galat, setGalat, kirim } = useKirim("Hasil gagal disimpan.");
   const nilai = sumber === "POS" ? String(kasir) : isi;
-  const ev = nilai !== "" ? evaluateCampaign(p.targetQty, Number(nilai), p.priceIdr, p.hppIdr) : null;
+  const ev = nilai !== "" ? evaluateCampaign(p.targetQty, Number(nilai), p.priceIdr, p.hppIdr, p.posSales) : null;
   const berubah = nilai !== String(akhir?.actualUnitsSold ?? "");
   const saran = ev ? recommendations(ev, ws.policy.marginThresholdPct, perishableNamesFor(ws, p.offerId)) : [];
   const simpan = async (e: FormEvent) => {
     e.preventDefault();
     if (nilai === "") return setGalat("Isi jumlah yang terjual.");
-    await kirim(() => pintu.catatHasil(p.id, Number(nilai), sumber));
+    await kirim(() => pintu.catatHasil(p.id, Number(nilai), sumber, p.posSales?.ref));
   };
   return (
     <Kotak i={2} label="Hasil promo" className="p-5">
@@ -119,7 +119,7 @@ function HasilPromo({ p, ws, bisaCatat }: { p: PromoPlan; ws: Workspace; bisaCat
           <div className="flex flex-wrap gap-2" role="group" aria-label="Sumber angka"><label className="rk-opsi"><input type="radio" name="sumber" checked={sumber === "POS"} onChange={() => { setSumber("POS"); setGalat(""); }} />Dari kasir, {kasir} porsi</label><label className="rk-opsi"><input type="radio" name="sumber" checked={sumber === "MANUAL"} onChange={() => { setSumber("MANUAL"); setGalat(""); }} />Isi sendiri</label></div>
           <div className="flex flex-wrap items-end gap-3">
             {sumber === "MANUAL" ? <Isian label={`Terjual dari ${p.targetQty} porsi`}><input className="cb-input h-12! w-[170px]!" inputMode="numeric" maxLength={5} value={isi} onChange={(e) => { setIsi(angka(e.target.value)); setGalat(""); }} /></Isian> : null}
-            <button type="submit" className="cb-btn cb-btn-ink h-12!" disabled={!berubah || sibuk}>{berubah ? <Save size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}{sibuk ? "Menyimpan" : berubah ? "Simpan hasil" : "Tersimpan"}</button>
+            <button type="submit" className="cb-btn cb-btn-ink h-12!" disabled={!berubah || sibuk}>{berubah || !akhir ? <Save size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}{sibuk ? "Menyimpan" : berubah || !akhir ? "Simpan hasil" : "Tersimpan"}</button>
           </div>
         </form>
       ) : null}

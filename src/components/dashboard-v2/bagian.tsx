@@ -5,9 +5,9 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Trash2, X, type LucideIcon } from "lucide-react";
 import type { Periode } from "./penjualan";
-import type { AgentKey } from "./mesin/workspace-model";
+import type { AgentKey } from "./kedai";
 
-export type Tujuan = "chat" | "approvals" | "promo" | "data" | "automations" | "laporan" | "tugas-staf" | "audit";
+export type Tujuan = "chat" | "approvals" | "promo" | "data" | "laporan" | "tugas-staf" | "audit" | "stok";
 export type Panel = { type: "po"; id: string } | { type: "supplier"; itemId: string; draftId?: string } | { type: "uang"; periode?: Periode } | null;
 export const persen = (n: number, d = 0) => `${(Math.abs(n) * 100).toFixed(d).replace(".", ",")}%`;
 
@@ -125,10 +125,28 @@ const GAYA = `
 .rk-poin svg{flex:none}
 .rk-lanjut{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-bottom:-10px;padding:0 4px;color:var(--cb-muted);font-size:12.5px;text-align:left}
 .rk-lanjut:hover span:last-child{text-decoration:underline;text-underline-offset:3px}
-.rk-oranye,.rk-hijau{color:#17120d;overflow:hidden}
+.rk-oranye,.rk-hijau{color:#17120d}
 .rk-oranye{background:radial-gradient(120% 110% at 0 0,#ffd9c2,transparent 52%),linear-gradient(150deg,#ffa566,#ff8534)}
 .rk-hijau{background:radial-gradient(120% 110% at 0 0,#e2f3b4,transparent 52%),linear-gradient(150deg,#8fd693,#55b96a)}
-.rk-naik{padding:3px 10px;border-radius:99px;background:rgba(255,255,255,.88);font-weight:700}
+.rk-arah{display:inline-flex;flex:none;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:99px;font-size:12.5px;font-weight:700;white-space:nowrap;background:var(--cb-well);color:var(--cb-text)}
+.rk-arah.is-naik{background:var(--cb-up-soft);color:var(--cb-up)}
+.rk-arah.is-turun{background:var(--cb-down-soft);color:var(--cb-down)}
+.rk-arah.is-terang{background:rgba(255,255,255,.9);color:#17120d}
+.rk-arah.is-terang.is-naik{color:#1b6148}
+.rk-arah.is-terang.is-turun{color:#a23620}
+.rk-grafik{cursor:crosshair;touch-action:pan-y;border-radius:8px}
+.rk-garisbidik{position:absolute;inset-block:0;width:1px;background:currentColor;opacity:.55;pointer-events:none}
+.rk-titik{position:absolute;width:9px;height:9px;translate:-50% -50%;border-radius:50%;pointer-events:none}
+.rk-petunjuk{position:absolute;bottom:calc(100% + 8px);z-index:30;display:grid;gap:6px;width:max-content;min-width:180px;max-width:min(260px,100vw - 48px);padding:11px 13px;border-radius:14px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop),inset 0 0 0 1px var(--cb-line-2);font-size:12.5px;line-height:1.35;pointer-events:none}
+.rk-petunjuk .rk-arah{justify-self:start}
+.rk-petunjuk dl{display:grid;gap:3px}
+.rk-petunjuk dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:18px}
+.rk-petunjuk dt{display:flex;align-items:center;gap:7px;color:var(--cb-muted)}
+.rk-petunjuk dd{font-size:13.5px;font-weight:700}
+.rk-petunjuk dt i{width:12px;border-top:2px solid var(--cb-text)}
+.rk-petunjuk dt i.is-lalu{border-top:2px dashed var(--cb-muted)}
+.rk-kolomgrafik{background:var(--cb-text);opacity:.62;transition:opacity .15s}
+.rk-kolomgrafik.is-pilih{opacity:1}
 .rk-rinci{display:grid;place-items:center;width:44px;height:44px;margin:-8px -8px -8px 0;border-radius:50%;background:rgba(255,255,255,.42);transition:background-color .2s}
 .rk-rinci:hover{background:rgba(255,255,255,.75)}
 .cb .rk-rinci:focus-visible{outline-color:#17120d}
@@ -200,13 +218,6 @@ const GAYA = `
 .rk-cakap:hover{background:var(--cb-well)}
 .rk-cakap[data-aktif=true]{background:var(--cb-well);font-weight:600}
 .rk-cakap>button:first-child{display:flex;flex:1;min-width:0;align-items:center;gap:9px;min-height:46px;padding:0 6px 0 12px;border-radius:14px;text-align:left;font-size:14.5px}
-.rk-titiktiga{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;color:var(--cb-muted);transition:background-color .15s}
-.rk-titiktiga:hover{background:var(--cb-float);color:var(--cb-text)}
-.rk-menuopsi{position:fixed;inset:auto;margin:0;padding:6px;border:0;border-radius:18px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop),inset 0 0 0 1px var(--cb-line);opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s,display .15s allow-discrete,overlay .15s allow-discrete}
-.rk-menuopsi:popover-open{opacity:1;transform:none}
-@starting-style{.rk-menuopsi:popover-open{opacity:0;transform:translateY(-4px)}}
-.rk-menuopsi button{display:flex;width:100%;align-items:center;gap:11px;min-height:46px;padding:0 12px;border-radius:12px;text-align:left;font-size:14.5px;font-weight:500}
-.rk-menuopsi button:hover,.rk-menuopsi button:focus-visible{background:var(--cb-well);outline:none}
 .rk-konfirmasi{width:min(420px,calc(100vw - 32px));max-width:none;margin:auto;padding:0;border:0;border-radius:26px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);opacity:0;transform:scale(.97);transition:opacity .2s,transform .2s,display .2s allow-discrete,overlay .2s allow-discrete}
 .rk-konfirmasi[open]{opacity:1;transform:none}
 @starting-style{.rk-konfirmasi[open]{opacity:0;transform:scale(.97)}}
@@ -240,5 +251,5 @@ const GAYA = `
 .rk-panel::backdrop{background:rgba(12,14,16,.34);opacity:0;transition:opacity .25s,display .35s allow-discrete,overlay .35s allow-discrete}
 .rk-panel[open]::backdrop{opacity:1}
 @starting-style{.rk-panel[open]{opacity:0;transform:translateX(40px)}.rk-panel[open]::backdrop{opacity:0}}
-@media(prefers-reduced-motion:reduce){.rk-panel,.rk-panel::backdrop,.rk-kolom{transition:none}.rk-karakter i,.rk-karakter.is-kerja>span,.rk-muncul{animation:none}.rk-menuopsi,.rk-konfirmasi{transition:none}}
+@media(prefers-reduced-motion:reduce){.rk-panel,.rk-panel::backdrop,.rk-kolom{transition:none}.rk-karakter i,.rk-karakter.is-kerja>span,.rk-muncul{animation:none}.rk-konfirmasi{transition:none}}
 `;

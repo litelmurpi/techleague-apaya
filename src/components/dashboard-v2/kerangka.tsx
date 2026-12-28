@@ -1,45 +1,38 @@
 "use client";
 // Rangka dashboard v2. Dasar tampilannya template Corbel (Code and Chill); isinya milik AI Headquarters.
-/* eslint-disable react-hooks/set-state-in-effect, react-hooks/refs */
+/* eslint-disable react-hooks/refs -- daftar tombol memuat fungsi klik yang membaca ref; ref-nya sendiri tidak dibaca saat render */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { AnimatePresence, MotionConfig, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
-import { Bell, ChartColumn, Check, ClipboardList, Clock, Mail, LayoutGrid, MessageSquare, Moon, MoreHorizontal, Package, Plus, Settings, ShoppingBasket, ShoppingCart, Store, Sun, Users, X, Zap, type LucideIcon } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
+import { Bell, ChartColumn, Check, ClipboardList, Clock, LayoutGrid, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
 
-import { GantiAkun } from "./akun";
+import { useTheme, useThemeScope } from "@/components/dashboard/theme-toggle";
+
+import { GantiAkun, daftarUsaha } from "./akun";
 import { KasirView } from "./kasir-view";
 import { KabarView, LaporanView } from "./laporan-view";
-import { kabarBaru } from "./operasional";
 import { StokView } from "./stok-view";
 import { TugasStafView } from "./tugas-staf-view";
 import { PanelRingkasan, RingkasanView, TanyaHQ } from "./ringkasan-view";
-import { useCeritaDemo } from "./demo";
-import { Gaya, type Panel } from "./bagian";
-import { TugasHalaman } from "./tugas-view";
+import { Gaya, Konfirmasi, type Panel } from "./bagian";
 import { ChatView } from "./chat-view";
+import { useGeser } from "./geser";
 import { PersetujuanView } from "./persetujuan-view";
 import { PromoView } from "./promo-view";
 import { DataView } from "./data-view";
 import { RiwayatView } from "./riwayat-view";
-import { useAutomationScheduler } from "./mesin/workspace-store";
-import { pintu, useKedai } from "./pintu";
+import { pintu, useHidup, useKeadaan, useKedai, useKirim } from "./pintu";
+import type { Role } from "./kedai";
+import type { Kunci } from "./server";
 
 type Palet = "mono" | "pastel" | "ocean" | "sage";
 type Tema = "light" | "dark";
 
 /* ── motion vocabulary: things arrive fast and settle long ─────────────── */
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
-const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
 /* calm: no overshoot anywhere */
 const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const initialsOf = (name: string) =>
-  name.replace(/&/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("");
-
-const OWNER = "Rina Pratama";
-
-interface Member { initials: string; name: string; hue: number }
-
 /* =========================================================================
    Styles: tokens per palette and theme, the tiles, a few keyframes.
    ========================================================================= */
@@ -152,14 +145,22 @@ const STYLE = `
 @keyframes cb-drift-b{to{transform:translate3d(-7vmax,-5vmax,0) scale(1.1)}}
 @keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
 .cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;transition:opacity .2s,background-color .2s}
-.cb-dock-btn:hover,.cb-dock-btn:focus-visible,.cb-dock-btn[aria-current="page"],.cb-dock-btn[aria-expanded="true"]{opacity:1;background:rgba(255,255,255,.13)}
+.cb-dock-btn:hover,.cb-dock-btn:focus-visible{opacity:1;background:rgba(255,255,255,.13)}
+.cb-dock-btn[data-di="true"]{opacity:1;background:none}
+.cb-dock-btn>:is(svg,span:first-of-type){transition:scale .22s cubic-bezier(.22,1,.36,1)}
+.cb-dock[data-angkat="true"] .cb-dock-btn[data-di="true"]>:is(svg,span:first-of-type):first-child{scale:1.28}
+.cb-dock[data-ditarik="true"] .cb-dock-btn:not([data-di="true"]){background:none}
+.cb-dock[data-ditarik="true"] .cb-tipr{opacity:0!important}
+.cb-lensa{transition:box-shadow .25s}
+.cb-lensa[data-angkat="true"]{box-shadow:inset 0 1px 1px rgba(255,255,255,.5),inset 0 -2px 3px rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.22),0 10px 24px -6px rgba(0,0,0,.4)}
+.cb-lensadock{background:rgba(255,255,255,.13)}
 .cb-dock-btn:focus-visible{outline-color:var(--cb-on-dock)}
-.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
+.cb-lensadock::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
+.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-lensadock::after{background:#fff}
 .cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:6px 10px;border-radius:10px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:12.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
 .cb-dock-btn:hover .cb-tipr,.cb-dock-btn:focus-visible .cb-tipr{opacity:1}
 @media (max-width:1023.98px){
-  .cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}
+  .cb-lensadock::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}
   .cb-tipr{display:none}
 }
 .cb-trace{--background:var(--cb-surface);--foreground:var(--cb-text);--card:var(--cb-surface);--muted:var(--cb-well);--muted-foreground:var(--cb-muted);--border:var(--cb-line-2);--ring:var(--cb-primary);
@@ -176,9 +177,6 @@ const STYLE = `
 
  .cb select option{background:var(--cb-float);color:var(--cb-text)}
 
-.cb-dock-btn[data-on="true"]{opacity:1;background:rgba(255,255,255,.13)}
-.cb-dock-btn[data-on="true"]::after{content:'';position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[data-on="true"]::after{background:#fff}
 @media (prefers-reduced-motion:reduce){.cb-mesh i{animation:none}}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 }
@@ -192,18 +190,6 @@ function Logo({ className = "" }: { className?: string }) {
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
       <path d="M4.5 3.5h15v4.2h-4.6v4.4h-4.4v4.4H6.6v4h-2.1z" fill="currentColor" />
     </svg>
-  );
-}
-
-function Avatar({ m, size }: { m: Member; size: number }) {
-  return (
-    <span
-      className="cb-av"
-      style={{ ["--h" as string]: String(m.hue), width: size, height: size, fontSize: size <= 28 ? 11 : 12 } as CSSProperties}
-      aria-hidden="true"
-    >
-      {m.initials}
-    </span>
   );
 }
 
@@ -258,8 +244,8 @@ function Segmented<T extends string>({ items, value, onChange, label, tabs = fal
   );
 }
 
-/** Tabs with a pill whose two edges travel on their own: it stretches toward
-    the new tab, never scales, and the label turns light exactly at its edge. */
+/** Tabs with a pill that can be tapped or dragged. The pill holds a copy of the row,
+    so labels turn light exactly at its edge and grow with it while it is lifted. */
 interface PillItem<T extends string> {
   id: T;
   label: string;
@@ -270,38 +256,17 @@ function PillTabs<T extends string>({ items, value, onSelect, label, variant }: 
   items: PillItem<T>[]; value: T | null; onSelect: (v: T) => void; label: string; variant: "ink" | "glass";
 }) {
   const track = useRef<HTMLDivElement>(null);
-  const l = useMotionValue(0);
-  const r = useMotionValue(0);
-  const t = useMotionValue(0);
-  const b = useMotionValue(0);
-  const op = useMotionValue(0);
-  const clip = useTransform([l, r, t, b], ([a, c, d, e]) => `inset(${d}px ${c}px ${e}px ${a}px round 999px)`);
-  const prev = useRef<[number, number] | null>(null);
-  const reduce = useReducedMotion();
-  const place = useCallback((animated: boolean) => {
-    const box = track.current;
-    if (!box) return;
-    const el = value ? box.querySelector<HTMLElement>(`[data-tab="${value}"]`) : null;
-    if (!el || !el.offsetWidth) { animate(op, 0, { duration: 0.2 }); prev.current = null; return; }
-    const W = box.scrollWidth, H = box.offsetHeight;
-    const L0 = el.offsetLeft, R0 = W - (el.offsetLeft + el.offsetWidth);
-    t.set(el.offsetTop); b.set(H - (el.offsetTop + el.offsetHeight));
-    const p = prev.current;
-    prev.current = [L0, R0];
-    if (!animated || reduce || !p) { l.set(L0); r.set(R0); animate(op, 1, { duration: p || !animated ? 0 : 0.25 }); return; }
-    animate(op, 1, { duration: 0.2 });
-    const right = L0 > p[0];
-    animate(l, L0, { duration: right ? 0.55 : 0.36, ease: right ? IN_OUT : [0.22, 1, 0.36, 1] });
-    animate(r, R0, { duration: right ? 0.36 : 0.55, ease: right ? [0.22, 1, 0.36, 1] : IN_OUT });
-  }, [value, reduce, l, r, t, b, op]);
-  useLayoutEffect(() => { place(true); }, [place]);
-  useEffect(() => {
-    const box = track.current;
-    if (!box) return;
-    const ro = new ResizeObserver(() => place(false));
-    ro.observe(box);
+  // Kalau barisnya tidak muat, jari dipakai untuk menggulir, bukan menarik.
+  const [muat, setMuat] = useState(true);
+  useLayoutEffect(() => {
+    const box = track.current, nav = box?.parentElement;
+    if (!box || !nav) return;
+    const cek = () => setMuat(box.offsetWidth <= nav.clientWidth + 1);
+    const ro = new ResizeObserver(cek);
+    cek(); ro.observe(nav); ro.observe(box);
     return () => ro.disconnect();
-  }, [place]);
+  }, []);
+  const g = useGeser({ jalur: track, nilai: value, pilih: (id) => onSelect(id as T), aktif: muat });
   const ink = variant === "ink";
   const labelRow = (copy: boolean) =>
     items.map((it) => {
@@ -321,7 +286,7 @@ function PillTabs<T extends string>({ items, value, onSelect, label, variant }: 
         <button
           key={it.id}
           type="button"
-          data-tab={it.id}
+          data-geser={it.id}
           aria-current={on ? "page" : undefined}
           onClick={() => onSelect(it.id)}
           className={`${cls} relative z-[1] transition-colors ${ink ? (on ? "" : "hover:bg-[var(--cb-well)]") : on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
@@ -331,15 +296,17 @@ function PillTabs<T extends string>({ items, value, onSelect, label, variant }: 
       );
     });
   return (
-    <nav aria-label={label} className={`cb-noscroll min-w-0 max-w-full overflow-x-auto rounded-full ${ink ? "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim)]" : "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim),var(--cb-shadow)] backdrop-blur-md"}`}>
-      <div ref={track} className="relative flex w-max gap-0.5 p-1">
+    <nav aria-label={label} className={`cb-noscroll min-w-0 max-w-full rounded-full ${muat ? "" : "overflow-x-auto"} ${ink ? "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim)]" : "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim),var(--cb-shadow)] backdrop-blur-md"}`}>
+      <div ref={track} className={`relative flex w-max select-none gap-0.5 p-1 ${muat ? "touch-pan-y" : ""}`} {...g.pasang}>
         {labelRow(false)}
-        <motion.span
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 z-[2] flex gap-0.5 p-1 ${ink ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "bg-[var(--cb-glass-3)] [.cb[data-theme=dark]_&]:bg-white/15"}`}
-          style={{ clipPath: clip, opacity: op }}
-        >
-          {labelRow(true)}
+        <motion.span aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[2]" style={g.lensa}>
+          <motion.span
+            data-angkat={g.ditekan}
+            className={`cb-lensa relative block h-full w-full overflow-hidden rounded-full ${ink ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "bg-[var(--cb-float)] [.cb[data-theme=dark]_&]:bg-[color-mix(in_srgb,var(--cb-glass-3)_87%,#fff)]"}`}
+            style={{ scale: g.scale }}
+          >
+            <motion.span className="absolute left-0 top-0 flex w-max gap-0.5 p-1" style={g.balik}>{labelRow(true)}</motion.span>
+          </motion.span>
         </motion.span>
       </div>
     </nav>
@@ -372,30 +339,8 @@ function RiseTitle({ text }: { text: string }) {
 }
 
 /* =========================================================================
-   Settings: the template's own page. Profile with Appearance (theme and the
-   four palettes, applied at once), Store, Notifications and Team. Profile,
-   Store and Notifications edit a draft; a save bar rises with Save and
-   Discard. Appearance and Team act straight away.
+   Pengaturan: hanya yang benar-benar tersimpan. Tema dan warna di perangkat ini, akun dan usaha di server.
    ========================================================================= */
-type SetTab = "profile" | "store" | "notifications" | "team";
-const SET_TABS: { id: SetTab; label: string }[] = [
-  { id: "profile", label: "Profil" },
-  { id: "store", label: "Outlet" },
-  { id: "notifications", label: "Notifikasi" },
-  { id: "team", label: "Tim" },
-];
-type NotifyKey = "orders" | "stock" | "messages" | "weekly" | "marketing";
-const NOTIFY: { id: NotifyKey; label: string; desc: string }[] = [
-  { id: "stock", label: "Stok Kritis", desc: "Saat bahan baku turun di bawah batas minimum restok." },
-  { id: "orders", label: "Draf PO", desc: "Setiap draf PO dari Agen Ops yang menunggu persetujuan owner." },
-  { id: "weekly", label: "Laporan Harian", desc: "Omzet, margin dan stok, setiap hari pukul 22.30 WIB." },
-  { id: "messages", label: "Evaluasi Promo", desc: "Ringkasan hasil promo setelah periode promo selesai." },
-  { id: "marketing", label: "Kabar AI Headquarters", desc: "Fitur dan tips baru, sekitar sebulan sekali." },
-];
-const ZONES: [string, string][] = [
-  ["Asia/Jakarta", "WIB, Jakarta"], ["Asia/Makassar", "WITA, Makassar"], ["Asia/Jayapura", "WIT, Jayapura"],
-];
-const ROLES = ["Manajer Outlet", "Barista", "Kasir", "Ops", "Finance", "Viewer"];
 /** The palettes on offer; each swatch shows its four tile colours. */
 const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
   { id: "mono", label: "Mono", sw: ["#121212", "#ffffff", "#e2e2de", "#a6a6a1"] },
@@ -403,47 +348,7 @@ const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
   { id: "ocean", label: "Ocean", sw: ["#173f5f", "#9fcbef", "#9fdce0", "#8fc6d6"] },
   { id: "sage", label: "Sage", sw: ["#234a3a", "#bfe0c4", "#ece2a8", "#e9c9a7"] },
 ];
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
-interface Shop { street: string; city: string; hours: string }
-interface SetDraft {
-  name: string; email: string; store: string; currency: string; timezone: string;
-  notify: Record<NotifyKey, boolean>;
-  shops: { main: Shop; harbor: Shop };
-}
-interface Mate { name: string; email: string; role: string; hue: number; pending?: boolean }
-
-function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${on ? "bg-[var(--cb-pill)]" : "bg-[var(--cb-line-2)]"}`}
-    >
-      <motion.span
-        aria-hidden="true"
-        className={`block h-[22px] w-[22px] rounded-full shadow-[0_1px_3px_rgba(0,0,0,.2)] ${on ? "bg-[var(--cb-on-pill)]" : "bg-white"}`}
-        initial={false}
-        animate={{ x: on ? 20 : 0 }}
-        transition={{ duration: 0.4, ease: CALM }}
-      />
-    </button>
-  );
-}
-
-function Field({ label, children, hint, err, wide = false }: { label: string; children: ReactNode; hint?: string; err?: string | null; wide?: boolean }) {
-  return (
-    <label className={`grid min-w-0 gap-1.5 ${wide ? "sm:col-span-2" : ""}`}>
-      <span className="cb-muted text-[12.5px] font-semibold">{label}</span>
-      {children}
-      {err ? <span className="text-[12px] font-semibold text-[var(--cb-down)]">{err}</span> : hint ? <span className="cb-faint text-[12px]">{hint}</span> : null}
-    </label>
-  );
-}
 
 function SetCard({ i, title, sub, children }: { i: number; title: string; sub: string; children: ReactNode }) {
   return (
@@ -530,302 +435,90 @@ function PalettePicker({ value, onChange }: { value: Palet; onChange: (p: Palet)
   );
 }
 
-const INPUT = "cb-input";
-
-function SettingsView({ theme, palette, onTheme, onPalette, owner, store, onSave, toast, team }: {
-  theme: Tema; palette: Palet;
-  onTheme: (t: Tema, el?: HTMLElement | null) => void; onPalette: (p: Palet) => void;
-  owner: string; store: string; onSave: (v: { name: string; store: string }) => void;
-  toast: (t: string) => void; team: Member[];
-}) {
-  const { ws, usaha, role } = useKedai()!;
-  const [tab, setTab] = useState<SetTab>("profile");
-  const seed = useCallback((): SetDraft => ({
-    name: owner, email: "rina@kedaikopisenja.id", store, currency: "IDR", timezone: "Asia/Jakarta",
-    notify: { orders: true, stock: true, messages: true, weekly: true, marketing: false },
-    shops: {
-      main: { street: "Jl. Jend. Sudirman No. 45", city: "Jakarta Pusat 10220", hours: "Setiap hari, 07.00 – 22.00" },
-      harbor: { street: "Jl. Kemang Raya No. 12", city: "Jakarta Selatan 12730", hours: "Setiap hari, 08.00 – 23.00" },
-    },
-  }), [owner, store]);
-  const [saved, setSaved] = useState<SetDraft>(seed);
-  const [draft, setDraft] = useState<SetDraft>(seed);
-  const [errs, setErrs] = useState<{ email?: string; store?: string }>({});
-  /* a new name or store from outside (the props) resets both copies */
-  useEffect(() => {
-    setSaved((s) => ({ ...s, name: owner, store }));
-    setDraft((d) => ({ ...d, name: owner, store }));
-  }, [owner, store]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const set = <K extends keyof SetDraft>(k: K, v: SetDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const setShop = (k: "main" | "harbor", f: keyof Shop, v: string) => setDraft((d) => ({ ...d, shops: { ...d.shops, [k]: { ...d.shops[k], [f]: v } } }));
-
-  const save = () => {
-    const e: { email?: string; store?: string } = {};
-    if (!EMAIL_RE.test(draft.email.trim())) e.email = "Masukkan email seperti nama@kedai.id";
-    if (!draft.store.trim()) e.store = "Nama usaha wajib diisi";
-    setErrs(e);
-    if (e.email || e.store) {
-      const go = e.email ? "profile" : "store";
-      setTab(go);
-      toast("Periksa kolom yang ditandai");
-      window.setTimeout(() => document.getElementById(e.email ? "cb-set-email" : "cb-set-store")?.focus(), 80);
-      return;
-    }
-    const next = { ...draft, name: draft.name.trim() || saved.name, email: draft.email.trim(), store: draft.store.trim() };
-    setSaved(next);
-    setDraft(next);
-    onSave({ name: next.name, store: next.store });
-    toast("Pengaturan disimpan");
-  };
-  const discard = () => { setDraft(saved); setErrs({}); toast("Perubahan dibatalkan"); };
-
-  /* team: acts at once */
-  const [mates, setMates] = useState<Mate[]>(() => [
-    { name: owner, email: "rina@kedaikopisenja.id", role: "Owner", hue: 206 },
-    ...team.slice(1).map((m, i) => ({ name: m.name, email: `${m.name.split(" ")[0]?.toLowerCase() ?? "tim"}@kedaikopisenja.id`, role: ROLES[[1, 2, 3, 4][i] ?? 5] ?? "Viewer", hue: m.hue })),
-  ]);
-  useEffect(() => { setMates((ms) => ms.map((m, i) => (i === 0 ? { ...m, name: owner } : m))); }, [owner]);
-  const [invite, setInvite] = useState({ email: "", role: "Barista" });
-  const [invErr, setInvErr] = useState<string | null>(null);
-  const SEATS = 10;
-  const sendInvite = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const v = invite.email.trim().toLowerCase();
-    const msg = !EMAIL_RE.test(v) ? "Masukkan email seperti nama@kedai.id" : mates.some((m) => m.email.toLowerCase() === v) ? "Orang ini sudah ada di tim" : mates.length >= SEATS ? `Paket Anda punya ${SEATS} kursi` : null;
-    setInvErr(msg);
-    if (msg) return;
-    setMates((ms) => [...ms, { name: v, email: v, role: invite.role, hue: 40 + ms.length * 47, pending: true }]);
-    setInvite({ email: "", role: "Barista" });
-    toast(`Undangan dikirim ke ${v}`);
-  };
-  const pending = mates.filter((m) => m.pending).length;
-
+function SettingsView({ theme, palette, onTheme, onPalette, toast }: { theme: Tema; palette: Palet; onTheme: (t: Tema, el?: HTMLElement | null) => void; onPalette: (p: Palet) => void; toast: (t: string) => void }) {
+  const { ws, sesi, role } = useKedai()!;
+  const { sibuk, galat, kirim } = useKirim("Belum berhasil. Coba lagi.");
+  const [reset, setReset] = useState(false);
+  const milik = ws.presetKey === "custom";
+  const jalankan = async (kerja: Parameters<typeof kirim>[0], pesan: string) => { if (await kirim(kerja)) toast(pesan); };
   return (
-    <div className="grid gap-4 pb-2">
-      <div className="cb-noscroll -mx-1 overflow-x-auto px-1 py-0.5">
-        <Segmented<SetTab> items={role === "STAFF" ? SET_TABS.slice(0, 1) : SET_TABS} value={role === "STAFF" ? "profile" : tab} onChange={setTab} label="Bagian pengaturan" tabs />
-      </div>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={tab}
-          role="tabpanel"
-          aria-label={SET_TABS.find((t) => t.id === tab)?.label}
-          className="grid gap-4"
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6, transition: { duration: 0.18 } }}
-          transition={{ duration: 0.45, ease: CALM }}
-        >
-          {tab === "profile" && (
-            <>
-              <div className="cb-pane flex flex-wrap items-center gap-2 p-4">
-                <b className="mr-auto">Simulasi peran</b>
-                {(["OWNER", "STAFF"] as const).map(option => (
-                  <button key={option} aria-pressed={role === option} className={role === option ? "cb-btn cb-btn-ink" : "cb-btn"}
-                    onClick={() => void pintu.gantiAkun(option)}>{option === "OWNER" ? "Pemilik" : "Staf"}</button>
-                ))}
-              </div>
-              <SetCard i={0} title="Profil Anda" sub="Tampilan Anda bagi tim dan di catatan persetujuan PO.">
-                <div className="flex items-center gap-3.5">
-                  <Avatar m={{ initials: initialsOf(draft.name) || "MR", name: draft.name, hue: 206 }} size={56} />
-                  <span className="grid min-w-0"><b className="truncate text-[16px] font-semibold">{draft.name || " "}</b><small className="cb-faint text-[12.5px]">Owner · {saved.store}</small></span>
-                </div>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <Field label="Nama lengkap"><input className={INPUT} value={draft.name} maxLength={60} autoComplete="name" onChange={(e) => set("name", e.target.value)} /></Field>
-                  <Field label="Email" err={errs.email}>
-                    <input id="cb-set-email" className={INPUT} type="email" value={draft.email} autoComplete="email" aria-invalid={!!errs.email}
-                      onChange={(e) => { set("email", e.target.value); if (errs.email && EMAIL_RE.test(e.target.value.trim())) setErrs((x) => ({ ...x, email: undefined })); }} />
-                  </Field>
-                  <Field label="Peran" hint="Hanya owner lain yang dapat mengubah ini."><input className={`${INPUT} cb-muted`} value="Owner" readOnly aria-readonly="true" /></Field>
-                </div>
-              </SetCard>
-              <SetCard i={1} title="Tampilan" sub="Langsung berlaku di perangkat ini.">
-                <Row title="Tema" desc="Tema gelap lebih nyaman untuk shift malam.">
-                  <Segmented<Tema>
-                    items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
-                    value={theme}
-                    label="Tema"
-                    onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
-                  />
-                </Row>
-                <div className="border-t border-[var(--cb-line)] pt-4">
-                  <Row id="cb-set-pal" title="Warna" desc="Hitam-putih secara bawaan. Warna status tetap bermakna sama di setiap palet.">
-                    <PalettePicker value={palette} onChange={onPalette} />
-                  </Row>
-                </div>
-              </SetCard>
-            </>
-          )}
-
-          {tab === "store" && (
-            <>
-              <div className="cb-pane flex flex-wrap items-center gap-3 p-4">
-                <label className="flex-1">Workspace
-                  <select className="cb-input" value={ws.id} onChange={event => void pintu.pindahUsaha(event.target.value)}>
-                    {usaha.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-                  </select>
-                </label>
-                <button className="cb-btn" onClick={() => {
-                  if (window.confirm("Pulihkan semua workspace demo ke data awal?")) void pintu.pulihkanDemo();
-                }}>Reset demo</button>
-              </div>
-              <SetCard i={0} title="Detail usaha" sub="Tampil di struk, PO dan bilah atas.">
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <Field label="Nama usaha" err={errs.store} wide>
-                    <input id="cb-set-store" className={INPUT} value={draft.store} maxLength={40} aria-invalid={!!errs.store}
-                      onChange={(e) => { set("store", e.target.value); if (errs.store && e.target.value.trim()) setErrs((x) => ({ ...x, store: undefined })); }} />
-                  </Field>
-                  <Field label="Mata uang">
-                    <select className={INPUT} value={draft.currency} onChange={(e) => set("currency", e.target.value)}>
-                      <option value="IDR">Rupiah (IDR)</option>
-                    </select>
-                  </Field>
-                  <Field label="Zona waktu">
-                    <select className={INPUT} value={draft.timezone} onChange={(e) => set("timezone", e.target.value)}>
-                      {ZONES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </Field>
-                </div>
-              </SetCard>
-              <SetCard i={1} title="Outlet" sub="Lokasi kedai dan tujuan pengiriman PO.">
-                <div className="grid gap-4 md:grid-cols-2">
-                  {([["main", "Outlet Sudirman"], ["harbor", "Outlet Kemang"]] as const).map(([k, name]) => (
-                    <fieldset key={k} className="grid min-w-0 gap-3 rounded-[16px] bg-[var(--cb-glass-2)] p-3.5 shadow-[inset_0_0_0_1px_var(--cb-line)]">
-                      <legend className="sr-only">{name}</legend>
-                      <b className="flex items-center gap-2 text-[14px] font-semibold"><Store size={16} aria-hidden="true" className="cb-muted" />{name}</b>
-                      <Field label="Alamat"><input className={INPUT} value={draft.shops[k].street} onChange={(e) => setShop(k, "street", e.target.value)} /></Field>
-                      <Field label="Kota dan kode pos"><input className={INPUT} value={draft.shops[k].city} onChange={(e) => setShop(k, "city", e.target.value)} /></Field>
-                      <Field label="Jam buka"><input className={INPUT} value={draft.shops[k].hours} onChange={(e) => setShop(k, "hours", e.target.value)} /></Field>
-                    </fieldset>
-                  ))}
-                </div>
-              </SetCard>
-            </>
-          )}
-
-          {tab === "notifications" && (
-            <SetCard i={0} title="Kirimi saya notifikasi" sub="Dikirim ke email di profil Anda.">
-              <ul className="m-0 grid list-none p-0">
-                {NOTIFY.map((n) => (
-                  <li key={n.id} className="border-b border-[var(--cb-line)] py-3.5 first:pt-0 last:border-b-0 last:pb-0">
-                    <Row title={n.label} desc={n.desc}>
-                      <Switch on={draft.notify[n.id]} label={n.label} onChange={(v) => set("notify", { ...draft.notify, [n.id]: v })} />
-                    </Row>
-                  </li>
-                ))}
-              </ul>
-            </SetCard>
-          )}
-
-          {tab === "team" && (
-            <SetCard i={0} title="Tim" sub={`${mates.length} dari ${SEATS} kursi terpakai · ${pending} menunggu`}>
-              <div className="cb-well h-2 overflow-hidden rounded-full" role="img" aria-label={`${mates.length} dari ${SEATS} kursi terpakai`}>
-                <motion.span className="block h-full origin-left rounded-full bg-[var(--cb-primary)]" initial={{ scaleX: 0 }} animate={{ scaleX: mates.length / SEATS }} transition={{ duration: 0.8, ease: CALM }} />
-              </div>
-              <form onSubmit={sendInvite} noValidate className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,180px)_auto] sm:items-start">
-                <Field label="Undang lewat email" err={invErr}>
-                  <input className={INPUT} type="email" placeholder="nama@kedaikopisenja.id" value={invite.email} aria-invalid={!!invErr} autoComplete="off" onChange={(e) => { setInvite((x) => ({ ...x, email: e.target.value })); if (invErr) setInvErr(null); }} />
-                </Field>
-                <Field label="Peran">
-                  <select className={INPUT} value={invite.role} onChange={(e) => setInvite((x) => ({ ...x, role: e.target.value }))}>
-                    {ROLES.map((r) => <option key={r}>{r}</option>)}
-                  </select>
-                </Field>
-                <button type="submit" className="cb-btn cb-btn-ink sm:mt-[25px]"><Plus size={16} aria-hidden="true" />Undang</button>
-              </form>
-              <ul className="m-0 grid list-none gap-0 p-0">
-                <AnimatePresence initial={false}>
-                  {mates.map((m, i) => {
-                    const you = i === 0;
-                    return (
-                      <motion.li
-                        key={m.email}
-                        layout
-                        className="flex flex-wrap items-center gap-3 border-b border-[var(--cb-line)] py-3 last:border-b-0"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, transition: { duration: 0.2 } }}
-                        transition={{ duration: 0.45, ease: CALM }}
-                      >
-                        {m.pending
-                          ? <span className="cb-well grid h-9 w-9 flex-none place-items-center rounded-full" aria-hidden="true"><Mail size={16} /></span>
-                          : <Avatar m={{ initials: initialsOf(m.name) || "MR", name: m.name, hue: m.hue }} size={36} />}
-                        <span className="grid min-w-0 flex-1 basis-[160px]">
-                          <b className="truncate font-semibold">{m.pending ? m.email : m.name}{you ? <span className="cb-well ml-2 rounded-full px-2 py-0.5 text-[11px]">Anda</span> : null}</b>
-                          <small className="cb-faint truncate text-[12.5px]">{m.pending ? "Undangan menunggu" : m.email}</small>
-                        </span>
-                        {you ? (
-                          <span className="cb-muted text-[13px] font-semibold">Owner</span>
-                        ) : (
-                          <span className="flex items-center gap-1.5">
-                            <label>
-                              <span className="sr-only">Peran untuk {m.name}</span>
-                              <select className={`${INPUT} h-9 w-[150px] text-[13px]`} value={m.role} onChange={(e) => { const r = e.target.value; setMates((ms) => ms.map((x) => (x.email === m.email ? { ...x, role: r } : x))); toast(`${m.pending ? m.email : m.name} kini ${r}`); }}>
-                                {ROLES.map((r) => <option key={r}>{r}</option>)}
-                              </select>
-                            </label>
-                            <button type="button" aria-label={m.pending ? `Batalkan undangan ${m.email}` : `Hapus ${m.name}`} onClick={() => { setMates((ms) => ms.filter((x) => x.email !== m.email)); toast(m.pending ? "Undangan dibatalkan" : `${m.name} dihapus`); }} className="cb-muted grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)] hover:text-[var(--cb-text)]">
-                              <X size={16} aria-hidden="true" />
-                            </button>
-                          </span>
-                        )}
-                      </motion.li>
-                    );
-                  })}
-                </AnimatePresence>
-              </ul>
-            </SetCard>
-          )}
-        </motion.div>
-      </AnimatePresence>
-
-      {/* the save bar: rises while the draft differs */}
-      <AnimatePresence>
-        {dirty && (
-          <motion.div
-            role="region"
-            aria-label="Perubahan belum disimpan"
-            className="cb-float sticky bottom-[96px] z-20 flex items-center gap-2 rounded-full p-1.5 pl-4 lg:bottom-3"
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 30, transition: { duration: 0.25 } }}
-            transition={{ duration: 0.5, ease: CALM }}
-          >
-            <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">Ada perubahan yang belum disimpan</span>
-            <button type="button" className="cb-btn cb-btn-ghost cb-btn-sm" onClick={discard}>Batal</button>
-            <button type="button" className="cb-btn cb-btn-ink cb-btn-sm" onClick={save}>Simpan</button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <div className="grid max-w-[860px] gap-4 pb-2">
+      {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+      <SetCard i={0} title="Tampilan" sub="Tersimpan di perangkat ini.">
+        <Row title="Tema" desc="Tema gelap lebih nyaman untuk shift malam.">
+          <Segmented<Tema> items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]} value={theme} label="Tema" onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)} />
+        </Row>
+        <div className="border-t border-[var(--cb-line)] pt-4">
+          <Row id="cb-set-pal" title="Warna" desc="Warna naik, turun, dan peringatan sama di semua pilihan.">
+            <PalettePicker value={palette} onChange={onPalette} />
+          </Row>
+        </div>
+      </SetCard>
+      <SetCard i={1} title="Akun" sub="Sesi demo ini bisa dibuka sebagai Pemilik atau Staf.">
+        <Row title={role === "OWNER" ? "Pemilik" : "Staf"} desc={role === "OWNER" ? "Melihat uang, supplier, dan memutuskan belanja." : "Kasir, stok, dan tugas. Tidak melihat modal dan laba."}>
+          <Segmented<Role> items={[{ id: "OWNER", label: "Pemilik" }, { id: "STAFF", label: "Staf" }]} value={role} label="Akun" onChange={(r) => { if (r !== role && !sibuk) void jalankan(() => pintu.gantiAkun(r), `Sekarang sebagai ${r === "OWNER" ? "Pemilik" : "Staf"}`); }} />
+        </Row>
+      </SetCard>
+      <SetCard i={2} title="Usaha" sub="Data tiap usaha terpisah.">
+        <Row title={ws.name} desc={ws.outletName}>
+          <label><span className="sr-only">Usaha yang dibuka</span>
+            <select className="cb-input h-11! w-auto!" value={ws.presetKey} disabled={sibuk} onChange={(e) => { const w = daftarUsaha(sesi).find((x) => x.key === e.target.value)!; void jalankan(() => pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`); }}>
+              {daftarUsaha(sesi).map((w) => <option key={w.key} value={w.key}>{w.nama}</option>)}
+            </select></label>
+        </Row>
+        {role === "OWNER" ? <div className="border-t border-[var(--cb-line)] pt-4">
+          <Row title="Reset demo" desc={milik ? "Usaha ini dihapus dan kamu kembali ke Kedai Kopi Senja." : "Usaha ini kembali ke data contoh awal."}>
+            <button type="button" className="cb-btn" disabled={sibuk} onClick={() => setReset(true)}><RotateCcw size={16} aria-hidden="true" />Reset demo</button>
+          </Row>
+        </div> : null}
+      </SetCard>
+      <Konfirmasi buka={reset} judul={milik ? `Hapus ${ws.name}?` : "Reset demo?"} aksi={milik ? "Hapus usaha" : "Reset demo"} onBatal={() => setReset(false)} onYa={() => { setReset(false); void jalankan(() => pintu.pulihkanDemo(), "Demo sudah direset"); }}>
+        {milik ? <>Menu, stok, transaksi, belanja, laporan, dan percakapan <b className="font-semibold text-[var(--cb-text)]">{ws.name}</b> dihapus dari server. Ini tidak bisa dikembalikan.</>
+          : <>Transaksi, stok, belanja, laporan, dan percakapan <b className="font-semibold text-[var(--cb-text)]">{ws.name}</b> dihapus lalu diisi data contoh baru. Usaha lain tidak berubah.</>}
+      </Konfirmasi>
     </div>
   );
 }
 
-type View = "dashboard" | "chat" | "approvals" | "promo" | "laporan" | "automations" | "data" | "audit" | "kabar" | "kasir" | "stok" | "tugas-staf" | "settings";
-/** Alamat dasar dashboard. Saat menggantikan yang lama, ubah ini dan pindahkan folder rutenya. */
-const DASAR = "/mockup-v2";
+type View = "dashboard" | "chat" | "approvals" | "promo" | "laporan" | "data" | "audit" | "kabar" | "kasir" | "stok" | "tugas-staf" | "settings";
+/** Alamat dasar dashboard. Setiap halaman punya folder rute di src/app/dashboard. */
+const DASAR = "/dashboard";
 const PAGES: Record<View, { id: View; label: string; icon: LucideIcon; alamat: string }> = {
   dashboard: { id: "dashboard", label: "Ringkasan", icon: LayoutGrid, alamat: "ringkasan" },
   chat: { id: "chat", label: "Chat HQ", icon: MessageSquare, alamat: "chat" },
   kasir: { id: "kasir", label: "Kasir", icon: ShoppingBasket, alamat: "kasir" },
   stok: { id: "stok", label: "Stok", icon: Package, alamat: "stok" },
-  "tugas-staf": { id: "tugas-staf", label: "Tugas", icon: ClipboardList, alamat: "tugas-staf" },
+  "tugas-staf": { id: "tugas-staf", label: "Tugas", icon: ClipboardList, alamat: "tugas" },
   laporan: { id: "laporan", label: "Laporan", icon: ChartColumn, alamat: "laporan" },
   kabar: { id: "kabar", label: "Kabar", icon: Bell, alamat: "kabar" },
   approvals: { id: "approvals", label: "Persetujuan", icon: ShoppingCart, alamat: "persetujuan" },
-  promo: { id: "promo", label: "Promo", icon: Users, alamat: "promo" },
+  promo: { id: "promo", label: "Promo", icon: Tag, alamat: "promo" },
   data: { id: "data", label: "Menu & Supplier", icon: Package, alamat: "menu" },
   audit: { id: "audit", label: "Riwayat", icon: Clock, alamat: "riwayat" },
-  automations: { id: "automations", label: "Tugas", icon: Zap, alamat: "tugas" },
   settings: { id: "settings", label: "Pengaturan", icon: Settings, alamat: "pengaturan" },
 };
-/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Satu fungsi tidak muncul di dua akun. */
-const MENU_PERAN: Record<"OWNER" | "STAFF", View[]> = {
-  OWNER: ["dashboard", "chat", "approvals", "promo", "laporan", "automations", "data"],
+/* Pekerjaan harian didahulukan untuk Staf, keputusan dan uang untuk Pemilik. Pemilik yang jaga sendiri tetap bisa membuka Kasir dan Stok. */
+const MENU_PERAN: Record<Role, View[]> = {
+  OWNER: ["dashboard", "chat", "approvals", "promo", "laporan", "tugas-staf", "data"],
   STAFF: ["kasir", "stok", "tugas-staf", "chat"],
 };
-const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["tugas-staf", "audit", "kabar", "settings"], STAFF: ["settings"] };
+const TAMBAHAN: Record<Role, View[]> = { OWNER: ["kasir", "stok", "audit", "kabar", "settings"], STAFF: ["settings"] };
+/** Halaman di bawah menu Usaha milik Pemilik. */
+const USAHA: View[] = ["data", "stok", "kasir", "audit"];
+/** Dibaca ulang saat halamannya dibuka, supaya yang tampil bukan sisa kunjungan sebelumnya. */
+const SEGAR: Partial<Record<View, Kunci[]>> = {
+  dashboard: ["draf", "rencana", "laporan", "audit"], chat: ["chat", "draf", "rencana"], approvals: ["draf", "po", "rencana", "pesanan"], promo: ["rencana", "draf"], laporan: ["laporan", "jadwal", "jual"],
+  data: ["menu", "stok", "supplier", "batas"], audit: ["audit"], kabar: ["kabar"], kasir: ["menu", "stok", "promo", "jual"], stok: ["stok", "pesanan", "mutasi"], "tugas-staf": ["tugas", "mutasi", "jadwal"],
+};
+const KUNCI_PALET = "aihq-palette";
+const paletTersimpan = (): Palet => { try { const p = localStorage.getItem(KUNCI_PALET); return PALETTE_OPTS.find((x) => x.id === p)?.id ?? "mono"; } catch { return "mono"; } };
+
+/** Sebelum data siap. Warnanya dari token bersama, jadi tema gelap tidak berkedip terang. */
+function Layar({ children }: { children: ReactNode }) {
+  return <main className="d-app grid min-h-dvh place-items-center bg-[var(--d-canvas)] p-6 text-[var(--d-ink)]"><div className="grid max-w-[420px] justify-items-center gap-4 text-center"><span className="grid h-12 w-12 place-items-center rounded-[15px] bg-[var(--d-ink)] text-[var(--d-on-ink)]"><Logo className="h-6 w-6" /></span>{children}</div></main>;
+}
+const TOMBOL = "inline-flex h-12 items-center gap-2 rounded-full bg-[var(--d-ink)] px-6 text-[15px] font-semibold text-[var(--d-on-ink)] disabled:opacity-50";
+
 function MoreSheet({ view, onGo, onClose, triggerRef, nama, isi }: { nama: (v: View) => string; isi: View[]; view: View; onGo: (v: View) => void; onClose: () => void; triggerRef: RefObject<HTMLButtonElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => { onClose(); triggerRef.current?.focus(); }, [onClose, triggerRef]);
@@ -910,33 +603,41 @@ function MoreSheet({ view, onGo, onClose, triggerRef, nama, isi }: { nama: (v: V
 
 /** Rangka dashboard: navigasi, akun, panel, dan halaman menurut alamat. Dipasang di layout, jadi tidak terpasang ulang saat pindah halaman. */
 export function Kerangka() {
+  useThemeScope();
+  useHidup();
+  const k = useKeadaan(), { sibuk, galat, kirim } = useKirim("Demo belum bisa dimulai. Coba lagi.");
+  if (k.tahap === "SIAP") return <Isi />;
+  if (k.tahap === "MEMUAT") return <Layar><p role="status" className="text-[16px] font-medium">Membuka data usaha</p></Layar>;
+  if (k.tahap === "GALAT") return <Layar><h1 className="text-[22px] font-semibold">Data usaha belum terbaca</h1><p role="alert" className="text-[var(--d-mute)]">{k.pesan}</p><button type="button" className={TOMBOL} onClick={() => void pintu.muatUlang()}><RefreshCw size={17} aria-hidden="true" />Coba lagi</button></Layar>;
+  return (
+    <Layar>
+      <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Coba kedai contoh</h1>
+      <p className="text-[var(--d-mute)]">Kamu mendapat satu kedai sendiri dengan data contoh. Isinya boleh diubah dan akan terhapus otomatis.</p>
+      {galat ? <p role="alert" className="font-semibold text-[var(--d-danger)]">{galat}</p> : null}
+      <button type="button" className={TOMBOL} disabled={sibuk} onClick={() => void kirim(() => pintu.mulaiDemo())}><Play size={17} aria-hidden="true" />{sibuk ? "Menyiapkan" : "Mulai demo"}</button>
+    </Layar>
+  );
+}
+
+function Isi() {
   const router = useRouter(), alamat = usePathname().split("/").at(-1);
   const reduce = useReducedMotion();
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const [theme, setTheme] = useState<Tema>("light");
-  const [palette, setPalette] = useState<Palet>("mono");
-  const [ownerName, setOwnerName] = useState(OWNER);
-  const kedai = useKedai();
-  useAutomationScheduler();
-  const mengisiDemo = useCeritaDemo(kedai?.ws);
+  const { theme, set: setTheme } = useTheme();
+  const [palette, setPalette] = useState<Palet>(paletTersimpan);
+  const gantiPalet = (p: Palet) => { setPalette(p); try { localStorage.setItem(KUNCI_PALET, p); } catch { /* mode privat: berlaku di halaman ini saja */ } };
+  const { ws, role, sesi, basi } = useKedai()!;
   const [panel, setPanel] = useState<Panel>(null);
   const tutupPanel = useCallback(() => setPanel(null), []);
-  const view = (Object.values(PAGES).find((p) => p.alamat === alamat)?.id ?? "dashboard") as View;
-  const [jam] = useState(() => (typeof window === "undefined" ? 0 : Date.now())); // not rendered on the server: the workspace is null there
+  const pertama = MENU_PERAN[role][0];
+  const view = (Object.values(PAGES).find((p) => p.alamat === alamat)?.id ?? pertama) as View;
 
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [moreSheet, setMoreSheet] = useState(false);
   const sheetBtnRef = useRef<HTMLButtonElement | null>(null);
-  const closeSheet = useCallback(() => setMoreSheet(false), []);
-
-  const team: Member[] = useMemo(() => [
-    { initials: initialsOf(ownerName) || "MR", name: ownerName, hue: 206 },
-    { initials: "SW", name: "Sari Wulandari", hue: 162 },
-    { initials: "DS", name: "Dimas Saputra", hue: 12 },
-    { initials: "BN", name: "Bayu Nugroho", hue: 181 },
-    { initials: "AL", name: "Ayu Lestari", hue: 330 },
-  ], [ownerName]);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const closeSheet = useCallback(() => setMoreSheet(false), [setMoreSheet]);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -971,36 +672,41 @@ export function Kerangka() {
     }).catch(() => { /* the wipe is decoration */ });
   };
 
-  const role = kedai?.role ?? "OWNER", pertama = MENU_PERAN[role][0];
   const boleh = MENU_PERAN[role].includes(view) || TAMBAHAN[role].includes(view);
-  // Alamat milik akun lain dialihkan ke halaman pertama akun ini.
-  useEffect(() => { if (kedai && !boleh) router.replace(`${DASAR}/${PAGES[pertama].alamat}`, { scroll: false }); }, [kedai, boleh, pertama, router]);
-
-  if (!kedai || mengisiDemo) return null;
-  const { ws, usaha } = kedai;
-  const storeName = ws.name;
-  const openOrders = ws.drafts.filter(d => ["PENDING", "STALE", "BLOCKED"].includes(d.status)).length;
+  // Alamat milik akun lain dialihkan ke halaman pertama akun ini. Isinya sendiri dijaga server.
+  useEffect(() => { if (!boleh) router.replace(`${DASAR}/${PAGES[pertama].alamat}`, { scroll: false }); }, [boleh, pertama, router]);
   const lihat: View = boleh ? view : pertama;
-  const tabValue: View = lihat === "audit" ? "data" : role === "OWNER" && lihat === "tugas-staf" ? "automations" : lihat;
-  const subs = tabValue === "data" ? [PAGES.data, PAGES.audit] : null;
+  const dilihat = useRef(lihat);
+  useEffect(() => { window.scrollTo(0, 0); }, []); // dari login, posisi gulirnya ikut terbawa
+  useEffect(() => { if (dilihat.current === lihat) return; dilihat.current = lihat; void pintu.segarkanHalaman(SEGAR[lihat] ?? []); }, [lihat]);
+
+  const storeName = ws.name;
+  const openOrders = ws.drafts.filter((d) => ["PENDING", "STALE", "BLOCKED"].includes(d.status)).length;
+  const tabValue: View = role === "OWNER" && USAHA.includes(lihat) ? "data" : lihat;
+  const subs = role === "OWNER" && tabValue === "data" ? USAHA.map((v) => PAGES[v]) : null;
   const nama = (v: View) => (v === "chat" && role === "STAFF" ? "Asisten" : PAGES[v].label);
-  const tugasBuka = (ws.staffTasks ?? []).filter((t) => !t.selesaiAt).length;
-  const belumDibaca = role === "OWNER" ? kabarBaru(ws, jam) : 0;
+  const tugasBuka = ws.staffTasks.filter((t) => !t.selesaiAt).length;
+  const belumDibaca = ws.kabar.filter((k) => k.baru).length;
   const tabItems = MENU_PERAN[role].map(id => ({
     ...PAGES[id],
-    label: nama(id),
+    label: id === "data" ? "Usaha" : nama(id),
     count: id === "approvals" ? openOrders : id === "tugas-staf" ? tugasBuka || undefined : undefined,
   }));
   const isiLembar: View[] = [...MENU_PERAN[role], ...TAMBAHAN[role]].filter((v) => !(role === "OWNER" ? ["dashboard", "approvals", "chat", "kabar", "tugas-staf"] : ["kasir", "stok", "tugas-staf", "chat"]).includes(v));
   const inSheet = isiLembar.includes(lihat);
-  const dockBtns: { id: string; label: string; icon: LucideIcon; onClick: (el: HTMLButtonElement) => void; current?: boolean; expanded?: boolean; count?: number; className?: string }[] = [
+  const dockBtns: { id: string; label: string; icon: LucideIcon; onClick: (el?: HTMLButtonElement) => void; current?: boolean; expanded?: boolean; count?: number; className?: string }[] = [
     { id: "chat", label: nama("chat"), icon: MessageSquare, onClick: () => go("chat"), current: lihat === "chat" },
-    { id: "settings", label: "Pengaturan", icon: Settings, onClick: () => go("settings"), current: view === "settings", className: "max-lg:hidden" },
+    { id: "settings", label: "Pengaturan", icon: Settings, onClick: () => go("settings"), current: lihat === "settings", className: "max-lg:hidden" },
 
     { id: "more", label: "Halaman lain", icon: MoreHorizontal, onClick: () => setMoreSheet((o) => !o), expanded: moreSheet, className: "lg:hidden" },
     ...(role === "OWNER" ? [{ id: "kabar", label: "Kabar", icon: Bell, onClick: () => go("kabar"), current: lihat === "kabar", count: belumDibaca }] : [{ id: "tugas", label: "Tugas", icon: ClipboardList, onClick: () => go("tugas-staf"), current: lihat === "tugas-staf", count: tugasBuka, className: "lg:hidden" }]),
-    { id: "theme", label: theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap", icon: theme === "dark" ? Sun : Moon, onClick: (el) => toggleTheme(el) },
+    { id: "theme", label: theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap", icon: theme === "dark" ? Sun : Moon, onClick: (el) => toggleTheme(el ?? null) },
   ];
+
+  // Di dock, halaman yang tidak punya tombol sendiri diwakili "Halaman lain". Tema bukan halaman, jadi tidak ikut ditarik.
+  const pilihDock = (id: string) => { const b = dockBtns.find((d) => d.id === id); if (b) b.onClick(); else go(id as View); };
+  const diDock = moreSheet ? "more" : dockBtns.find((b) => b.current)?.id ?? lihat;
+  const dock = useGeser({ jalur: dockRef, nilai: diDock, cadangan: inSheet ? "more" : undefined, pilih: pilihDock, skala: 1.3 });
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1019,17 +725,22 @@ export function Kerangka() {
           {/* the dock: a dark pill at the left edge (lg+), a bar at the bottom below */}
           <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
             <motion.nav
+              ref={dockRef}
               aria-label="Alat dan pengaturan"
-              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2 [.cb[data-theme=dark]_&]:shadow-[inset_0_0_0_1px_var(--cb-line),0_20px_40px_-18px_rgba(0,0,0,.6)] [.cb[data-theme=dark]_&]:backdrop-blur-[18px]"
+              data-angkat={dock.ditekan}
+              data-ditarik={dock.ditarik}
+              {...dock.pasang}
+              className="cb-dock relative flex touch-none select-none gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2 [.cb[data-theme=dark]_&]:shadow-[inset_0_0_0_1px_var(--cb-line),0_20px_40px_-18px_rgba(0,0,0,.6)] [.cb[data-theme=dark]_&]:backdrop-blur-[18px]"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.7, ease: EXPO, delay: 0.1 }}
             >
-              {role === "STAFF" ? (["kasir", "stok"] as const).map((v) => { const Ikon = PAGES[v].icon; return <button key={v} type="button" onClick={() => go(v)} aria-current={lihat === v ? "page" : undefined} aria-label={nama(v)} className="cb-dock-btn lg:hidden"><Ikon size={18} aria-hidden="true" /></button>; }) : <>
-              <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined} aria-label="Ringkasan" className="cb-dock-btn lg:hidden"><Logo className="h-[18px] w-[18px]" /></button>
-              <button type="button" onClick={() => go("approvals")} aria-current={view === "approvals" ? "page" : undefined} aria-label={`Persetujuan, ${openOrders} terbuka`} className="cb-dock-btn lg:hidden">
+              <motion.span aria-hidden="true" className="pointer-events-none absolute left-0 top-0" style={dock.lensa}><motion.span data-angkat={dock.ditekan} className="cb-lensa cb-lensadock relative block h-full w-full rounded-full" style={{ scale: dock.scale }} /></motion.span>
+              {role === "STAFF" ? (["kasir", "stok"] as const).map((v) => { const Ikon = PAGES[v].icon; return <button key={v} type="button" data-geser={v} data-di={dock.di === v} onClick={() => go(v)} aria-current={lihat === v ? "page" : undefined} aria-label={nama(v)} className="cb-dock-btn lg:hidden"><Ikon size={18} aria-hidden="true" /></button>; }) : <>
+              <button type="button" data-geser="dashboard" data-di={dock.di === "dashboard"} onClick={() => go("dashboard")} aria-current={lihat === "dashboard" ? "page" : undefined} aria-label="Ringkasan" className="cb-dock-btn lg:hidden"><Logo className="h-[18px] w-[18px]" /></button>
+              <button type="button" data-geser="approvals" data-di={dock.di === "approvals"} onClick={() => go("approvals")} aria-current={lihat === "approvals" ? "page" : undefined} aria-label={`Persetujuan, ${openOrders} terbuka`} className="cb-dock-btn lg:hidden">
                 <ShoppingCart size={18} aria-hidden="true" />
-                <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{openOrders}</span>
+                {openOrders ? <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{openOrders}</span> : null}
               </button>
               </>}
               <span className="mx-1 my-2.5 w-px bg-white/15 lg:hidden" aria-hidden="true" />
@@ -1044,7 +755,8 @@ export function Kerangka() {
                     aria-expanded={b.id === "more" ? b.expanded : undefined}
                     aria-haspopup={b.id === "more" ? "dialog" : undefined}
                     aria-controls={b.id === "more" && b.expanded ? "cb-more-sheet" : undefined}
-                    data-on={b.id === "more" && inSheet ? "true" : undefined}
+                    data-geser={b.id === "theme" ? undefined : b.id}
+                    data-di={dock.di === b.id || (b.id === "more" && inSheet && dock.di === diDock)}
                     className={`cb-dock-btn ${b.className ?? ""}`}
                   >
                     <motion.span key={b.id === "theme" ? theme : b.id} className="inline-flex" initial={b.id === "theme" ? { opacity: 0, scale: 0.8 } : false} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.45, ease: BACK }}>
@@ -1066,7 +778,7 @@ export function Kerangka() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease: EXPO }}
           >
-            <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${storeName}: dashboard`}>
+            <button type="button" onClick={() => go(pertama)} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${storeName}, ke halaman pertama`}>
               <span className="grid h-10 w-10 flex-none place-items-center rounded-[13px] bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"><Logo className="h-5 w-5" /></span>
               <span className={`grid min-w-0 leading-[1.2] lg:max-[1400px]:hidden`}>
                 <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{storeName}</b>
@@ -1078,7 +790,7 @@ export function Kerangka() {
             </div>
             <div className="flex items-center gap-2.5 justify-self-end">
               {role === "OWNER" && <TanyaHQ ws={ws} onPanel={setPanel} onGo={go} />}
-              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={ownerName} staf={team[1].name} toast={toast} />
+              <GantiAkun sesi={sesi} toast={toast} />
             </div>
           </motion.header>
 
@@ -1099,12 +811,13 @@ export function Kerangka() {
               )}
             </div>
 
+            {basi ? <p role="status" className="rk-poin mb-4"><RefreshCw size={16} aria-hidden="true" />Sebagian data belum terbaca, jadi yang tampil mungkin belum terbaru.<button type="button" className="ml-auto font-bold underline underline-offset-2" onClick={() => void pintu.muatUlang()}>Coba lagi</button></p> : null}
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={lihat} className={lihat === "chat" ? "flex min-h-0 flex-col lg:flex-1" : undefined} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
                 {(lihat === "dashboard" ? <RingkasanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
-                  : lihat === "kasir" ? <KasirView key={ws.id} ws={ws} toast={toast} />
-                  : lihat === "stok" ? <StokView key={ws.id} ws={ws} toast={toast} />
-                  : lihat === "tugas-staf" && role === "STAFF" ? <TugasStafView key={ws.id} ws={ws} isOwner={false} toast={toast} />
+                  : lihat === "kasir" ? <KasirView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />
+                  : lihat === "stok" ? <StokView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />
+                  : lihat === "tugas-staf" ? <TugasStafView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />
                   : lihat === "chat" ? <ChatView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} onPanel={setPanel} onGo={go} />
                   : lihat === "approvals" ? <PersetujuanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
                   : lihat === "promo" ? <PromoView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
@@ -1112,24 +825,7 @@ export function Kerangka() {
                   : lihat === "kabar" ? <KabarView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
                   : lihat === "data" ? <DataView key={ws.id} ws={ws} toast={toast} />
                   : lihat === "audit" ? <RiwayatView key={ws.id} ws={ws} />
-                  : lihat === "automations" || lihat === "tugas-staf" ? <TugasHalaman key={ws.id + ws.createdAt + lihat} awal={lihat === "automations" ? "otomatis" : "staf"} ws={ws} onPanel={setPanel} onGo={go} toast={toast} /> : null)}
-                {lihat === "settings" && (
-                  <SettingsView
-                    theme={theme}
-                    palette={palette}
-                    onTheme={setThemeTo}
-                    onPalette={setPalette}
-                    owner={ownerName}
-                    store={storeName}
-                    onSave={({ name, store }) => {
-                      setOwnerName(name);
-                      if (store !== ws.name) void pintu.namaUsaha(store);
-                    }}
-                    toast={toast}
-                    team={team}
-                  />
-                )}
-
+                  : lihat === "settings" ? <SettingsView theme={theme} palette={palette} onTheme={setThemeTo} onPalette={gantiPalet} toast={toast} /> : null)}
               </motion.div>
             </AnimatePresence>
           </main>
