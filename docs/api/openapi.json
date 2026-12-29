@@ -204,7 +204,7 @@
         "tags": [
           "Session"
         ],
-        "description": "Name and email of the caller; a field that is left out stays. Another email needs currentPassword: 422 WRONG_PASSWORD, 409 EMAIL_TAKEN. 403 in a demo session.",
+        "description": "Name and email of the caller; only the fields that are sent are written. Another email needs currentPassword: 422 WRONG_PASSWORD, 409 EMAIL_TAKEN, or 409 VERSION_CONFLICT when the account was changed from elsewhere in the meantime. 403 in a demo session.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER",

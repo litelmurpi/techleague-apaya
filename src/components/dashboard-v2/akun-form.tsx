@@ -39,7 +39,7 @@ export function FormProfil({ akun, toast }: Props) {
     if (nama.trim().length < 2) return setGalat("Isi namamu, minimal 2 huruf.");
     if (!EMAIL.test(email.trim())) return setGalat("Periksa lagi alamat emailnya.");
     if (gantiEmail && !password) return setGalat("Masukkan password sekarang untuk mengganti email.");
-    const ok = await kirim(() => pintu.simpanProfil({ nama: nama.trim(), email: email.trim(), password: gantiEmail ? password : undefined }));
+    const ok = await kirim(() => pintu.simpanProfil({ nama: nama.trim() === akun.name ? undefined : nama.trim(), ...(gantiEmail ? { email: email.trim(), password } : {}) }));
     if (gantiEmail) setPassword("");
     if (ok) toast("Profil tersimpan");
   };

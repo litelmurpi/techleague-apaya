@@ -99,22 +99,28 @@ async function requireCurrentPassword(db: Database, actor: ActorScope, password:
   return user;
 }
 
-/** Name and email of the caller. A field that is left out stays; another email needs the current password. */
+/** Name and email of the caller. Only the fields that are sent are written; another email needs the current password. */
 export async function updateProfile(db: Database, actor: ActorScope, body: Body, now = new Date()): Promise<Account> {
-  const before = await getAccount(db, actor);
-  if (!before) throw forbidden("Akun demo tidak punya profil yang bisa diubah.");
-  const name = body.name === undefined ? before.name : textField(body, "name", "Nama", 2, 60);
-  const email = body.email === undefined ? before.email : typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-  if (email.length > 120 || !EMAIL.test(email)) throw invalid("email", "Periksa lagi alamat emailnya.");
-  const changed = [...(name !== before.name ? ["nama"] : []), ...(email !== before.email ? ["email"] : [])];
-  if (changed.length === 0) return before;
-  if (email !== before.email) {
-    await requireCurrentPassword(db, actor, body.currentPassword, now);
+  const account = await getAccount(db, actor);
+  if (!account) throw forbidden("Akun demo tidak punya profil yang bisa diubah.");
+  const name = body.name === undefined ? undefined : textField(body, "name", "Nama", 2, 60);
+  const email = body.email === undefined ? undefined : typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email !== undefined && (email.length > 120 || !EMAIL.test(email))) throw invalid("email", "Periksa lagi alamat emailnya.");
+  let checked: { sessionVersion: number } | undefined;
+  if (email !== undefined && email !== account.email) {
+    checked = await requireCurrentPassword(db, actor, body.currentPassword, now);
     const [other] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, email), ne(users.id, actor.userId)));
     if (other) throw emailTaken();
   }
   return db.transaction(async (tx) => {
-    const [saved] = await tx.update(users).set({ name, email }).where(eq(users.id, actor.userId)).returning({ name: users.name, email: users.email });
+    // Compared with the locked row: another request may have saved since the reads above.
+    const [before] = await tx.select().from(users).where(eq(users.id, actor.userId)).for("update");
+    if (!before) throw unauthenticated();
+    const set = { ...(name !== undefined && name !== before.name ? { name } : {}), ...(email !== undefined && email !== before.email ? { email } : {}) };
+    const changed = [...(set.name ? ["nama"] : []), ...(set.email ? ["email"] : [])];
+    if (changed.length === 0) return { name: before.name, email: before.email };
+    if (set.email && checked?.sessionVersion !== before.sessionVersion) throw new ApiError(409, "VERSION_CONFLICT", "Akun ini baru saja diubah dari tempat lain. Muat ulang halaman, lalu coba lagi.");
+    const [saved] = await tx.update(users).set(set).where(eq(users.id, actor.userId)).returning({ name: users.name, email: users.email });
     // The owner reads this log, so it names the fields and not the address.
     await writeAudit(tx, { actor, action: "PROFILE_UPDATED", entityType: "user", entityId: actor.userId, payload: { changes: changed } });
     return saved;

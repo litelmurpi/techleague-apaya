@@ -481,7 +481,7 @@ One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays 
 
 Status: **Proposal pending review**, stacked on [PR #34](https://github.com/litelmurpi/techleague-apaya/pull/34). Interface proposed by Ilyas in the review of that PR. Code: `src/server/auth.ts`, `src/server/business-data.ts` (`renameBusiness`), migration `0014_account_session_version`.
 
-- **`PATCH /api/auth/profile`** `{name?, email?, currentPassword?}` for either role. Another email needs the current password: 422 `WRONG_PASSWORD`, 409 `EMAIL_TAKEN`. The audit log names the changed fields, not the address.
+- **`PATCH /api/auth/profile`** `{name?, email?, currentPassword?}` for either role. Only the fields that are sent are written. Another email needs the current password: 422 `WRONG_PASSWORD`, 409 `EMAIL_TAKEN`, or 409 `VERSION_CONFLICT` when the account was changed from elsewhere in the meantime. The audit log names the changed fields, not the address.
 - **`POST /api/auth/password`** `{currentPassword, newPassword}` (8 to 128 characters). It ends every other session of that person and returns the `Session` with a new cookie. Sessions carry `users.session_version`; tokens from before the migration count as version 1, so nobody is signed out by it.
 - **Guessing:** 15 checks of the current password per person per hour, one count for both routes, then 429 `RATE_LIMITED`. `POST /api/auth/login` has no limit yet.
 - **Demo accounts** have no email or password, so both routes answer 403 and the forms are hidden. The login page keeps opening the demo (decision of Sandy, 28 Dec), so the forms are only reachable with an account that was put in the database.

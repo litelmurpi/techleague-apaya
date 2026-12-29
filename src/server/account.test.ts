@@ -4,7 +4,7 @@ import { createPgliteDb } from "@/db/pglite";
 import { insertPreset } from "@/db/presets";
 import { auditEvents, memberships, outlets, users } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { hashPassword } from "./auth";
+import { hashPassword, updateProfile } from "./auth";
 import { createHandlers } from "./handlers";
 import { RUN_LIMIT } from "./rate-limit";
 
@@ -74,6 +74,37 @@ describe("PATCH /api/auth/profile", () => {
     const log = JSON.stringify(await db.select().from(auditEvents).where(eq(auditEvents.outletId, outletId)));
     expect(log).toContain("PROFILE_UPDATED");
     expect(log).not.toContain(email);
+  });
+
+  it("writes only the fields that were sent, also when another change is saved in between", async () => {
+    const { owner } = await realBusiness();
+    const [m] = await db.select().from(memberships).where(eq(memberships.userId, owner.id));
+    const actor = { userId: owner.id, workspaceId: m.workspaceId, outletId: m.outletId, role: "OWNER" as const, isDemo: false };
+    const stored = async () => (await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, owner.id)))[0];
+    /** The database, with `first` saved between the reads of a request and its transaction. */
+    const after = (first: () => Promise<unknown>) => {
+      let waiting = true;
+      return new Proxy(db, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (key !== "transaction") return typeof value === "function" ? value.bind(target) : value;
+          return async (run: Parameters<Database["transaction"]>[0]) => {
+            if (waiting) { waiting = false; await first(); }
+            return target.transaction(run);
+          };
+        },
+      });
+    };
+    const email = `pindah-${owner.email}`;
+    const moved = () => updateProfile(db, actor, { email, currentPassword: PASSWORD });
+    expect(await updateProfile(after(moved), actor, { name: "Rani Putri" })).toEqual({ name: "Rani Putri", email });
+    expect(await stored()).toEqual({ name: "Rani Putri", email });
+
+    // An old page sends the address it knows. That is no longer the current one, and nobody typed a password for it.
+    const again = `lagi-${owner.email}`;
+    const movedAgain = () => updateProfile(db, actor, { email: again, currentPassword: PASSWORD });
+    await expect(updateProfile(after(movedAgain), actor, { name: "Nama Lama", email })).rejects.toMatchObject({ status: 409, code: "VERSION_CONFLICT" });
+    expect(await stored()).toEqual({ name: "Rani Putri", email: again });
   });
 
   it("refuses bad input and somebody who is not signed in", async () => {

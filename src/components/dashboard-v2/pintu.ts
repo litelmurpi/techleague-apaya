@@ -208,7 +208,7 @@ export const pintu = {
     ganti("/api/demo/business", { name, businessType, marginMinPct: marginThresholdPct, spendingLimitIdr }),
   /** Nama usaha dan profil ikut di sesi, jadi sesinya dibaca ulang. */
   gantiNamaUsaha: (name: string) => sesiBaru(() => patch("/api/business", { name })),
-  simpanProfil: ({ nama, email, password }: { nama: string; email: string; password?: string }) => sesiBaru(() => patch("/api/auth/profile", { name: nama, email, ...(password ? { currentPassword: password } : {}) })),
+  simpanProfil: ({ nama, email, password }: { nama?: string; email?: string; password?: string }) => sesiBaru(() => patch("/api/auth/profile", { name: nama, email, currentPassword: password })),
   gantiPassword: ({ lama, baru }: { lama: string; baru: string }) => jalan(() => api("/api/auth/password", { body: { currentPassword: lama, newPassword: baru } }), []),
   /** Sesudahnya layar "belum masuk" yang tampil. */
   keluar: () => sesiBaru(() => api("/api/auth/logout", { body: {} })),
