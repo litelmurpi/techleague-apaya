@@ -19,9 +19,9 @@ export type Hasil = { ok: boolean; status: number; message: string };
 const OK: Hasil = { ok: true, status: 200, message: "" };
 
 /** Data usaha yang sedang dibuka dan akun yang dipakai. null selama belum siap. */
-export function useKedai(): { ws: Workspace; role: Role; sesi: Sesi; basi: boolean } | null {
+export function useKedai(): { ws: Workspace; role: Role; sesi: Sesi; belum: Kunci[]; gagal: ReadonlyMap<Kunci, string> } | null {
   const k = useKeadaan();
-  return k.tahap === "SIAP" ? { ws: k.ws, role: k.sesi.actor.role, sesi: k.sesi, basi: k.basi } : null;
+  return k.tahap === "SIAP" ? { ws: k.ws, role: k.sesi.actor.role, sesi: k.sesi, belum: k.belum, gagal: k.gagal } : null;
 }
 /** Isi terbaru setelah sebuah aksi selesai, untuk langkah lanjutan di luar render. */
 export function kedaiKini(): Workspace {
@@ -132,8 +132,11 @@ export const pintu = {
   /* ── chat ── */
   /** `percakapan` = id percakapan AI yang dilanjutkan, null untuk yang baru. */
   async chat(agen: AgentKey, percakapan: string | null, isi: IsiChat, { pakaiAi = true, onLangkah = () => {} }: { pakaiAi?: boolean; onLangkah?: (l: LiveRun) => void } = {}): Promise<HasilChat> {
-    const k = kini();
+    let k = kini();
+    // Tanpa riwayatnya belum diketahui apakah AI aktif, jadi pesan tidak diam-diam dijawab aturan.
+    if (k.tahap === "SIAP" && k.belum.includes("chat")) { await segarkan(["chat"]); k = kini(); }
     if (k.tahap !== "SIAP") return { ok: false, status: 0, message: "Data usaha belum siap.", tanpaAi: false };
+    if (k.belum.includes("chat")) return { ok: false, status: 503, message: "Percakapan belum terbaca, jadi pesanmu belum dikirim. Coba lagi.", tanpaAi: false };
     const sebelum = new Set(k.ws.chat.map((m) => m.id)), staf = k.sesi.actor.role === "STAFF";
     let ai: ChatRequest | null, aturan: object;
     if ("teks" in isi) {

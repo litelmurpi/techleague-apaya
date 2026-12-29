@@ -16,12 +16,17 @@ const rute = readdirSync(AKAR, { recursive: true, encoding: "utf8" }).map((f) =>
 let cookie = "";
 /** Semua permintaan yang dikirim, untuk memastikan akun Staf tidak meminta data Pemilik. */
 const dikirim: string[] = [];
+/** Alamat yang sengaja tidak dijawab dengan baik: status galat, atau "DIAM" untuk yang tidak pernah menjawab. */
+const rusak = new Map<string, number | "DIAM">();
 
 async function keRute(path: string, init: RequestInit = {}) {
   const url = new URL(path, "http://localhost"), alamat = url.pathname.replace("/api/", "");
   const cocok = rute.map((r) => ({ r, m: alamat.match(new RegExp(`^${r.replace("[id]", "([^/]+)")}$`)) })).find((x) => x.m);
   if (!cocok) return new Response(null, { status: 404 });
   dikirim.push(`${init.method ?? "GET"} ${url.pathname}`);
+  const status = rusak.get(url.pathname);
+  if (status === "DIAM") return new Promise<Response>(() => {});
+  if (status) return Response.json({ error: { code: "INTERNAL", message: "Sedang gangguan." } }, { status });
   const modul = await import(/* @vite-ignore */ `/${AKAR}/${cocok.r}/route.ts`);
   const res: Response = await modul[init.method ?? "GET"](new Request(url, { ...init, headers: { ...(init.headers as Record<string, string>), cookie } }), { params: Promise.resolve({ id: cocok.m![1] }) });
   cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
@@ -29,6 +34,7 @@ async function keRute(path: string, init: RequestInit = {}) {
 }
 
 const { pintu, kedaiKini } = await import("./pintu");
+const { kini, mulai } = await import("./server");
 const OK = { ok: true };
 const bahan = (nama: string) => kedaiKini().items.find((b) => b.name === nama)!;
 const menu = (nama: string) => kedaiKini().offers.find((o) => o.name === nama)!;
@@ -159,5 +165,62 @@ describe("usaha", () => {
     expect(kedaiKini()).toMatchObject({ name: "Kedai Uji", presetKey: "custom", items: [], offers: [] });
     expect(await pintu.pulihkanDemo()).toMatchObject(OK);
     expect(kedaiKini().presetKey).toBe("kedai-kopi-senja");
+  });
+});
+
+describe("sumber yang gagal", () => {
+  const siap = () => { const k = kini(); if (k.tahap !== "SIAP") throw new Error(k.tahap); return k; };
+  /** Seperti membuka halaman dari awal: tidak ada isi lama yang bisa dipakai. */
+  const bukaBaru = async () => { await pintu.gantiAkun("OWNER"); await pintu.gantiAkun("STAFF"); };
+
+  it("kasir staf tetap terbuka dan bisa menjual saat riwayat chat gagal", async () => {
+    rusak.set("/api/plans/chat", 503);
+    await bukaBaru();
+    expect(siap()).toMatchObject({ belum: ["chat"], sesi: { actor: { role: "STAFF" } } });
+    expect(siap().gagal.get("chat")).toBe("Sedang gangguan.");
+    const m = kedaiKini().offers.find((o) => o.active && o.priceIdr && (o.maxQty ?? 0) > 0)!;
+    expect(await pintu.jual([{ offerId: m.id, qty: 1, harga: m.priceIdr! }])).toMatchObject(OK);
+    expect(siap().gagal.has("chat")).toBe(true); // bacaan lain yang berhasil tidak menutupi galatnya
+    dikirim.length = 0;
+    expect(await pintu.chat("HQ", null, { teks: "Tugasku apa saja?" })).toMatchObject({ ok: false, status: 503, message: expect.stringContaining("belum dikirim") });
+    expect(dikirim.filter((x) => x.startsWith("POST"))).toEqual([]);
+
+    rusak.clear();
+    await pintu.segarkanChat();
+    expect(siap()).toMatchObject({ belum: [] });
+    expect(siap().gagal.size).toBe(0);
+  });
+
+  it("kasir tidak menunggu riwayat chat yang tidak menjawab", async () => {
+    rusak.set("/api/plans/chat", "DIAM");
+    void mulai();
+    void pintu.gantiAkun("OWNER");
+    await vi.waitFor(() => { expect(siap().sesi.actor.role).toBe("OWNER"); expect(siap().belum).toEqual(["chat"]); }, 10_000);
+    expect(siap().gagal.size).toBe(0); // masih dibaca, belum gagal
+    rusak.clear();
+    await pintu.segarkanChat();
+    expect(siap().belum).toEqual([]);
+  });
+
+  it("menyebut data yang gagal, dan baru menutup semuanya kalau tidak ada yang terbaca", async () => {
+    rusak.set("/api/suppliers", 500);
+    await bukaBaru();
+    await pintu.gantiAkun("OWNER");
+    expect(siap()).toMatchObject({ belum: ["supplier"] });
+    rusak.clear();
+    await pintu.segarkanHalaman(["supplier"]);
+    expect(siap().belum).toEqual([]);
+    expect(kedaiKini().quotes.length).toBeGreaterThan(0);
+
+    rusak.set("/api/suppliers", 500); // sudah pernah terbaca: isi lama tetap dipakai
+    await pintu.segarkanHalaman(["supplier"]);
+    expect([siap().belum, siap().gagal.has("supplier"), kedaiKini().quotes.length > 0]).toEqual([[], true, true]);
+
+    for (const a of ["inventory", "inventory/movements", "inventory/receipts", "pos/promos", "pos/sales", "tasks", "plans/chat", "catalog"]) rusak.set(`/api/${a}`, 503);
+    await pintu.gantiAkun("STAFF");
+    expect(kini()).toEqual({ tahap: "GALAT", pesan: "Sedang gangguan." });
+    rusak.clear();
+    await mulai();
+    expect(siap().belum).toEqual([]);
   });
 });

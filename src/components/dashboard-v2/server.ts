@@ -11,7 +11,8 @@ import { keRingkas, susun, type Mentah, type Ringkas, type Sesi, type Workspace 
 import { rentang, tgl, type Periode } from "./penjualan";
 
 export type Kunci = keyof Mentah;
-export type Keadaan = { tahap: "MEMUAT" } | { tahap: "KELUAR" } | { tahap: "GALAT"; pesan: string } | { tahap: "SIAP"; sesi: Sesi; ws: Workspace; basi: boolean };
+/** `belum` = belum pernah terbaca, jadi isinya di `ws` kosong dan tidak boleh dianggap "tidak ada". `gagal` = bacaan terakhirnya gagal, dengan pesannya; isi lama tetap dipakai. */
+export type Keadaan = { tahap: "MEMUAT" } | { tahap: "KELUAR" } | { tahap: "GALAT"; pesan: string } | { tahap: "SIAP"; sesi: Sesi; ws: Workspace; belum: Kunci[]; gagal: ReadonlyMap<Kunci, string> };
 
 const SEMUA_PERAN: Partial<Record<Kunci, string>> = {
   stok: "/api/inventory", promo: "/api/pos/promos", jual: "/api/pos/sales?limit=200", mutasi: "/api/inventory/movements?limit=200", pesanan: "/api/inventory/receipts", tugas: "/api/tasks", chat: "/api/plans/chat",
@@ -34,6 +35,7 @@ let mentah: Partial<Mentah> = {};
 let babak = 0;
 let nomor = 0;
 const terakhir = new Map<Kunci, number>();
+let gagal = new Map<Kunci, string>();
 const pendengar = new Set<() => void>();
 
 function pasang(k: Keadaan) { keadaan = k; pendengar.forEach((f) => f()); }
@@ -45,9 +47,9 @@ export const kini = () => keadaan;
 const pesanDari = (e: unknown) => (e instanceof Error ? e.message : "Terjadi kesalahan.");
 const keluar = (e: unknown) => e instanceof ApiFailure && e.status === 401;
 
-function kosongkan() { babak++; mentah = {}; terakhir.clear(); angka.clear(); }
+function kosongkan() { babak++; mentah = {}; gagal = new Map(); terakhir.clear(); angka.clear(); }
 
-/** Membaca ulang sumber yang disebut. Bacaan yang lebih lama tidak menimpa yang lebih baru, dan yang gagal membiarkan isi lama dengan tanda `basi`. */
+/** Membaca ulang sumber yang disebut. Bacaan yang lebih lama tidak menimpa yang lebih baru, dan yang gagal membiarkan isi lama. */
 async function baca(kunci: Kunci[]): Promise<void> {
   if (!sesi) return;
   const saat = babak, ini = ++nomor, alamat = ALAMAT[sesi.actor.role];
@@ -63,17 +65,30 @@ async function baca(kunci: Kunci[]): Promise<void> {
     if (lagi && lagi.actor.role !== sesi.actor.role) return pakai(lagi); // akunnya diganti dari tab lain
   }
   const baru: Partial<Mentah> = { ...mentah };
-  hasil.forEach((h, i) => { if (h.status === "fulfilled" && terakhir.get(minta[i]) === ini) Object.assign(baru, { [minta[i]]: h.value }); });
+  gagal = new Map(gagal);
+  hasil.forEach((h, i) => {
+    const k = minta[i];
+    if (terakhir.get(k) !== ini) return;
+    if (h.status === "fulfilled") { Object.assign(baru, { [k]: h.value }); gagal.delete(k); } else gagal.set(k, pesanDari(h.reason));
+  });
   mentah = baru;
-  if (Object.keys(alamat).some((k) => !(k in mentah))) return pasang({ tahap: "GALAT", pesan: pesanDari(galat[0]) });
-  pasang({ tahap: "SIAP", sesi, ws: susun(sesi, mentah), basi: galat.length > 0 });
+  tampilkan(sesi);
+}
+
+/** Satu sumber yang gagal tidak menutup dashboard: halaman yang membutuhkannya yang memberi tahu. Layar galat penuh hanya kalau tidak ada yang terbaca. */
+function tampilkan(s: Sesi) {
+  const semua = Object.keys(ALAMAT[s.actor.role]) as Kunci[], belum = semua.filter((k) => !(k in mentah));
+  if (belum.some((k) => k !== "chat" && !gagal.has(k))) return; // bacaan pertama masih jalan; percakapan tidak ditunggu
+  if (belum.length === semua.length) return gagal.has("chat") ? pasang({ tahap: "GALAT", pesan: gagal.get(semua[0])! }) : undefined;
+  pasang({ tahap: "SIAP", sesi: s, ws: susun(s, mentah), belum, gagal });
 }
 
 async function pakai(s: Sesi): Promise<void> {
   kosongkan();
   sesi = s;
   scopePendingWrites(s);
-  await baca(Object.keys(ALAMAT[s.actor.role]) as Kunci[]);
+  // Percakapan dibaca sendiri, supaya kasir tidak menunggu layanan chat.
+  await Promise.all([baca((Object.keys(ALAMAT[s.actor.role]) as Kunci[]).filter((k) => k !== "chat")), baca(["chat"])]);
 }
 
 /** Membaca sesi lalu semua datanya. */
@@ -98,7 +113,7 @@ export async function segarkan(kunci: Kunci[], angkaBerubah = false): Promise<vo
   pendengar.forEach((f) => f());
 }
 
-/** Pindah sesi, akun, atau usaha. Layar baru berganti setelah server mengganti dan semua datanya terbaca. */
+/** Pindah sesi, akun, atau usaha. Layar baru berganti setelah server mengganti dan datanya terbaca. */
 export async function pindah(path: string, body: unknown): Promise<void> {
   babak++; // bacaan yang masih jalan milik akun sebelumnya
   try { await pakai(await api<Sesi>(path, { body })); }

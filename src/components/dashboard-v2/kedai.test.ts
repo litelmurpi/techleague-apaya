@@ -28,6 +28,12 @@ describe("susun", () => {
     const ws = susun(sesi("OWNER"), { po: { items: [po("c"), po("b"), po("a")] }, pesanan: { items: [{ poRef: "a", poNumber: "a", orderedAt: "2026-12-28T00:00:00Z", lines: baris(0) }, { poRef: "b", poNumber: "b", orderedAt: "2026-12-28T00:00:00Z", lines: baris(4) }] } });
     expect(ws.purchaseOrders.map((p) => [p.id, p.datang])).toEqual([["a", "BELUM"], ["b", "SEBAGIAN"], ["c", "LENGKAP"]]);
   });
+
+  it("menampilkan temuan pemantau stok beserta riwayatnya", () => {
+    const temuan = (id: string, closedAt: string | null) => ({ id, name: "Susu Oat", unit: "ml" as const, available: 1500, requiredQty: 7714, openedAt: "2026-12-28T00:00:00Z", closedAt });
+    const ws = susun(sesi("OWNER"), { jadwal: { items: [], stockFindings: [temuan("buka", null), temuan("tutup", "2026-12-29T00:00:00Z")] } });
+    expect(ws.temuanStok).toMatchObject([{ id: "buka", nama: "Susu Oat", stok: 1500, butuh: 7714, selesaiAt: null }, { id: "tutup", selesaiAt: Date.parse("2026-12-29T00:00:00Z") }]);
+  });
 });
 
 describe("hasil hitung stok", () => {
