@@ -3,7 +3,7 @@ import { activeHours, type SalesAnalytics, type StockOutlook } from "@/lib/analy
 import { auditDetail, auditOutcome, type AuditEntry } from "@/lib/audit-view";
 import { toBusinessData, type ItemRow, type OfferDto, type OfferRow, type PolicyDto, type QuoteDto, type QuoteRow, type StockDto } from "@/lib/business-data";
 import type { InboxItem } from "@/lib/inbox-view";
-import type { Automation, Report, ReportType } from "@/lib/reports-view";
+import type { Automation, Report, ReportType, StockFinding } from "@/lib/reports-view";
 import type { ServerDraft } from "@/lib/server-drafts";
 import { mergeServerPlans, type ServerPlan } from "@/lib/server-plans";
 import type { StaffTask } from "@/lib/staff-task-view";
@@ -46,7 +46,7 @@ export type Mentah = {
   po: Daftar<PoDto>;
   kabar: Daftar<InboxItem>;
   laporan: Daftar<Report>;
-  jadwal: Daftar<Automation>;
+  jadwal: Daftar<Automation> & { stockFindings: StockFinding[] };
   audit: Daftar<AuditEntry>;
 };
 
@@ -65,6 +65,8 @@ export type JenisLaporan = "harian" | "bulanan";
 export type Rangkum = { omzet: number; modal: number; laba: number; porsi: number; transaksi: number; menu: { nama: string; cup: number; omzet: number; laba: number; margin: number }[] };
 export type Laporan = Rangkum & { id: string; jenis: JenisLaporan; dari: string; sampai: string; at: number; hari: number; hariTercatat: number; diulang: boolean; catatanAi: string | null };
 export type Jadwal = { id: string; version: number; jenis: JenisLaporan; jam: string; nyala: boolean; berikut: number | null };
+/** Bahan yang ditemukan menipis oleh pemantau stok, dengan angka saat ditemukan. `selesaiAt` terisi setelah stoknya aman lagi. */
+export type TemuanStok = { id: string; nama: string; unit: BaseUnit; stok: number; butuh: number; at: number; selesaiAt: number | null };
 export type Kabar = { id: string; jenis: "STOK" | "BELANJA" | "LAPORAN" | "TUGAS"; judul: string; isi: string; tunggu: boolean; baru: boolean; at: number; draftId?: string };
 export type PurchaseOrder = Po & { datang: "BELUM" | "SEBAGIAN" | "LENGKAP" };
 
@@ -85,6 +87,7 @@ export type Workspace = Omit<Dasar, "items" | "offers" | "quotes" | "policy" | "
   kabar: Kabar[];
   laporan: Laporan[];
   jadwal: Jadwal[];
+  temuanStok: TemuanStok[];
 };
 
 const ms = (iso: string) => Date.parse(iso);
@@ -162,6 +165,7 @@ export function susun(sesi: Sesi, m: Partial<Mentah>): Workspace {
       ...keRangkum(r.metrics, r.metrics.products),
     })),
     jadwal: (m.jadwal?.items ?? []).map((j) => ({ id: j.id, version: j.version, jenis: JENIS_LAPORAN[j.jobType], jam: j.runAt, nyala: j.enabled, berikut: j.nextDueAt ? ms(j.nextDueAt) : null })),
+    temuanStok: (m.jadwal?.stockFindings ?? []).map((t) => ({ id: t.id, nama: t.name, unit: t.unit, stok: t.available, butuh: t.requiredQty, at: ms(t.openedAt), selesaiAt: t.closedAt ? ms(t.closedAt) : null })),
   };
 }
 

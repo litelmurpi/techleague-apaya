@@ -511,6 +511,18 @@ const SEGAR: Partial<Record<View, Kunci[]>> = {
   dashboard: ["draf", "rencana", "laporan", "audit"], chat: ["chat", "draf", "rencana"], approvals: ["draf", "po", "rencana", "pesanan"], promo: ["rencana", "draf"], laporan: ["laporan", "jadwal", "jual"],
   data: ["menu", "stok", "supplier", "batas"], audit: ["audit"], kabar: ["kabar"], kasir: ["menu", "stok", "promo", "jual"], stok: ["stok", "pesanan", "mutasi"], "tugas-staf": ["tugas", "mutasi", "jadwal"],
 };
+/** Hitungan pemilik (modal, batas untung, belanja) baru benar kalau keempatnya terbaca. */
+const HITUNGAN: Kunci[] = ["stok", "menu", "supplier", "batas"];
+/** Tanpa data ini halamannya bisa menyesatkan, jadi diganti pesan. Data lain yang belum terbaca cukup disebut di atas halaman. */
+const BUTUH: Partial<Record<View, Kunci[]>> = {
+  kasir: ["menu", "promo"], stok: ["stok", "pesanan"], "tugas-staf": ["tugas", "stok"], chat: ["chat", "draf", "rencana", ...HITUNGAN], approvals: ["draf", "rencana", "po", ...HITUNGAN],
+  dashboard: ["draf", "rencana", "po", ...HITUNGAN], promo: ["rencana", "draf", ...HITUNGAN], data: HITUNGAN, laporan: ["laporan", "jadwal"], audit: ["audit"], kabar: ["kabar"],
+};
+const NAMA_DATA: Record<Kunci, string> = {
+  stok: "stok", menu: "menu", mutasi: "catatan stok", pesanan: "pesanan yang ditunggu", jual: "transaksi", promo: "promo kasir", tugas: "tugas", supplier: "supplier", batas: "batas usaha", chat: "percakapan",
+  draf: "belanja", rencana: "rencana promo", po: "PO", kabar: "kabar", laporan: "laporan", jadwal: "jadwal laporan dan pemantau stok", audit: "riwayat",
+};
+const sebut = (k: Kunci[]) => k.map((x) => NAMA_DATA[x]).join(", ");
 const KUNCI_PALET = "aihq-palette";
 const paletTersimpan = (): Palet => { try { const p = localStorage.getItem(KUNCI_PALET); return PALETTE_OPTS.find((x) => x.id === p)?.id ?? "mono"; } catch { return "mono"; } };
 
@@ -620,6 +632,19 @@ export function Kerangka() {
   );
 }
 
+/** Pengganti satu halaman yang datanya belum ada. Halaman lain tetap bisa dibuka. */
+function BelumTerbaca({ data, pesan }: { data: Kunci[]; pesan?: string }) {
+  const [sibuk, setSibuk] = useState(false);
+  if (!data.length) return <p role="status" className="cb-muted py-10 text-center">Membaca data</p>;
+  return (
+    <section className="grid justify-items-center gap-3 px-6 py-12 text-center">
+      <h2 className="text-[20px] font-semibold">Halaman ini belum bisa dibuka</h2>
+      <p role="alert" className="cb-muted">Belum terbaca: {sebut(data)}. {pesan}</p>
+      <button type="button" className="cb-btn cb-btn-ink h-12!" disabled={sibuk} onClick={() => { setSibuk(true); void pintu.segarkanHalaman(data).finally(() => setSibuk(false)); }}><RefreshCw size={16} aria-hidden="true" />{sibuk ? "Membaca" : "Coba lagi"}</button>
+    </section>
+  );
+}
+
 function Isi() {
   const router = useRouter(), alamat = usePathname().split("/").at(-1);
   const reduce = useReducedMotion();
@@ -628,7 +653,7 @@ function Isi() {
   const { theme, set: setTheme } = useTheme();
   const [palette, setPalette] = useState<Palet>(paletTersimpan);
   const gantiPalet = (p: Palet) => { setPalette(p); try { localStorage.setItem(KUNCI_PALET, p); } catch { /* mode privat: berlaku di halaman ini saja */ } };
-  const { ws, role, sesi, basi } = useKedai()!;
+  const { ws, role, sesi, belum, gagal } = useKedai()!;
   const [panel, setPanel] = useState<Panel>(null);
   const tutupPanel = useCallback(() => setPanel(null), []);
   const pertama = MENU_PERAN[role][0];
@@ -680,6 +705,10 @@ function Isi() {
   const dilihat = useRef(lihat);
   useEffect(() => { window.scrollTo(0, 0); }, []); // dari login, posisi gulirnya ikut terbawa
   useEffect(() => { if (dilihat.current === lihat) return; dilihat.current = lihat; void pintu.segarkanHalaman(SEGAR[lihat] ?? []); }, [lihat]);
+
+  const dipakai = [...new Set([...(BUTUH[lihat] ?? []), ...(SEGAR[lihat] ?? [])])];
+  const halangan = (BUTUH[lihat] ?? []).filter((k) => belum.includes(k));
+  const galatHalaman = halangan.filter((k) => gagal.has(k)), bermasalah = dipakai.filter((k) => gagal.has(k));
 
   const storeName = ws.name;
   const openOrders = ws.drafts.filter((d) => ["PENDING", "STALE", "BLOCKED"].includes(d.status)).length;
@@ -812,10 +841,11 @@ function Isi() {
               )}
             </div>
 
-            {basi ? <p role="status" className="rk-poin mb-4"><RefreshCw size={16} aria-hidden="true" />Sebagian data belum terbaca, jadi yang tampil mungkin belum terbaru.<button type="button" className="ml-auto font-bold underline underline-offset-2" onClick={() => void pintu.muatUlang()}>Coba lagi</button></p> : null}
+            {bermasalah.length && !halangan.length ? <p role="status" className="rk-poin mb-4"><RefreshCw size={16} className="flex-none" aria-hidden="true" /><span>Belum terbaca: {sebut(bermasalah)}. Yang tampil mungkin belum lengkap atau belum terbaru.</span><button type="button" className="ml-auto flex-none font-bold underline underline-offset-2" onClick={() => void pintu.segarkanHalaman(bermasalah)}>Coba lagi</button></p> : null}
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={lihat} className={lihat === "chat" ? "flex min-h-0 flex-col lg:flex-1" : undefined} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
-                {(lihat === "dashboard" ? <RingkasanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
+                {halangan.length ? <BelumTerbaca data={galatHalaman} pesan={gagal.get(galatHalaman[0])} />
+                  : (lihat === "dashboard" ? <RingkasanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
                   : lihat === "kasir" ? <KasirView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />
                   : lihat === "stok" ? <StokView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />
                   : lihat === "tugas-staf" ? <TugasStafView key={ws.id} ws={ws} isOwner={role === "OWNER"} toast={toast} />

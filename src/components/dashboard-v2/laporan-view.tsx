@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, ClipboardCheck, ClipboardList, FileText, Inbox, Minus, Package, Plus, type LucideIcon } from "lucide-react";
-import { formatRupiah } from "@/lib/umkm-engine";
+import { formatQty, formatRupiah } from "@/lib/umkm-engine";
 import type { JenisLaporan, Kabar, Laporan, Workspace } from "./kedai";
 import { Bola, Kosong, Kotak, Tab, type Panel, type Tujuan } from "./bagian";
 import { jamTeks, kapital, untungTeks, waktuTeks } from "./bahasa";
@@ -31,6 +31,22 @@ export function JadwalLaporan({ ws, i = 1 }: { ws: Workspace; i?: number }) {
   );
 }
 
+/** Hasil pemantau stok: apa yang ditemukan, kapan, dan apakah sudah aman lagi. Dibaca dari server, jadi tetap ada setelah dimuat ulang. */
+function TemuanStok({ ws }: { ws: Workspace }) {
+  const [now] = useState(Date.now);
+  return (
+    <Kotak i={2} label="Pemantau stok" className="px-5 py-2">
+      <p className="pt-3 font-semibold">Pemantau stok</p>
+      <p className="cb-muted text-[13px]">Stok dicek setiap kali berubah.</p>
+      {ws.temuanStok.length ? <ul className="mt-2 divide-y divide-[var(--cb-line)]">{ws.temuanStok.map((t) => (
+        <li key={t.id} className="py-3.5"><p className="flex flex-wrap items-center justify-between gap-2 font-semibold">{t.nama}<span className={`rk-status text-[11px]! ${t.selesaiAt ? "" : "is-awas"}`}>{t.selesaiAt ? "Sudah aman" : "Menipis"}</span></p>
+          <p className="cb-muted text-[13px]">Saat ditemukan sisa {formatQty(t.stok, t.unit)}, perlu {formatQty(t.butuh, t.unit)}</p>
+          <p className="cb-muted text-[13px]">Ditemukan {waktuTeks(t.at, now)}{t.selesaiAt ? `, aman lagi ${waktuTeks(t.selesaiAt, now)}` : ""}</p></li>
+      ))}</ul> : <p className="cb-muted py-3.5 text-[13px]">Belum ada bahan yang menipis.</p>}
+    </Kotak>
+  );
+}
+
 export function LaporanView({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
   const [tab, setTab] = useState<"laporan" | "transaksi">("laporan");
   const [now] = useState(Date.now);
@@ -44,7 +60,7 @@ export function LaporanView({ ws, toast }: { ws: Workspace; toast: (t: string) =
           <Kotak key="laporan" label="Daftar laporan" className="px-5 py-2 max-sm:px-4">
             {laporan.length ? <ul className="divide-y divide-[var(--cb-line)]">{laporan.map((l) => <Baris key={l.id} l={l} buka={buka === l.id} onBuka={() => setBuka(buka === l.id ? null : l.id)} now={now} />)}</ul> : <Kosong icon={FileText} teks="Belum ada laporan" />}
           </Kotak>
-          <JadwalLaporan ws={ws} />
+          <div className="grid gap-4"><JadwalLaporan ws={ws} /><TemuanStok ws={ws} /></div>
         </div>
       )}
     </div>
