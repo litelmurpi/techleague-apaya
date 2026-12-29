@@ -19,7 +19,7 @@ import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
-import { LOGIN_EMAIL_LIMIT, RUN_LIMIT, RUN_WINDOW_MS } from "./rate-limit";
+import { LOGIN_EMAIL_LIMIT, RUN_LIMIT, RUN_WINDOW_MS, takeLogin } from "./rate-limit";
 import { SESSION_COOKIE, resolveActor, signSession, verifySession } from "./session";
 
 let db: Database;
@@ -310,7 +310,8 @@ describe("password login", () => {
     });
 
     it("stops an email that is guessed from many addresses", async () => {
-      await wrong(LOGIN_EMAIL_LIMIT, (i) => `198.51.100.${Math.floor(i / 10)}`);
+      // Counted without checking a password: a hundred scrypt runs take seconds.
+      for (let i = 0; i < LOGIN_EMAIL_LIMIT; i++) expect(await takeLogin(db, from(`198.51.100.${Math.floor(i / 10)}`), email, NOW)).not.toHaveProperty("retryAt");
       expect(await status(attempt("192.0.2.1", RIGHT))).toBe(429);
     });
 
