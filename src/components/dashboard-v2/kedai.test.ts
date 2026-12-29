@@ -6,7 +6,7 @@ import { rentang, sisaPorsi } from "./penjualan";
 import { deret, kartuAngka } from "./ringkasan-data";
 
 const sesi = (role: "OWNER" | "STAFF"): Sesi => ({
-  actor: { role, userId: "u" }, isDemo: true, workspace: { name: "Kedai", presetKey: "kedai-kopi-senja", expiresAt: null }, ownBusiness: null, outlet: { id: "o", name: "Pusat", businessType: "FNB" },
+  actor: { role, userId: "u" }, isDemo: true, account: null, workspace: { name: "Kedai", presetKey: "kedai-kopi-senja", expiresAt: null }, ownBusiness: null, outlet: { id: "o", name: "Pusat", businessType: "FNB" },
 });
 const menu = [{ id: "m1", name: "Kopi", isBundle: false, priceIdr: 20000, active: true, version: 3, components: [{ itemId: "b1", qty: 200, unit: "ml" }], maxQty: 5, unavailableReason: null }] as unknown as Mentah["menu"]["items"];
 const mutasi = (at: string, kind = "ADJUSTMENT") => ({ movementId: at, itemId: "b1", name: "Susu", unit: "ml", kind, delta: -5, balanceAfter: 995, reason: null, createdAt: at }) as Mentah["mutasi"]["items"][number];

@@ -6,11 +6,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
-import { Bell, ChartColumn, Check, ClipboardList, Clock, LayoutGrid, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
+import { Bell, ChartColumn, Check, ClipboardList, Clock, LayoutGrid, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
 
 import { useTheme, useThemeScope } from "@/components/dashboard/theme-toggle";
 
 import { GantiAkun, daftarUsaha } from "./akun";
+import { FormNamaUsaha, FormPassword, FormProfil } from "./akun-form";
 import { KasirView } from "./kasir-view";
 import { KabarView, LaporanView } from "./laporan-view";
 import { StokView } from "./stok-view";
@@ -440,7 +441,9 @@ function SettingsView({ theme, palette, onTheme, onPalette, toast }: { theme: Te
   const { ws, sesi, role } = useKedai()!;
   const { sibuk, galat, kirim } = useKirim("Belum berhasil. Coba lagi.");
   const [reset, setReset] = useState(false);
-  const milik = ws.presetKey === "custom";
+  const [pergi, setPergi] = useState(false);
+  const milik = ws.presetKey === "custom", akun = sesi.account;
+  const keluar = () => kirim(() => pintu.keluar());
   const jalankan = async (kerja: Parameters<typeof kirim>[0], pesan: string) => { if (await kirim(kerja)) toast(pesan); };
   return (
     <div className="grid max-w-[860px] gap-4 pb-2">
@@ -455,24 +458,34 @@ function SettingsView({ theme, palette, onTheme, onPalette, toast }: { theme: Te
           </Row>
         </div>
       </SetCard>
-      <SetCard i={1} title="Akun" sub="Sesi demo ini bisa dibuka sebagai Pemilik atau Staf.">
+      {akun ? <>
+        <SetCard i={1} title="Profil" sub="Nama dan email akunmu."><FormProfil key={akun.name + akun.email} akun={akun} toast={toast} /></SetCard>
+        <SetCard i={2} title="Password" sub="Perangkat lain harus masuk lagi setelah password diganti."><FormPassword akun={akun} toast={toast} /></SetCard>
+      </> : <SetCard i={1} title="Akun" sub="Sesi demo ini bisa dibuka sebagai Pemilik atau Staf.">
         <Row title={role === "OWNER" ? "Pemilik" : "Staf"} desc={role === "OWNER" ? "Melihat uang, supplier, dan memutuskan belanja." : "Kasir, stok, dan tugas. Tidak melihat modal dan laba."}>
           <Segmented<Role> items={[{ id: "OWNER", label: "Pemilik" }, { id: "STAFF", label: "Staf" }]} value={role} label="Akun" onChange={(r) => { if (r !== role && !sibuk) void jalankan(() => pintu.gantiAkun(r), `Sekarang sebagai ${r === "OWNER" ? "Pemilik" : "Staf"}`); }} />
         </Row>
-      </SetCard>
-      <SetCard i={2} title="Usaha" sub="Data tiap usaha terpisah.">
-        <Row title={ws.name} desc={ws.outletName}>
+      </SetCard>}
+      <SetCard i={3} title="Usaha" sub="Data tiap usaha terpisah.">
+        {sesi.isDemo ? <Row title={ws.name} desc={ws.outletName}>
           <label><span className="sr-only">Usaha yang dibuka</span>
             <select className="cb-input h-11! w-auto!" value={ws.presetKey} disabled={sibuk} onChange={(e) => { const w = daftarUsaha(sesi).find((x) => x.key === e.target.value)!; void jalankan(() => pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`); }}>
               {daftarUsaha(sesi).map((w) => <option key={w.key} value={w.key}>{w.nama}</option>)}
             </select></label>
-        </Row>
-        {role === "OWNER" ? <div className="border-t border-[var(--cb-line)] pt-4">
+        </Row> : null}
+        {role === "OWNER" ? <div className={sesi.isDemo ? "border-t border-[var(--cb-line)] pt-4" : ""}>
+          {milik || !sesi.isDemo ? <FormNamaUsaha key={ws.name} nama={ws.name} toast={toast} /> : <p className="cb-faint text-[13px]">Nama usaha contoh tidak bisa diganti. Buat usaha sendiri dari menu akun untuk memakai namamu.</p>}
+        </div> : !sesi.isDemo ? <p className="font-semibold">{ws.name}</p> : null}
+        {role === "OWNER" && sesi.isDemo ? <div className="border-t border-[var(--cb-line)] pt-4">
           <Row title="Reset demo" desc={milik ? "Usaha ini dihapus dan kamu kembali ke Kedai Kopi Senja." : "Usaha ini kembali ke data contoh awal."}>
             <button type="button" className="cb-btn" disabled={sibuk} onClick={() => setReset(true)}><RotateCcw size={16} aria-hidden="true" />Reset demo</button>
           </Row>
         </div> : null}
       </SetCard>
+      <button type="button" className="cb-btn h-12! justify-self-start max-sm:w-full" disabled={sibuk} onClick={() => (sesi.isDemo ? setPergi(true) : void keluar())}><LogOut size={16} aria-hidden="true" />{sesi.isDemo ? "Keluar dari demo" : "Keluar dari akun"}</button>
+      <Konfirmasi buka={pergi} judul="Keluar dari demo?" aksi="Keluar" onBatal={() => setPergi(false)} onYa={() => { setPergi(false); void keluar(); }}>
+        Akun demo tidak punya password, jadi data demo ini tidak bisa dibuka lagi setelah keluar.
+      </Konfirmasi>
       <Konfirmasi buka={reset} judul={milik ? `Hapus ${ws.name}?` : "Reset demo?"} aksi={milik ? "Hapus usaha" : "Reset demo"} onBatal={() => setReset(false)} onYa={() => { setReset(false); void jalankan(() => pintu.pulihkanDemo(), "Demo sudah direset"); }}>
         {milik ? <>Menu, stok, transaksi, belanja, laporan, dan percakapan <b className="font-semibold text-[var(--cb-text)]">{ws.name}</b> dihapus dari server. Ini tidak bisa dikembalikan.</>
           : <>Transaksi, stok, belanja, laporan, dan percakapan <b className="font-semibold text-[var(--cb-text)]">{ws.name}</b> dihapus lalu diisi data contoh baru. Usaha lain tidak berubah.</>}

@@ -116,6 +116,9 @@ async function tanyaAturan(body: object, sebelum: Set<string>): Promise<HasilCha
 
 type SupplierIsi = Omit<SupplierQuote, "id" | "supplierId">;
 
+/** Sama dengan batas di server (`src/server/auth.ts`). */
+export const MIN_PASSWORD = 8;
+
 export const pintu = {
   /* ── belanja dan promo ── */
   setujui: (id: string) => drafKe(id, "approve", () => ({}), `approve-${id}`),
@@ -206,10 +209,22 @@ export const pintu = {
   pindahUsaha: (presetKey: string) => ganti("/api/demo/preset", { presetKey }),
   buatUsaha: ({ name, businessType, marginThresholdPct, spendingLimitIdr }: { name: string; businessType: BusinessType; marginThresholdPct: number; spendingLimitIdr: number | null }) =>
     ganti("/api/demo/business", { name, businessType, marginMinPct: marginThresholdPct, spendingLimitIdr }),
+  /** Nama usaha dan profil ikut di sesi, jadi sesinya dibaca ulang. */
+  gantiNamaUsaha: (name: string) => sesiBaru(() => patch("/api/business", { name })),
+  simpanProfil: ({ nama, email, password }: { nama?: string; email?: string; password?: string }) => sesiBaru(() => patch("/api/auth/profile", { name: nama, email, currentPassword: password })),
+  gantiPassword: ({ lama, baru }: { lama: string; baru: string }) => jalan(() => api("/api/auth/password", { body: { currentPassword: lama, newPassword: baru } }), []),
+  /** Sesudahnya layar "belum masuk" yang tampil. */
+  keluar: () => sesiBaru(() => api("/api/auth/logout", { body: {} })),
   pulihkanDemo: () => ganti("/api/demo/reset", {}),
   mulaiDemo: () => ganti("/api/demo", {}),
   muatUlang: () => mulai(),
 };
+
+async function sesiBaru(kerja: () => Promise<unknown>): Promise<Hasil> {
+  const r = await jalan(kerja, []);
+  if (r.ok) await mulai();
+  return r;
+}
 
 async function ganti(path: string, body: unknown): Promise<Hasil> {
   try { await pindah(path, body); return OK; }

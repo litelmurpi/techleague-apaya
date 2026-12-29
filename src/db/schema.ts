@@ -46,6 +46,7 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
+  sessionVersion: integer("session_version").notNull().default(1), // +1 per password change; older sessions stop working
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

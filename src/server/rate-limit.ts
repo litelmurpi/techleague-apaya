@@ -9,6 +9,8 @@ export const RUN_LIMIT = 15;
 export const RUN_WINDOW_MS = 60 * 60 * 1000;
 
 export const userBucket = (userId: string) => `ai.run:user:${userId}`;
+/** Checks of the current password by somebody who is signed in, with the same limit and window. */
+export const passwordBucket = (userId: string) => `auth.password:user:${userId}`;
 
 /**
  * The buckets one run counts in. "Reset demo" makes a new user, so a demo also counts per address; a real account
