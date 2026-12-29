@@ -393,6 +393,24 @@ describe("who is let in", () => {
     expect((await chat.post(request(owner, "/api/chat", body))).status).toBe(200);
   });
 
+  it("still gives the answer of a paid message when the connection was lost and the credits are used up", async () => {
+    const owner = await demo();
+    const models = mockModels(promo(await offerId(owner, "Paket Wisuda"), 22_000));
+    let room = true;
+    const chat = createAiChat(async () => db, models.resolve, undefined, { hasRoom: async () => room });
+    const body = { clientMessageId: "lost-answer", message: "Promo 50 Paket Wisuda harga Rp22.000" };
+    await (await chat.post(request(owner, "/api/chat", body))).body!.cancel();
+    await vi.waitFor(async () => expect((await runsOf(owner)).map((r) => r.status)).toEqual(["COMPLETED"]), 10_000);
+    room = false;
+    const calls = models.seen.length;
+    const again = await chat.post(request(owner, "/api/chat", body));
+    expect(again.status).toBe(200);
+    expect(await again.text()).toContain("run.finished");
+    expect(await errorOf(await chat.post(request(owner, "/api/chat", { ...body, message: "Pesan lain" })))).toEqual([409, "IDEMPOTENCY_CONFLICT"]);
+    expect(await errorOf(await chat.post(request(owner, "/api/chat", { ...body, clientMessageId: "new" })))).toEqual([503, "AI_UNAVAILABLE"]);
+    expect([models.seen.length, (await runsOf(owner)).length]).toEqual([calls, 1]);
+  });
+
   it("says that the chat is off without a model or for a real outlet, and counts nothing", async () => {
     const owner = await demo();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});

@@ -235,6 +235,18 @@ export const aiCredits = pgTable("ai_credits", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+/** One paid model call. `settledMicro` is null until its real cost is known, so a repeated settlement changes nothing. */
+export const aiCreditReservations = pgTable("ai_credit_reservations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  account: text("account")
+    .notNull()
+    .references(() => aiCredits.account, { onDelete: "cascade" }),
+  day: date("day").notNull(), // the WIB day it was counted on
+  micro: bigint("micro", { mode: "number" }).notNull(),
+  settledMicro: bigint("settled_micro", { mode: "number" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const agentToolTraces = pgTable("agent_tool_traces", {
   id: uuid("id").defaultRandom().primaryKey(),
   runId: uuid("run_id")

@@ -1,13 +1,13 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
-import { chatMessages } from "@/db/schema";
+import { agentRuns, chatMessages } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createChatHandlers } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tools";
 import type { ModelResolver } from "@/lib/ai/read-only";
 import { formatRupiah } from "@/lib/umkm-engine";
-import { createRunStore } from "./agent-runs";
+import { createRunStore, type BeginRunInput, type RunScope } from "./agent-runs";
 import type { CreditLedger } from "./ai-credits";
 import { listAiChat } from "./ai-history";
 import { listChat } from "./chat-history";
@@ -101,13 +101,29 @@ export function createAiChat(
 ) {
   const hasCredits = async () => !credits || credits.hasRoom();
 
+  /** Refuses a new turn without credits, before it costs a run. A message that already has a run is let through: it calls no model. */
+  async function assertCredits(db: Database, scope: RunScope, clientMessageId: string) {
+    if (await hasCredits()) return;
+    const [known] = await db
+      .select({ id: agentRuns.id })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.clientMessageId, clientMessageId)));
+    if (!known) throw unavailable("Jatah AI untuk saat ini sudah habis.");
+  }
+
   /** One set of handlers per request: nothing of a conversation or an outlet stays in this process. */
   function handlersFor(db: Database, actor: ActorScope) {
     const artifactStore = createPromoArtifactStore(undefined, NOT_STORED_YET);
     const store = createRunStore(db);
     return createChatHandlers({
       resolveActor: () => ({ actorId: actor.userId, workspaceId: actor.workspaceId, outletId: actor.outletId, role: actor.role }),
-      chatStore: store,
+      chatStore: {
+        ...store,
+        async beginRun(scope: RunScope, input: BeginRunInput) {
+          await assertCredits(db, scope, input.clientMessageId);
+          return store.beginRun(scope, input);
+        },
+      },
       artifactStore,
       modelResolver,
       clock,
@@ -136,7 +152,6 @@ export function createAiChat(
     post: (request: Request) =>
       handle(request, async (chat, actor) => {
         assertAvailable(actor, modelResolver);
-        if (!(await hasCredits())) throw unavailable("Jatah AI untuk saat ini sudah habis.");
         return chat.postChat(request);
       }),
     /** The Chat HQ page: everything this person and the agents said, and whether the next message goes to the AI. */

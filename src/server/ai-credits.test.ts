@@ -20,7 +20,7 @@ beforeEach(async () => {
 
 describe("AI credit ledger", () => {
   it("reserves up to the limit of the day, also from another server instance", async () => {
-    expect(await open().reserve(4 * MICRO)).toEqual({ day: "2026-12-28", micro: 4 * MICRO });
+    expect(await open().reserve(4 * MICRO)).toEqual({ id: expect.any(String) });
     expect(await open().reserve(6 * MICRO)).not.toBeNull(); // exactly full
     expect(await open().reserve(1)).toBeNull();
     expect(await used()).toEqual(["2026-12-28", 10, 10]);
@@ -49,12 +49,25 @@ describe("AI credit ledger", () => {
     expect(await used()).toEqual(["2026-12-28", 5.742, 5.742]);
   });
 
+  it("charges a reservation once, also when settling is repeated or runs twice at the same time", async () => {
+    const reservation = (await open().reserve(6 * MICRO))!;
+    await open().settle(reservation, 4 * MICRO);
+    await open().settle(reservation, 4 * MICRO);
+    await open().settle(reservation, 0); // the first result stands
+    expect(await used()).toEqual(["2026-12-28", 4, 4]);
+    const other = (await open().reserve(6 * MICRO))!;
+    await Promise.all(Array.from({ length: 5 }, () => open().settle(other, MICRO)));
+    await open({ account: "other" }).settle(other, 0);
+    expect(await used()).toEqual(["2026-12-28", 5, 5]);
+  });
+
   it("starts a new day at midnight WIB and keeps the total", async () => {
     now = new Date("2026-12-28T16:59:59Z");
     const late = await open().reserve(10 * MICRO);
     expect(await open().reserve(1)).toBeNull();
     now = new Date("2026-12-28T17:00:00Z");
-    expect(await open().reserve(10 * MICRO)).toMatchObject({ day: "2026-12-29" });
+    expect(await open().reserve(10 * MICRO)).not.toBeNull();
+    expect(await used()).toEqual(["2026-12-29", 10, 20]);
     await open().settle(late!, 4 * MICRO); // yesterday's call: lowers the total only
     expect(await used()).toEqual(["2026-12-29", 10, 14]);
     now = new Date("2026-12-29T17:00:00Z");

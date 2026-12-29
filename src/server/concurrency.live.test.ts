@@ -251,7 +251,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     try {
       const reserved = (await Promise.all(Array.from({ length: 20 }, () => ledger.reserve(3 * MICRO)))).filter((r) => r !== null);
       expect(reserved).toHaveLength(3);
-      await Promise.all(reserved.map((r) => ledger.settle(r, MICRO)));
+      await Promise.all([...reserved, ...reserved, ...reserved].map((r) => ledger.settle(r, MICRO))); // each one counts once
       expect(await db.select().from(aiCredits).where(eq(aiCredits.account, account))).toMatchObject([{ dailyMicro: 3 * MICRO, totalMicro: 3 * MICRO }]);
     } finally {
       await db.delete(aiCredits).where(eq(aiCredits.account, account));

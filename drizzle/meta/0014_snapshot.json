@@ -1,5 +1,5 @@
 {
-  "id": "3518278b-63b9-4b1f-919e-c7d02d125f0b",
+  "id": "645b7425-4372-484e-a404-97221ae99518",
   "prevId": "fe718d17-7da6-4de3-9b91-da44532356f5",
   "version": "7",
   "dialect": "postgresql",
@@ -319,6 +319,71 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ai_credit_reservations": {
+      "name": "ai_credit_reservations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "micro": {
+          "name": "micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_micro": {
+          "name": "settled_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ai_credit_reservations_account_ai_credits_account_fk": {
+          "name": "ai_credit_reservations_account_ai_credits_account_fk",
+          "tableFrom": "ai_credit_reservations",
+          "tableTo": "ai_credits",
+          "columnsFrom": [
+            "account"
+          ],
+          "columnsTo": [
+            "account"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
