@@ -28,7 +28,21 @@ export function verifyPassword(password: string, stored: string): boolean {
 // A throwaway hash so unknown emails cost the same as wrong passwords.
 const DUMMY_HASH = hashPassword("not-a-real-password");
 
-const invalidLogin = () => new ApiError(401, "INVALID_CREDENTIALS", "Email atau kata sandi salah.");
+const invalidLogin = (message = "Email atau kata sandi salah.") => new ApiError(401, "INVALID_CREDENTIALS", message);
+
+/** Checks a password under the limit on wrong ones. Throws, or returns `undo`, which stops counting a right one. */
+export async function provePassword(
+  db: Database,
+  request: Request,
+  input: { email: string; password: string; stored?: string },
+  now: Date,
+  message?: string
+): Promise<() => Promise<void>> {
+  const attempt = await takeLogin(db, request, input.email, now);
+  if ("retryAt" in attempt) throw new ApiError(429, "RATE_LIMITED", "Terlalu banyak percobaan masuk. Coba lagi nanti.", { details: attempt });
+  if (!verifyPassword(input.password, input.stored ?? DUMMY_HASH)) throw invalidLogin(message);
+  return attempt.undo;
+}
 
 /** Password login for real (non-demo) accounts, with a limit on wrong passwords (`takeLogin`). Picks the user's first membership unless `outletId` is given. */
 export async function login(
@@ -38,11 +52,9 @@ export async function login(
   now = new Date()
 ): Promise<IssuedSession> {
   const email = input.email.trim().toLowerCase();
-  const attempt = await takeLogin(db, request, email, now);
-  if ("retryAt" in attempt) throw new ApiError(429, "RATE_LIMITED", "Terlalu banyak percobaan masuk. Coba lagi nanti.", { details: attempt });
   const [user] = await db.select().from(users).where(eq(users.email, email));
-  const ok = verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user || !ok) throw invalidLogin();
+  const undo = await provePassword(db, request, { email, password: input.password, stored: user?.passwordHash }, now);
+  if (!user) throw invalidLogin();
 
   const rows = await db
     .select({
@@ -60,7 +72,7 @@ export async function login(
     );
   const m = rows[0];
   if (!m || (m.role !== "OWNER" && m.role !== "STAFF")) throw invalidLogin();
-  await attempt.undo();
+  await undo();
 
   const actor: ActorScope = {
     userId: user.id,

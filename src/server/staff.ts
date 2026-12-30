@@ -4,7 +4,7 @@ import { memberships, outlets, staffInvites, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { StaffList } from "@/lib/staff-view";
 import { writeAudit } from "./audit";
-import { hashPassword } from "./auth";
+import { hashPassword, provePassword } from "./auth";
 import type { IssuedSession } from "./demo";
 import { ApiError, forbidden, notFound } from "./errors";
 import { countNewAccount, emailTaken, readAccount } from "./register";
@@ -90,24 +90,34 @@ export async function readInvite(db: Database, body: Record<string, unknown>, no
   return { name: invite.name, businessName: outlet.name };
 }
 
+/**
+ * An address that is already known keeps its name and password: anybody can open a shop and invite any address, so
+ * only its own password lets that person in. Somebody whose access was removed comes back this way.
+ */
 export async function acceptInvite(db: Database, request: Request, body: Record<string, unknown>, now = new Date()): Promise<IssuedSession> {
   const { invite } = await findInvite(db, body.token, now);
   const { email, password } = readAccount(body);
   await countNewAccount(db, request, now);
-  const passwordHash = hashPassword(password);
+  const [known] = await db.select({ id: users.id, passwordHash: users.passwordHash }).from(users).where(eq(users.email, email));
+  if (known) {
+    const [member] = await db.select({ n: count() }).from(memberships).where(eq(memberships.userId, known.id));
+    if (member.n) throw emailTaken();
+    const undo = await provePassword(db, request, { email, password, stored: known.passwordHash }, now, "Email ini sudah punya akun. Masukkan password akun itu.");
+    await undo();
+  }
+  const passwordHash = known ? known.passwordHash : hashPassword(password);
   const actor = await db.transaction(async (tx) => {
     const [open] = await tx.update(staffInvites).set({ usedAt: now }).where(and(eq(staffInvites.id, invite.id), isOpen(now))).returning({ id: staffInvites.id });
     if (!open) throw invalidInvite(); // used a moment earlier
     const [outlet] = await tx.select({ id: outlets.id, workspaceId: outlets.workspaceId }).from(outlets).where(eq(outlets.id, invite.outletId));
-    let [user] = await tx.insert(users).values({ email, name: invite.name, passwordHash }).onConflictDoNothing({ target: users.email }).returning({ id: users.id });
-    if (!user) {
-      // Somebody whose access was removed may come back. An account that still opens a business is never touched.
-      const [known] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).for("update");
+    let user: { id: string } | undefined;
+    if (known) {
+      // Locked and compared again: two invitations at once open one shop, and a password changed meanwhile counts.
+      [user] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, known.id), eq(users.passwordHash, passwordHash))).for("update");
       const [member] = await tx.select({ n: count() }).from(memberships).where(eq(memberships.userId, known.id));
       if (member.n) throw emailTaken();
-      await tx.update(users).set({ name: invite.name, passwordHash }).where(eq(users.id, known.id));
-      user = known;
-    }
+    } else [user] = await tx.insert(users).values({ email, name: invite.name, passwordHash }).onConflictDoNothing({ target: users.email }).returning({ id: users.id });
+    if (!user) throw emailTaken(); // the same address, a moment earlier
     await tx.insert(memberships).values({ userId: user.id, workspaceId: outlet.workspaceId, outletId: outlet.id, role: "STAFF" });
     const staff = { userId: user.id, workspaceId: outlet.workspaceId, outletId: outlet.id, role: "STAFF" as const, isDemo: false };
     await writeAudit(tx, { actor: staff, action: "STAFF_JOINED", entityType: "user", entityId: user.id, payload: { name: invite.name } });

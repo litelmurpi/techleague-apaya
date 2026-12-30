@@ -6604,7 +6604,7 @@
         "security": [],
         "operationId": "accept_invite",
         "summary": "Join as staff",
-        "description": "Makes the STAFF account and signs it in. 409 EMAIL_TAKEN.",
+        "description": "Makes the STAFF account and signs it in. A known address without a shop must give its own password, 401 INVALID_CREDENTIALS otherwise; wrong ones count toward the login limit (429). 409 EMAIL_TAKEN when the address already opens a business.",
         "responses": {
           "200": {
             "description": "Success",

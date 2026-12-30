@@ -113,7 +113,7 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 | `GET /api/session` | Actor, workspace, outlet. STAFF receives no `marginThresholdPct` / `spendingLimitIdr`. |
 | `POST /api/auth/register` | `{name, businessName, email, password}`. A real account with an empty shop that does not expire, signed in at once. 409 `EMAIL_TAKEN`; 429 after 20 per hour from one address. |
 | `POST /api/auth/invite` | `{token}`. The name and the business of an open invitation, 404 `INVITE_INVALID` otherwise. |
-| `POST /api/auth/invite/accept` | `{token, email, password}`. Makes the STAFF account and signs it in. 404 `INVITE_INVALID`, 409 `EMAIL_TAKEN`. |
+| `POST /api/auth/invite/accept` | `{token, email, password}`. Makes the STAFF account and signs it in. A known address without a shop must give its own password, and its name and password stay as they are: 401 `INVALID_CREDENTIALS`, and wrong ones count toward the login limit (429). 404 `INVITE_INVALID`, 409 `EMAIL_TAKEN` when the address already opens a business. |
 | `GET /api/staff` | OWNER. `{items: [{id, name, email}], invites: [{id, name, expiresAt}]}`. |
 | `POST /api/staff/invites` | OWNER of a real account. `{name}`; the reply holds the `token`, once. Valid 7 days, for one person. 422 `TOO_MANY_STAFF` past 20. |
 | `DELETE /api/staff/invites/{id}`, `DELETE /api/staff/{id}` | OWNER. Cancels an invitation, or ends the access of a member at once. |

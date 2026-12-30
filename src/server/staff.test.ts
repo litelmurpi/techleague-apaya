@@ -1,11 +1,13 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
 import { createPgliteDb } from "@/db/pglite";
-import { staffInvites } from "@/db/schema";
+import { staffInvites, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { listDrafts } from "./approvals";
 import { login } from "./auth";
 import { createDemoSession } from "./demo";
 import type { ApiError } from "./errors";
+import { RUN_LIMIT } from "./rate-limit";
 import { register } from "./register";
 import { resolveActor, sessionCookieHeader } from "./session";
 import { acceptInvite, cancelInvite, inviteStaff, listStaff, readInvite, removeStaff } from "./staff";
@@ -42,7 +44,32 @@ it("ends an open session when the access is removed, and the person can be invit
   expect((await refusal(resolveActor(db, web(session.token))))?.[0]).toBe(401);
   expect(await refusal(login(db, web(), { email, password }))).toEqual([401, "INVALID_CREDENTIALS"]);
   const again = await inviteStaff(db, boss, { name: "Sari" });
-  expect((await acceptInvite(db, web(), { token: again.token, email, password: "password-baru" })).actor.role).toBe("STAFF");
+  expect(await refusal(acceptInvite(db, web(), { token: again.token, email, password: "password-baru" }))).toEqual([401, "INVALID_CREDENTIALS"]);
+  expect((await acceptInvite(db, web(), { token: again.token, email, password })).actor.role).toBe("STAFF"); // the refusal did not use the link up
+});
+
+it("never hands a former staff account to another shop that knows the address", async () => {
+  const boss = await owner(), stranger = await owner(), email = mail(), at = (address: string) => new Request("http://localhost/x", { headers: { "x-forwarded-for": address } });
+  const session = await acceptInvite(db, web(), { token: (await inviteStaff(db, boss, { name: "Sari" })).token, email, password });
+  await removeStaff(db, boss, (await listStaff(db, boss)).items[0].id);
+  const { token } = await inviteStaff(db, stranger, { name: "Maling" }), before = await db.select().from(users).where(eq(users.email, email));
+  const guess = (guessed: string) => refusal(acceptInvite(db, at("10.9.9.9"), { token, email, password: guessed }));
+  for (let i = 0; i < RUN_LIMIT; i++) expect(await guess("password-maling")).toEqual([401, "INVALID_CREDENTIALS"]);
+  expect(await guess(password)).toEqual([429, "RATE_LIMITED"]);
+  expect(await db.select().from(users).where(eq(users.email, email))).toEqual(before);
+  expect((await listStaff(db, stranger)).items).toEqual([]);
+  const back = await acceptInvite(db, at("10.9.9.8"), { token: (await inviteStaff(db, boss, { name: "Sari" })).token, email, password });
+  expect(back.actor).toEqual(session.actor);
+  expect((await login(db, web(), { email, password })).actor).toEqual(session.actor);
+});
+
+it("opens one shop when a returning person accepts two invitations at once", async () => {
+  const boss = await owner(), other = await owner(), email = mail();
+  await acceptInvite(db, web(), { token: (await inviteStaff(db, boss, { name: "Sari" })).token, email, password });
+  await removeStaff(db, boss, (await listStaff(db, boss)).items[0].id);
+  const links = [await inviteStaff(db, boss, { name: "Sari" }), await inviteStaff(db, other, { name: "Sari" })];
+  const both = await Promise.all(links.map(({ token }) => refusal(acceptInvite(db, web(), { token, email, password }))));
+  expect(both.filter((r) => r === null)).toHaveLength(1);
 });
 
 it("refuses expired, cancelled and made up links, and an address that already opens a business", async () => {
