@@ -11,12 +11,14 @@ import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
+import { createEmailSender } from "./email";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
+import { addRecipient, confirmRecipient, deliverScheduledReports, listRecipients, removeRecipient, sendLatestReport } from "./report-email";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
@@ -73,7 +75,8 @@ function assertScheduler(request: Request): void {
 export function createHandlers(
   getDatabase: () => Promise<Database> = getDb,
   /** Runs work after the response is sent. Tests leave it out and dispatch themselves. */
-  afterResponse: (task: () => Promise<unknown>) => void = () => {}
+  afterResponse: (task: () => Promise<unknown>) => void = () => {},
+  sendEmail = createEmailSender()
 ) {
   const route =
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; ctx?: Ctx }) => Promise<Response>): RouteHandler =>
@@ -313,8 +316,9 @@ export function createHandlers(
       assertScheduler(request);
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
+      const emails = await deliverScheduledReports(db, sendEmail);
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
-      return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+      return ok({ ...events, ...schedules, ...emails, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
 
     automationsList: authed({ write: false }, async ({ db, rid, actor }) => {
@@ -325,6 +329,16 @@ export function createHandlers(
     automationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
       ok(await updateAutomation(db, actor, ctx!.id, await readJson(request)), rid)
     ),
+
+    recipientsList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listRecipients(db, actor, sendEmail), rid)),
+
+    recipientAdd: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await addRecipient(db, actor, await readJson(request), sendEmail), rid)),
+
+    recipientConfirm: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => ok(await confirmRecipient(db, actor, ctx!.id, await readJson(request)), rid)),
+
+    recipientSend: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await sendLatestReport(db, actor, ctx!.id, sendEmail), rid)),
+
+    recipientRemove: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await removeRecipient(db, actor, ctx!.id), rid)),
 
     reportsList: authed({ write: false }, async ({ request, db, rid, actor }) =>
       ok(page(await listReports(db, actor, Number(new URL(request.url).searchParams.get("limit")))), rid)

@@ -25,7 +25,7 @@ export function runBuckets(actor: ActorScope, request: Request): string[] {
  * Counts one attempt in every bucket and returns null. When one of them is full it counts nowhere, and returns the
  * moment there is a place in all of them. The rows stay locked until the caller's transaction ends.
  */
-export async function takeQuota(tx: Tx, buckets: string[], now: Date): Promise<string | null> {
+export async function takeQuota(tx: Tx, buckets: string[], now: Date, limit = RUN_LIMIT): Promise<string | null> {
   const since = now.getTime() - RUN_WINDOW_MS;
   const counted: { bucket: string; recent: string[] }[] = [];
   for (const bucket of [...buckets].sort()) { // one order for everybody, so two requests never wait for each other
@@ -36,7 +36,7 @@ export async function takeQuota(tx: Tx, buckets: string[], now: Date): Promise<s
       .returning({ hits: rateLimits.hitsJson });
     counted.push({ bucket, recent: row.hits.filter((at) => Date.parse(at) > since) });
   }
-  const free = counted.filter((c) => c.recent.length >= RUN_LIMIT).map((c) => Date.parse(c.recent[c.recent.length - RUN_LIMIT]) + RUN_WINDOW_MS);
+  const free = counted.filter((c) => c.recent.length >= limit).map((c) => Date.parse(c.recent[c.recent.length - limit]) + RUN_WINDOW_MS);
   if (free.length) return new Date(Math.max(...free)).toISOString();
   for (const { bucket, recent } of counted) await tx.update(rateLimits).set({ hitsJson: [...recent, now.toISOString()] }).where(eq(rateLimits.bucket, bucket));
   return null;

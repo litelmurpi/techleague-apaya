@@ -639,6 +639,44 @@ export const reports = pgTable(
   (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
 );
 
+/** An address the owner wants the reports sent to. Nothing goes there until the code from the first email was typed back. */
+export const reportRecipients = pgTable(
+  "report_recipients",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    email: text("email").notNull(), // lower case
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+    codeAttempts: integer("code_attempts").notNull().default(0),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("report_recipients_outlet_email_unique").on(table.outletId, table.email)]
+);
+
+/** One row per report and address, written before the email is sent, so a report never goes out twice by itself. */
+export const reportDeliveries = pgTable(
+  "report_deliveries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    recipientId: uuid("recipient_id")
+      .notNull()
+      .references(() => reportRecipients.id, { onDelete: "cascade" }),
+    status: text("status").notNull(), // SENDING | SENT | FAILED
+    attempts: integer("attempts").notNull().default(1),
+    providerId: text("provider_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("report_deliveries_unique").on(table.reportId, table.recipientId), index("report_deliveries_recipient_idx").on(table.recipientId, table.updatedAt)]
+);
+
 /**
  * What the outlet's own data taught, as calculated evidence (`BusinessInsight` in src/lib/ai/memory.ts). A row is never
  * rewritten: other figures or a later period give a new row, and only `status` and `staleBy` of the old one change.

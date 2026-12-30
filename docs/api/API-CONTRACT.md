@@ -105,7 +105,7 @@ Status: **Local ready** on branch `feat/neon-session-approval` (service tests pl
 
 | Route | Behaviour as built |
 |---|---|
-| `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default), `kedai-kopi-pagi` or `toko-ritel-karya-lokal`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
+| `POST /api/demo` | Body `{presetKey?}`: `kedai-kopi-senja` (default) or `kedai-kopi-pagi`. Creates an isolated 24 h workspace from the preset with one OWNER and one STAFF user, sets the signed `aihq_session` cookie (HttpOnly, SameSite=Lax, Secure in production). |
 | `POST /api/demo/reset` | Demo only. Deletes the caller's workspace and users, clones a fresh one from the same preset, re-issues the cookie. Other sessions are untouched, and so is the visitor's demo of another preset (§2.22). |
 | `POST /api/demo/preset` | Demo only. Body `{presetKey}` moves the session to the visitor's demo of that preset, in the same role (§2.22). `custom` is the business they made (§2.23). |
 | `POST /api/demo/business` | Demo, or no session yet. Makes the visitor's own empty business and moves the session to it (§2.23). |
@@ -270,7 +270,19 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
-**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery. The cron entry has not run on Vercel yet, because nothing is deployed.
+**Report emails (Ilyas).** OWNER only, STAFF gets 403. Reports go only to an address whose code was typed back.
+
+| Route | What it does |
+|---|---|
+| `GET /api/report-recipients` | `{items: [{id, email, verified, lastDelivery}], enabled}`. `enabled` is false without an email provider. |
+| `POST /api/report-recipients` | `{email}`. Mails a 6-digit code, valid 15 minutes and 5 guesses; again for an unconfirmed address sends a new one. At most 3 addresses. 409 `ALREADY_ADDED`, 422 `TOO_MANY_RECIPIENTS`, 429 `RATE_LIMITED`, 503 `EMAIL_UNAVAILABLE` or `EMAIL_FAILED`. |
+| `POST /api/report-recipients/{id}/confirm` | `{code}`. 422 `CODE_WRONG` or `CODE_EXPIRED`. |
+| `POST /api/report-recipients/{id}/send` | Sends the newest report now, also when it went out before. 422 `NOT_CONFIRMED` or `NO_REPORT`. |
+| `DELETE /api/report-recipients/{id}` | Stops the emails to that address. |
+
+The daily cron sends each scheduled report once per address (`report_deliveries` is claimed first) and answers with `emailsSent` and `failedEmails`. Limits per hour: 5 emails per business and 40 for the deployment, for codes and reports sent by hand. Settings: `RESEND_API_KEY` and `RESEND_FROM_EMAIL`.
+
+**Not built:** custom schedules (P1), `GET /api/reports/{id}`. The cron entry has not run on Vercel yet, because nothing is deployed.
 
 ### 2.12. Implemented by Sandy (24 Des 2026): staff tasks and the staff workspace
 
