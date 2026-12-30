@@ -284,6 +284,7 @@ describe("POST /api/chat on the session and data of the server", () => {
     await send(resolve, owner, { conversationId: null, message: "Bahan Paket Wisuda?", target: { mode: "PERSONAL", agents: ["OPS"] } });
     expect(seen[0].tools).toContain("check_stock");
     expect(seen[0].tools).not.toContain("prepare_po_draft");
+    expect(seen[0].tools).not.toContain("prepare_staff_task");
   });
 
   it("remembers the earlier questions of a thread on a new server, and only of that thread", async () => {

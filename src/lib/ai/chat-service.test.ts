@@ -239,9 +239,9 @@ describe("POST /api/chat staff and request guards", () => {
     const tasks = await ask("get_my_tasks", {}, "staff-tasks");
     expect(tasks.card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
     expect(tasks.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 tugas yang belum selesai." }));
-    const done = await ask("complete_staff_task", { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000 }, "staff-done");
+    const done = await ask("complete_staff_task", { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000, expectedVersion: 1 }, "staff-done");
     expect(done.card).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
-    const foreign = await ask("complete_staff_task", { taskId: "task-cup-1", observedNote: "Bukan tugas saya" }, "staff-foreign");
+    const foreign = await ask("complete_staff_task", { taskId: "task-cup-1", observedNote: "Bukan tugas saya", expectedVersion: 1 }, "staff-foreign");
     expect(foreign.card).toMatchObject({ status: "not_found" });
     expect(foreign.stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
     expect(artifactStore.state.tasks.map(task => [task.id, task.status])).toEqual([["task-oat-1", "DONE"], ["task-cup-1", "OPEN"]]);
