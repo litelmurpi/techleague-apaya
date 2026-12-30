@@ -1,6 +1,4 @@
 @import "tailwindcss";
-/* generated 1:1 port ships its own scoped utilities in nalarx-sections.css */
-@source not "../components/landing/ProductShowcaseSections.tsx";
 
 /* Evolving landing/dashboard baseline. Keep shared tokens and docs/DESIGN.md in sync as UI matures. */
 :root {

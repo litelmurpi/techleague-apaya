@@ -1,11 +1,12 @@
 "use client";
 // AI Agent Response oleh Hossain Jahed (@jahed), lisensi MIT: https://21st.dev/@jahed/components/ai-agent-response
+// Diubah: bagian yang tidak dipakai (AgentWorkflow, PixelDotsLoader) dibuang.
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import {
-  ChevronDown,
-  ChevronRight,
+  Minus,
+  Plus,
   Search,
   Terminal,
   Globe,
@@ -1185,9 +1186,9 @@ function ToolChipRow({
           {expandable && (
             <span className="flex size-[18px] shrink-0 items-center justify-center text-muted-foreground/80 opacity-0 transition-opacity duration-150 group-hover/chip:opacity-100">
               {open ? (
-                <ChevronDown className="size-3" aria-hidden="true" />
+                <Minus className="size-3" aria-hidden="true" />
               ) : (
-                <ChevronRight className="size-3" aria-hidden="true" />
+                <Plus className="size-3" aria-hidden="true" />
               )}
             </span>
           )}
@@ -1491,11 +1492,7 @@ export const ThinkingState = React.forwardRef<HTMLDivElement, ThinkingStateProps
           style={{ height: TOOL_GROUP_HEADER_HEIGHT }}
         >
           <span className="relative h-[18px] w-[22px] shrink-0">
-            <ChevronDown
-              aria-hidden="true"
-              className={cn("absolute size-3.5 text-muted-foreground transition-transform ease-out", FOLD_CLS)}
-              style={{ left: ACTIVITY_TRUNK_X - 7, top: 2, transform: `rotate(${expanded ? 0 : -90}deg)` }}
-            />
+            {expanded ? <Minus aria-hidden="true" className="absolute top-0.5 size-3.5 text-muted-foreground" style={{ left: ACTIVITY_TRUNK_X - 7 }} /> : <Plus aria-hidden="true" className="absolute top-0.5 size-3.5 text-muted-foreground" style={{ left: ACTIVITY_TRUNK_X - 7 }} />}
           </span>
           <span className="min-w-0 truncate">
             {isWorking ? (
