@@ -477,6 +477,17 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
+### 2.27. Implemented by Sandy (30 Des 2026): list, pin, rename and delete chat conversations
+
+Status: **In review** on branch `feat/chat-conversations` from `dev`. Migration `0014_chat_conversation_settings` (`title` and `pinned_at` on `chat_conversations`); other open PRs also have a `0014`, so the later one is renumbered. Code: `src/server/conversations.ts`, type in `src/lib/conversation-view.ts`.
+
+- **`GET /api/chat/conversations`:** `{items, nextCursor}`, pinned first, then by last message, at most 200. Each has `id`, `route`, `source`, `title`, `isRenamed`, `isPinned` and `lastMessageAt`. Without a name of its own the title is the first message.
+- **`PATCH /api/chat/conversations/{id}`** `{title?, pinned?}`: only what was sent changes; an empty title brings the first message back; at most 120 characters.
+- **`DELETE /api/chat/conversations/{id}`:** removes the messages and the AI runs behind them, for good. Plans, drafts, purchases, stock, the audit log and the used quota stay. 409 `RUN_ACTIVE` while the agents are still answering.
+- **Private:** OWNER and STAFF, each only their own and only in that role. Anything else is 404, like one that does not exist.
+- **Two sources:** `AI` threads match `ai.conversationId` of the messages in `GET /api/plans/chat`. The chat without a model (`RULES`) has one thread per agent, so deleting it clears everything said to that agent there.
+- **Retry after a delete:** the kept answers of the rule-based chat lose their text but stay on record, so a repeated message stores no second plan. For the AI chat the run is gone: a repeated first message starts a new run.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:

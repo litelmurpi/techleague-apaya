@@ -696,6 +696,8 @@ export const chatConversations = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     route: text("route").notNull(), // HQ | FINANCE | OPS | CREATIVE
     source: text("source").notNull(), // RULES = Chat HQ without a model; AI = /api/chat
+    title: text("title"), // the name this person gave it; null = shown by its first message
+    pinnedAt: timestamp("pinned_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
