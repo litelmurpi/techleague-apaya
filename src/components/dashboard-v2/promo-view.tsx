@@ -2,15 +2,16 @@
 // Promo: satu promo dari kesiapan, poster, sampai hasilnya. Menggabungkan Promo & Poster dengan Evaluasi.
 
 import { useState, type FormEvent } from "react";
-import { Check, CircleAlert, CircleCheck, ClipboardCheck, Copy, Lightbulb, Megaphone, MessageSquare, Package, Save, TrendingUp } from "lucide-react";
+import { Check, ClipboardCheck, Copy, Lightbulb, Megaphone, MessageSquare, Package, Save, TrendingUp } from "lucide-react";
 import { evaluateCampaign, formatQty, formatRupiah } from "@/lib/umkm-engine";
 import { perishableNamesFor, recommendations } from "@/lib/workspace-model";
 import type { PromoPlan, Workspace } from "./kedai";
 import { pintu, useKirim } from "./pintu";
 import { PosterDownload } from "@/components/dashboard/poster";
-import { Isian, Judul, Karakter, Kosong, Kotak, angka, persen, type Panel, type Tujuan } from "./bagian";
-import { bahan, terbuka } from "./belanja";
-import { STATUS_PROMO, kapital, ramah, untungTeks, waktuTeks } from "./bahasa";
+import { Isian, Judul, Karakter, Kosong, Kotak, angka, type Panel, type Tujuan } from "./bagian";
+import { STATUS_PROMO, kapital, ramah, waktuTeks } from "./bahasa";
+import { TombolWa } from "./wa";
+import { JejakPromo } from "./arah-view";
 
 export function PromoView({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   const [pilih, setPilih] = useState<string | null>(null);
@@ -40,14 +41,6 @@ const statusPromo = (p: PromoPlan, ws: Workspace) => (ws.evaluations.some((e) =>
 
 function Rincian({ p, ws, onPanel, onGo }: { p: PromoPlan; ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   const poster = ws.posters.find((x) => x.id === p.posterId);
-  const draf = ws.drafts.filter((d) => p.draftIds.includes(d.id));
-  const tunggu = draf.filter(terbuka);
-  const kurang = p.stock?.lines.filter((l) => !l.sufficient) ?? [];
-  const cek: { ok: boolean; teks: string; aksi?: { label: string; jalan: () => void } }[] = [
-    p.margin.passes ? { ok: true, teks: `Harga aman, untung ${untungTeks(p.margin.marginPct)}` } : { ok: false, teks: `Untung baru ${untungTeks(p.margin.marginPct)}, batasmu ${persen(p.margin.thresholdPct / 100)}`, aksi: { label: "Pilih harga", jalan: () => onGo("chat") } },
-    ...(p.stock ? [!kurang.length ? { ok: true, teks: "Bahan cukup" } : tunggu.length ? { ok: false, teks: `Belanja ${tunggu.map(bahan).join(", ")} menunggu keputusanmu`, aksi: { label: "Tinjau", jalan: () => onPanel({ type: "po", id: tunggu[0].id }) } } : draf.some((d) => d.status === "REJECTED") ? { ok: false, teks: "Belanjanya kamu tolak" } : { ok: true, teks: "Belanja sudah disetujui" }] : []),
-    ...(poster ? [{ ok: poster.status === "CURRENT", teks: poster.status === "CURRENT" ? "Poster siap" : "Poster versi lama" }] : []),
-  ];
   const selesai = ws.evaluations.findLast((e) => e.planId === p.id);
   const bisaCatat = p.status === "EXECUTED" || p.status === "READY";
 
@@ -60,9 +53,7 @@ function Rincian({ p, ws, onPanel, onGo }: { p: PromoPlan; ws: Workspace; onPane
             <dl className="mt-5 grid grid-cols-3 gap-4">
               {[["Harga jual", formatRupiah(p.priceIdr)], ["Modal", formatRupiah(p.hppIdr)], ["Untung per porsi", formatRupiah(p.priceIdr - p.hppIdr)]].map(([k, v]) => <div key={k}><dt className="cb-muted text-[13px]">{k}</dt><dd className="mt-0.5 text-[clamp(16px,2.6cqw,21px)] font-semibold tracking-[-0.02em]">{v}</dd></div>)}
             </dl>
-            <ul className="mt-5 divide-y divide-[var(--cb-line)] border-t border-[var(--cb-line)]">
-              {cek.map((c) => <li key={c.teks} className="flex min-h-14 flex-wrap items-center gap-2.5 py-2">{c.ok ? <CircleCheck size={18} className="flex-none text-[var(--cb-up)]" aria-label="Beres" /> : <CircleAlert size={18} className="flex-none text-[var(--cb-warn)]" aria-label="Perlu tindakan" />}<span className="min-w-0 flex-1 font-medium">{c.teks}</span>{c.aksi ? <button type="button" className="cb-btn cb-btn-ink" onClick={c.aksi.jalan}><ClipboardCheck size={16} aria-hidden="true" />{c.aksi.label}</button> : null}</li>)}
-            </ul>
+            <div className="mt-5 border-t border-[var(--cb-line)] pt-5"><JejakPromo p={p} ws={ws} onPanel={onPanel} onGo={onGo} /></div>
           </Kotak>
           {bisaCatat || selesai ? <HasilPromo p={p} ws={ws} bisaCatat={bisaCatat} /> : null}
           {p.stock ? <Kotak i={3} label="Kebutuhan bahan" className="p-5">
@@ -77,7 +68,7 @@ function Rincian({ p, ws, onPanel, onGo }: { p: PromoPlan; ws: Workspace; onPane
         {poster ? (
           <div className="grid gap-4">
             <Kotak i={2} label="Poster" className="rk-poster p-4"><PosterDownload poster={poster} /></Kotak>
-            <Kotak i={3} label="Teks promosi" className="grid gap-4 p-5"><Salin label="WhatsApp" teks={poster.copyWa} /><Salin label="Instagram" teks={poster.copyIg} /></Kotak>
+            <Kotak i={3} label="Teks promosi" className="grid gap-4 p-5"><div className="grid gap-3"><Salin label="WhatsApp" teks={poster.copyWa} /><TombolWa pesan={poster.copyWa} label="Kirim ke pelanggan" className="w-full" /></div><Salin label="Instagram" teks={poster.copyIg} /></Kotak>
           </div>
         ) : <Kotak i={2} label="Poster"><Kosong icon={MessageSquare} teks="Poster dibuat setelah harganya aman" /></Kotak>}
       </div>

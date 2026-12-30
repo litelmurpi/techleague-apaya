@@ -7,6 +7,7 @@ import { formatQty, formatRupiah } from "@/lib/umkm-engine";
 import type { JenisLaporan, Kabar, Laporan, Workspace } from "./kedai";
 import { Bola, Kosong, Kotak, Tab, type Panel, type Tujuan } from "./bagian";
 import { jamTeks, kapital, untungTeks, waktuTeks } from "./bahasa";
+import { EmailLaporan } from "./email-laporan";
 import { Transaksi } from "./kasir-view";
 import { pintu, useKirim } from "./pintu";
 import { judulLaporan } from "./operasional";
@@ -60,7 +61,7 @@ export function LaporanView({ ws, toast }: { ws: Workspace; toast: (t: string) =
           <Kotak key="laporan" label="Daftar laporan" className="px-5 py-2 max-sm:px-4">
             {laporan.length ? <ul className="divide-y divide-[var(--cb-line)]">{laporan.map((l) => <Baris key={l.id} l={l} buka={buka === l.id} onBuka={() => setBuka(buka === l.id ? null : l.id)} now={now} />)}</ul> : <Kosong icon={FileText} teks="Belum ada laporan" />}
           </Kotak>
-          <div className="grid gap-4"><JadwalLaporan ws={ws} /><TemuanStok ws={ws} /></div>
+          <div className="grid gap-4"><JadwalLaporan ws={ws} /><EmailLaporan ws={ws} /><TemuanStok ws={ws} /></div>
         </div>
       )}
     </div>

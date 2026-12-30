@@ -196,6 +196,10 @@ export const pintu = {
   buatTugas: ({ judul, itemId }: { judul: string; itemId?: string }) => jalan(() => tulis("/api/tasks", { title: judul, ...(itemId ? { itemId } : {}) }), ["tugas", "audit"]),
   selesaikanTugas: (t: { id: string; version: number }, { catatan, hitung }: { catatan: string; hitung?: { jumlah: number; unit: BaseUnit } }) =>
     jalan(() => tulis(`/api/tasks/${t.id}/complete`, { version: t.version, note: catatan, ...(hitung ? { observedQty: hitung.jumlah, unit: hitung.unit } : {}) }), ["tugas", "kabar", "audit"]),
+  tambahEmail: (email: string) => jalan(() => api("/api/report-recipients", { body: { email } }), ["email"]),
+  konfirmasiEmail: (id: string, code: string) => jalan(() => api(`/api/report-recipients/${id}/confirm`, { body: { code } }), ["email"]),
+  kirimLaporan: (id: string) => jalan(() => api(`/api/report-recipients/${id}/send`, { body: {} }), ["email"]),
+  hapusEmail: (id: string) => jalan(() => api(`/api/report-recipients/${id}`, { method: "DELETE", body: {} }), ["email"]),
   aturLaporan: (j: Pick<Jadwal, "id" | "version">, enabled: boolean) => jalan(() => patch(`/api/automations/${j.id}`, { version: j.version, enabled }), ["jadwal", "audit"]),
   /** Semua kabar sampai yang terbaru di layar dianggap terbaca. */
   bacaKabar: (sampai: number) => jalan(() => api("/api/inbox/seen", { body: { seenAt: new Date(sampai).toISOString() } }), ["kabar"]),

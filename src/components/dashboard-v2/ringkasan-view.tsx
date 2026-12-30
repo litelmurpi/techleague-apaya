@@ -13,6 +13,7 @@ import { FormSupplier, IsiBelanja, alasan, bahan, drafTerbuka } from "./belanja"
 import { ramah, untungTeks } from "./bahasa";
 import { Grafik, IsiKartu, Komposisi, Kegiatan, MenuUntung, PilihPeriode, Pola, PromoBelanja, StokHabis, deret, kartuAngka, rpSingkat } from "./ringkasan-data";
 import { PERIODE, type Periode } from "./penjualan";
+import { KerjaAgen, MulaiUsaha } from "./arah-view";
 
 /* ── brief ── */
 const F_TGL = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
@@ -63,6 +64,14 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
   const teks = isiBrief(ws, u, p.awal);
   const rincian = () => onPanel({ type: "uang", periode: tahan.periode });
 
+  // Tanpa menu semua grafik masih nol, jadi yang tampil langkah menyiapkan usahanya.
+  if (!ws.offers.length) return (
+    <div className="rk grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
+      <Kotak label="Siapkan usahamu" className="p-5"><MulaiUsaha ws={ws} onGo={onGo} /></Kotak>
+      {d ? <Kotak i={1} label="Perlu keputusan" className="p-5"><Judul icon={ClipboardCheck} extra={<span className="rk-hitung">{antre.length}</span>}>Perlu keputusan</Judul><div className="mt-3"><KartuDraf d={d} ws={ws} onPanel={onPanel} toast={toast} /></div></Kotak> : null}
+    </div>
+  );
+
   return (
     <div className="rk @container">
       {kepala}{galat}
@@ -106,8 +115,9 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
           <Kotak i={11} label="Akhir pekan dan hari kerja" className="p-5"><Pola p={u.pola} /></Kotak>
         </div>
         <Kotak i={12} label="Perkiraan stok habis" className="@container col-span-12 p-5"><StokHabis ws={ws} stok={u.stok} /></Kotak>
-        <Kotak i={13} label="Promo dan belanja" className="col-span-12 p-5 @[900px]:col-span-6"><PromoBelanja ws={ws} onGo={onGo} /></Kotak>
-        <Kotak i={14} label="Kegiatan terbaru" className="col-span-12 p-5 @[900px]:col-span-6"><Kegiatan ws={ws} now={now} onGo={onGo} /></Kotak>
+        <Kotak i={13} label="Kerja agen" className="@container col-span-12 p-5"><KerjaAgen ws={ws} now={now} /></Kotak>
+        <Kotak i={14} label="Promo dan belanja" className="col-span-12 p-5 @[900px]:col-span-6"><PromoBelanja ws={ws} onGo={onGo} /></Kotak>
+        <Kotak i={15} label="Kegiatan terbaru" className="col-span-12 p-5 @[900px]:col-span-6"><Kegiatan ws={ws} now={now} onGo={onGo} /></Kotak>
       </div>
     </div>
   );

@@ -144,6 +144,16 @@ export function Grafik({ u }: { u: Ringkas }) {
 
 /* ── komposisi omzet ── */
 const JARI = 40, KELILING = 2 * Math.PI * JARI, CELAH = 2.4;
+const TEBAL = 15;
+/** Satu potongan donat bersudut membulat: bentuknya dikecilkan sebesar sudut, lalu garis tepi berujung bulat mengembalikan ukurannya. */
+function potongan(mulai: number, bagian: number) {
+  const a = mulai * 2 * Math.PI, b = a + bagian * 2 * Math.PI, sudut = Math.max(0.3, Math.min(3.5, (bagian * KELILING - CELAH) / 2.6));
+  const luar = JARI + TEBAL / 2 - sudut, dalam = JARI - TEBAL / 2 + sudut;
+  const sisi = (r: number) => { const geser = Math.min((CELAH / 2 + sudut) / r, (b - a) / 2); return [a + geser, b - geser]; };
+  const titik = (r: number, t: number) => `${(50 + r * Math.cos(t)).toFixed(2)} ${(50 + r * Math.sin(t)).toFixed(2)}`;
+  const [la, lb] = sisi(luar), [da, db] = sisi(dalam);
+  return { d: `M${titik(luar, la)}A${luar} ${luar} 0 ${lb - la > Math.PI ? 1 : 0} 1 ${titik(luar, lb)}L${titik(dalam, db)}A${dalam} ${dalam} 0 ${db - da > Math.PI ? 1 : 0} 0 ${titik(dalam, da)}Z`, strokeWidth: sudut * 2 };
+}
 export function Komposisi({ u }: { u: Ringkas }) {
   const [pilih, setPilih] = useState<number | null>(null);
   const urut = [...u.menu].sort((a, b) => b.omzet - a.omzet), lain = urut.slice(4);
@@ -157,8 +167,11 @@ export function Komposisi({ u }: { u: Ringkas }) {
       {isi.length ? (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-5">
           <div className="relative h-[168px] w-[168px] flex-none">
-            <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden="true">{busur.map((b) => <circle key={b.nama} cx="50" cy="50" r={JARI} fill="none" stroke={warna(b.i)} strokeWidth={pilih === b.i ? 18 : 15} strokeDasharray={`${Math.max(0.6, b.bagian * KELILING - (isi.length > 1 ? CELAH : 0))} ${KELILING}`} strokeDashoffset={-b.mulai * KELILING} className="cursor-crosshair transition-[stroke-width,opacity] duration-200" opacity={pilih === null || pilih === b.i ? 1 : 0.35} onPointerEnter={() => setPilih(b.i)} onPointerDown={() => setPilih(b.i)} onPointerLeave={() => setPilih(null)} />)}</svg>
-            <p className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center text-center"><b className="text-[17px] font-semibold tracking-[-0.02em]">{rpSingkat(p?.omzet ?? u.omzet)}</b><span className="cb-muted line-clamp-2 max-w-[92px] text-[12px] leading-tight">{p ? `${persen(p.bagian)} ${p.nama}` : "omzet"}</span></p>
+            <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden="true">{busur.map((b) => {
+              const gaya = { className: "origin-center transition-[scale,opacity] duration-200", style: { scale: pilih === b.i ? 1.04 : 1 }, opacity: pilih === null || pilih === b.i ? 1 : 0.35, onPointerEnter: () => setPilih(b.i), onPointerLeave: () => setPilih(null) };
+              return isi.length === 1 ? <circle key={b.nama} cx="50" cy="50" r={JARI} fill="none" stroke={warna(b.i)} strokeWidth={TEBAL} {...gaya} /> : <path key={b.nama} {...potongan(b.mulai, b.bagian)} fill={warna(b.i)} stroke={warna(b.i)} strokeLinejoin="round" {...gaya} />;
+            })}</svg>
+            <p className="pointer-events-none absolute inset-0 grid place-content-center text-center"><b className="text-[17px] font-semibold tracking-[-0.02em]">{rpSingkat(p?.omzet ?? u.omzet)}</b><span className="cb-muted text-[12px]">{p ? persen(p.bagian) : "omzet"}</span></p>
           </div>
           <ul className="grid min-w-[200px] flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">{busur.map((b) => <li key={b.nama} className={`flex cursor-crosshair items-center gap-2.5 rounded-[10px] px-2 py-1.5 transition-colors ${pilih === b.i ? "bg-[var(--cb-well)]" : ""}`} onPointerEnter={() => setPilih(b.i)} onPointerLeave={() => setPilih(null)}><i className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: warna(b.i) }} aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{b.nama}</span><span className="cb-muted text-[12.5px] @max-[440px]:hidden">{rpSingkat(b.omzet)}</span><b className="w-9 text-right font-semibold">{persen(b.bagian)}</b></li>)}</ul>
         </div>

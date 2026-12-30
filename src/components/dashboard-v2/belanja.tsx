@@ -4,13 +4,16 @@
 
 import { useState, type FormEvent } from "react";
 import { motion } from "motion/react";
-import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, FilePen, PackagePlus, RefreshCw, Save } from "lucide-react";
+import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, Clock, FilePen, PackagePlus, RefreshCw, Save } from "lucide-react";
 import { formatQty, formatRupiah } from "@/lib/umkm-engine";
 import type { PoDraft, Workspace } from "./kedai";
 import { kedaiKini, pintu, useKirim } from "./pintu";
+import { TombolWa, pesanPesanan } from "./wa";
 import { Isian, KepalaPanel, Karakter, angka, persen, ribuan, type Panel } from "./bagian";
 import { ramah, untungTeks, waktuTeks } from "./bahasa";
 import { bahan, drafTerbuka, keAngka, keTeks, terbuka } from "./belanja-model";
+import { porsiMuat } from "./arah";
+import { JejakPromo } from "./arah-view";
 
 export { bahan, drafTerbuka, terbuka };
 export const STATUS_BELANJA: Record<PoDraft["status"], { teks: string; nada: "ok" | "awas" | "stop" | "tunggu" }> = {
@@ -37,7 +40,7 @@ export function alasan(d: PoDraft, ws: Workspace): { ok: boolean; teks: string }
 /** Draf pengganti dari rencana yang baru dihitung, supaya panel bisa langsung melanjutkan. */
 export const drafBaru = (offerId?: string) => { const w = kedaiKini(); return drafTerbuka(w).find((d) => w.plans.find((p) => p.id === d.planId)?.offerId === offerId); };
 
-export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut }: { d: PoDraft; ws: Workspace; judulId: string; onClose?: () => void; onPanel: (p: Panel) => void; onLanjut?: () => void }) {
+export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut, onSetuju }: { d: PoDraft; ws: Workspace; judulId: string; onClose?: () => void; onPanel: (p: Panel) => void; onLanjut?: () => void; onSetuju?: () => void }) {
   const [mode, setMode] = useState<"lihat" | "tolak" | "ubah">("lihat");
   const { sibuk, galat, setGalat, kirim } = useKirim();
   const [now] = useState(Date.now);
@@ -72,11 +75,14 @@ export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut }: { d: 
         <p className="cb-muted">{d.poNumber}, {formatRupiah(d.totalIdr)}</p>
         <p className="cb-muted">Stok bertambah setelah barang diterima.</p>
       </motion.div>
-      {onLanjut || onClose ? <footer className="p-6 max-sm:p-5"><button type="button" className="cb-btn cb-btn-ink h-12! w-full" onClick={onLanjut ?? onClose}>{onLanjut ? <>Belanja berikutnya<ArrowRight size={16} aria-hidden="true" /></> : "Selesai"}</button></footer> : null}
+      {plan ? <div className="mx-6 mb-5 rounded-[20px] p-5 shadow-[inset_0_0_0_1px_var(--cb-line)] max-sm:mx-5"><h3 className="mb-4 font-semibold">Promo {plan.targetQty} {plan.offerName}</h3><JejakPromo p={plan} ws={ws} /></div> : null}
+      <div className="grid gap-2 px-6 max-sm:px-5"><TombolWa pesan={pesanPesanan(ws, d)} label={`Kirim pesanan ke ${d.supplierName}`} className="h-12! w-full" /></div>
+      {onLanjut || onClose ? <footer className="p-6 max-sm:p-5"><button type="button" className="cb-btn h-12! w-full" onClick={onLanjut ?? onClose}>{onLanjut ? <>Belanja berikutnya<ArrowRight size={16} aria-hidden="true" /></> : "Selesai"}</button></footer> : null}
     </>
   );
 
   const st = STATUS_BELANJA[d.status];
+  const lewat = terbuka(d) && limit !== null && d.planTotalIdr > limit, muat = lewat ? porsiMuat(ws, d) : null, adaLain = d.items.some((i) => i.alternatives.some((a) => a.totalIdr < i.totalIdr));
   return (
     <>
       <KepalaPanel id={judulId} judul={d.items.length ? `Beli ${bahan(d)}` : bahan(d)} sub={`Untuk ${plan ? `${plan.targetQty} ` : ""}${d.offerName}, disiapkan ${waktuTeks(d.createdAt, now)}`} onClose={onClose} extra={onClose ? null : <span className={`rk-status is-${st.nada}`}>{st.teks}</span>} />
@@ -102,11 +108,22 @@ export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut }: { d: 
                 {limit !== null ? <><div className="rk-lintasan mt-4" role="img" aria-label={`Terpakai ${formatRupiah(d.planTotalIdr)} dari batas ${formatRupiah(limit)}`}><i style={{ width: `${Math.min(100, (d.planTotalIdr / limit) * 100)}%` }} /></div><p className="cb-muted mt-2 text-[13px]">{d.planTotalIdr <= limit ? `Sisa batas belanja ${formatRupiah(limit - d.planTotalIdr)}` : `Lebih ${formatRupiah(d.planTotalIdr - limit)} dari batas belanja`}</p></> : null}
               </section>
             ) : null}
+            {d.status === "PENDING" ? <p className="flex items-center gap-2 text-[14px]"><Clock size={16} className="cb-muted flex-none" aria-hidden="true" />Putuskan sebelum {waktuTeks(d.expiresAt, now)}</p> : null}
             {d.status === "REJECTED" ? <p className="cb-well rounded-[20px] p-5">Kamu menolak: {d.rejectReason}</p> : null}
             {terbuka(d) ? (
               <section className="rounded-[20px] p-5 shadow-[inset_0_0_0_1px_var(--cb-line)]">
                 <h3 className="flex items-center gap-2.5 font-semibold"><Karakter agen="OPS" ukuran={28} />Hasil cek</h3>
                 <ul className="mt-3 grid gap-2.5">{alasan(d, ws).map((a) => <li key={a.teks} className="flex gap-2">{a.ok ? <CircleCheck size={18} className="flex-none text-[var(--cb-up)]" aria-label="Sesuai" /> : <CircleAlert size={18} className="flex-none text-[var(--cb-down)]" aria-label="Perlu perhatian" />}<span>{a.teks}</span></li>)}</ul>
+              </section>
+            ) : null}
+            {muat !== null || (lewat && adaLain) ? (
+              <section>
+                <h3 className="font-semibold">Supaya masuk batas</h3>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {muat !== null ? <button type="button" className="cb-btn cb-btn-ink" disabled={sibuk} onClick={async () => { if (await kirim(() => pintu.ubahBelanja(d.id, { targetQty: muat }))) lanjut(); }}><RefreshCw size={16} aria-hidden="true" />Kurangi jadi {muat} porsi</button> : null}
+                  {adaLain ? <button type="button" className="cb-btn" onClick={() => setMode("ubah")}><FilePen size={16} aria-hidden="true" />Ganti supplier</button> : null}
+                </div>
+                <p className="cb-muted mt-2 text-[13px]">Batas belanja diatur di Menu & Supplier</p>
               </section>
             ) : null}
             {d.items.map((it) => (
@@ -133,7 +150,7 @@ export function IsiBelanja({ d, ws, judulId, onClose, onPanel, onLanjut }: { d: 
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className="cb-btn cb-btn-ghost text-[var(--cb-down)]!" onClick={() => setMode("tolak")}><Ban size={16} aria-hidden="true" />Tolak</button>
                   <button type="button" className="cb-btn ml-auto" onClick={() => setMode("ubah")}><FilePen size={16} aria-hidden="true" />Ubah</button>
-                  {d.status === "PENDING" ? <button type="button" className="cb-btn cb-btn-ink max-sm:order-first max-sm:h-12! max-sm:w-full" disabled={sibuk} onClick={() => void kirim(() => pintu.setujui(d.id))}><Check size={16} aria-hidden="true" />Setujui {formatRupiah(d.totalIdr)}</button>
+                  {d.status === "PENDING" ? <button type="button" className="cb-btn cb-btn-ink max-sm:order-first max-sm:h-12! max-sm:w-full" disabled={sibuk} onClick={() => { onSetuju?.(); void kirim(() => pintu.setujui(d.id)); }}><Check size={16} aria-hidden="true" />Setujui {formatRupiah(d.totalIdr)}</button>
                     : d.status === "STALE" ? <button type="button" className="cb-btn cb-btn-ink max-sm:order-first max-sm:h-12! max-sm:w-full" disabled={sibuk} onClick={async () => { if (await kirim(() => pintu.hitungUlang(d.id))) lanjut(); }}><RefreshCw size={16} aria-hidden="true" />Hitung ulang</button>
                     : d.unsourced.length ? <button type="button" className="cb-btn cb-btn-ink max-sm:order-first max-sm:h-12! max-sm:w-full" onClick={() => onPanel({ type: "supplier", itemId: d.unsourced[0].itemId, draftId: d.id })}><PackagePlus size={16} aria-hidden="true" />Isi supplier</button> : null}
                 </div>

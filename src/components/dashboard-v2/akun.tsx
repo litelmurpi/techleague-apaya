@@ -4,13 +4,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Plus, Store } from "lucide-react";
-import type { BusinessType, Role, Sesi } from "./kedai";
+import type { Role, Sesi } from "./kedai";
 import { pintu, useKirim } from "./pintu";
 import { Isian, KepalaPanel, PanelKanan, angka, ribuan } from "./bagian";
 import { ramah } from "./bahasa";
 
 const inisial = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase()).join("");
-const CONTOH = [{ key: "kedai-kopi-senja", nama: "Kedai Kopi Senja" }, { key: "kedai-kopi-pagi", nama: "Kedai Kopi Pagi" }, { key: "toko-ritel-karya-lokal", nama: "Toko Ritel Karya Lokal" }];
+const CONTOH = [{ key: "kedai-kopi-senja", nama: "Kedai Kopi Senja" }, { key: "kedai-kopi-pagi", nama: "Kedai Kopi Pagi" }];
 const AKUN: { role: Role; nama: string; jabatan: string }[] = [{ role: "OWNER", nama: "Pemilik", jabatan: "Melihat uang dan memutuskan" }, { role: "STAFF", nama: "Staf", jabatan: "Kasir, stok, dan tugas" }];
 
 /** Usaha yang bisa dibuka di sesi demo ini: contoh bawaan, dan satu usaha buatan sendiri. */
@@ -66,14 +66,13 @@ function FormUsaha({ onClose, toast }: { onClose: () => void; toast: (t: string)
     if (name.length < 3) return setGalat("Isi nama usahanya, minimal 3 huruf.");
     if (untung === "" || Number(untung) > 99) return setGalat("Untung minimal harus antara 0 dan 99%.");
     if (belanja !== "" && Number(belanja) < 1) return setGalat("Belanja maksimal harus lebih dari Rp0, atau kosongkan.");
-    if (await kirim(() => pintu.buatUsaha({ name, businessType: String(f.get("jenis")) as BusinessType, marginThresholdPct: Number(untung), spendingLimitIdr: belanja === "" ? null : Number(belanja) }))) { toast(`${name} siap diisi`); onClose(); }
+    if (await kirim(() => pintu.buatUsaha({ name, businessType: "FNB", marginThresholdPct: Number(untung), spendingLimitIdr: belanja === "" ? null : Number(belanja) }))) { toast(`${name} siap diisi`); onClose(); }
   };
   return (
     <form onSubmit={simpan} onChange={() => setGalat("")} noValidate className="flex min-h-0 flex-1 flex-col">
       <KepalaPanel id="usaha-panel" judul="Buat usaha sendiri" onClose={onClose} />
       <div className="cb-scroll grid flex-1 content-start gap-4 overflow-y-auto px-6 pb-6 max-sm:px-5">
         <Isian label="Nama usaha"><input name="nama" className="cb-input h-12!" maxLength={40} autoComplete="off" /></Isian>
-        <Isian label="Jenis usaha"><select name="jenis" className="cb-input h-12!"><option value="FNB">Makanan dan minuman</option><option value="BAKERY">Roti dan kue</option><option value="RETAIL">Toko</option><option value="OTHER">Lainnya</option></select></Isian>
         <Isian label="Untung minimal (%)"><input className="cb-input h-12!" inputMode="numeric" value={untung} maxLength={2} onChange={(e) => setUntung(angka(e.target.value))} /></Isian>
         <Isian label="Belanja maksimal per promo (Rp)"><input className="cb-input h-12!" inputMode="numeric" value={ribuan(belanja)} placeholder="Tanpa batas" maxLength={13} onChange={(e) => setBelanja(angka(e.target.value))} /></Isian>
       </div>

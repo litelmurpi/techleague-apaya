@@ -58,6 +58,7 @@ describe("HTTP layer", () => {
     expect((await json(await h.draftsList(req("/api/drafts", { cookie: cookieOf(await move("kedai-kopi-senja", pagi)) })))).data.items[0].id).toBe(draftId);
 
     expect((await move("toko-lain")).status).toBe(400);
+    expect((await move("toko-ritel-karya-lokal")).status).toBe(400); // only a test fixture
     expect((await move(undefined)).status).toBe(400);
     expect((await move("kedai-kopi-pagi", "")).status).toBe(401);
   });

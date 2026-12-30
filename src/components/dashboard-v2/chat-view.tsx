@@ -20,6 +20,9 @@ import { daftarPercakapan, idPercakapan } from "./percakapan";
 import { RiwayatChat } from "./riwayat-chat";
 import { AGEN, kapital, ramah, untungTeks, waktuTeks } from "./bahasa";
 
+/** Di halaman ini HQ ditulis lengkap; di navbar dan pencarian tetap singkat. */
+const namaAgen = (x: AgentKey) => (x === "HQ" ? "Headquarters" : AGEN[x].nama);
+
 /** Pesan yang sedang menunggu jawaban server. */
 type Tunggu = { route: AgentKey; teks: string; langkah: LiveRun };
 /** Jawaban yang baru datang. Sudah tersimpan di server; di sini hanya diputar pelan-pelan. */
@@ -153,10 +156,10 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); kirim(teks); }
   }
 
-  const nama = isOwner ? AGEN[agen].nama : "Asisten", wajah: AgentKey = isOwner ? agen : "OPS";
+  const nama = isOwner ? namaAgen(agen) : "Asisten", wajah: AgentKey = isOwner ? agen : "OPS";
   const composer = (
     <>
-      {gagal?.route === agen ? <div role="alert" className="mb-2 flex flex-wrap items-center gap-2"><p className="font-semibold text-[var(--cb-down)]">{gagal.pesan}</p>{gagal.tanpaAi ? <button type="button" className="cb-btn cb-btn-sm" onClick={() => { const { percakapan, isi } = gagal.tanpaAi!; setTulis((m) => ({ ...m, [gagal.route]: "" })); void kirimIsi(gagal.route, gagal.teks, isi, percakapan, false); }}>Jawab tanpa AI</button> : null}</div> : null}
+      {gagal?.route === agen ? <div role="alert" className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[16px] bg-[var(--cb-warn-soft)] px-4 py-3"><p className="flex min-w-0 flex-1 basis-[220px] items-center gap-2 font-semibold"><CircleAlert size={18} className="flex-none text-[var(--cb-warn)]" aria-hidden="true" />{gagal.pesan}</p>{gagal.tanpaAi ? <button type="button" className="cb-btn cb-btn-sm" onClick={() => { const { percakapan, isi } = gagal.tanpaAi!; setTulis((m) => ({ ...m, [gagal.route]: "" })); void kirimIsi(gagal.route, gagal.teks, isi, percakapan, false); }}>Jawab tanpa AI</button> : null}</div> : null}
       {mati ? <p className="rk-poin mb-2"><CircleAlert size={16} aria-hidden="true" />Asisten sedang tidak aktif. Stok dan tugas tetap bisa dibuka dari menunya.</p> : null}
       <form className="rk-tulis" onSubmit={(e: FormEvent) => { e.preventDefault(); kirim(teks); }}>
         <textarea ref={input} rows={1} maxLength={500} disabled={mati} value={teks} aria-label={`Pesan untuk ${nama}`} placeholder={!isOwner ? "Tanya stok, promo, atau tugas" : agen === "HQ" ? "Mau bikin promo apa?" : `Tanya soal ${AGEN[agen].bidang.toLowerCase()}`} onChange={(e) => setTulis((m) => ({ ...m, [agen]: e.target.value }))} onKeyDown={tombol} />
@@ -185,7 +188,7 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
             {AGEN_CHAT.map((a) => { const terakhir = threadMessages(ws, a).at(-1), perlu = threadNeedsAction(ws, a), kerja = tunggu?.route === a; return (
               <li key={a} className="min-w-0 max-lg:flex-none"><button type="button" className="rk-baris max-lg:rounded-full! max-lg:py-1.5! max-lg:pl-1.5! max-lg:pr-4! max-lg:gap-2!" aria-current={a === agen ? "true" : undefined} onClick={() => { setAgen(a); setNow(Date.now()); }}>
                 <Karakter agen={a} ukuran={34} kerja={kerja} />
-                <span className="min-w-0 flex-1"><b className="block font-semibold">{AGEN[a].nama}</b><span className="cb-muted block truncate text-[12.5px] max-lg:hidden">{kerja ? "Sedang bekerja" : terakhir ? ramah(terakhir.text) : AGEN[a].bidang}</span></span>
+                <span className="min-w-0 flex-1"><b className="block font-semibold">{namaAgen(a)}</b><span className="cb-muted block truncate text-[12.5px] max-lg:hidden">{kerja ? "Sedang bekerja" : terakhir ? ramah(terakhir.text) : AGEN[a].bidang}</span></span>
                 {perlu ? <span className="h-2.5 w-2.5 flex-none rounded-full bg-[#d9540e]" role="img" aria-label="Menunggu keputusanmu" /> : null}
               </button></li>
             ); })}

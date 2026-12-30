@@ -35,7 +35,7 @@ export function cukupUntuk(item: Bahan, ws: Workspace): { porsi: number; menu: s
 }
 
 export function DataView({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
-  const [bagian, setBagian] = useState<Bagian>("menu");
+  const [bagian, setBagian] = useState<Bagian>(() => (!ws.items.length ? "bahan" : ws.offers.length && !ws.quotes.length ? "supplier" : "menu"));
   const [cari, setCari] = useState("");
   const [form, setForm] = useState<(Form & { kunci: number }) | null>(null);
   const [isi, setIsi] = useState(form);

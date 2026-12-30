@@ -1,6 +1,7 @@
 "use client";
 // Persetujuan: antrean belanja di kiri, rincian dan keputusan di kanan. Di layar kecil rincian dibuka sebagai panel.
 
+import { TombolWa, pesanPesanan } from "./wa";
 import { useState } from "react";
 import { Calculator, CircleCheck, Megaphone, PackageCheck, ReceiptText, Truck } from "lucide-react";
 import { formatRupiah } from "@/lib/umkm-engine";
@@ -11,6 +12,11 @@ import { IsiBelanja, STATUS_BELANJA, bahan, drafBaru, drafTerbuka, terbuka } fro
 import { waktuTeks } from "./bahasa";
 
 const DATANG: Record<PurchaseOrder["datang"], string> = { LENGKAP: "Sudah datang", SEBAGIAN: "Datang sebagian", BELUM: "Menunggu barang" };
+
+function PesanSupplier({ ws, po }: { ws: Workspace; po: PurchaseOrder }) {
+  const d = ws.drafts.find((x) => x.id === po.draftId);
+  return d ? <TombolWa pesan={pesanPesanan(ws, { ...d, poNumber: po.poNumber })} label="Kirim pesanan" className="max-sm:w-full" /> : null;
+}
 
 export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: string) => void; ws: Workspace; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void }) {
   const [tab, setTab] = useState<"tunggu" | "selesai">("tunggu");
@@ -48,7 +54,7 @@ export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: strin
 
       {d ? (
         <Kotak i={1} label="Rincian belanja" className="flex min-h-[560px] flex-col max-lg:hidden">
-          <IsiBelanja key={d.id + d.status} d={d} ws={ws} judulId="persetujuan-judul" onPanel={teruskan} onLanjut={berikut ? () => { setTab("tunggu"); setPilih(berikut.id); } : undefined} />
+          <IsiBelanja key={d.id + d.status} d={d} ws={ws} judulId="persetujuan-judul" onPanel={teruskan} onSetuju={() => setPilih(d.id)} onLanjut={berikut ? () => { setTab("tunggu"); setPilih(berikut.id); } : undefined} />
         </Kotak>
       ) : null}
 
@@ -56,7 +62,7 @@ export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: strin
         <Kotak i={2} label="Belanja tercatat" className="p-5 lg:col-span-2">
           <h2 className="text-[16px] font-semibold">Belanja tercatat</h2>
           <ul className="mt-2 divide-y divide-[var(--cb-line)]">
-            {[...ws.purchaseOrders].reverse().map((po) => <li key={po.id} className="flex flex-wrap items-center gap-3 py-3"><Bola icon={po.datang === "LENGKAP" ? PackageCheck : Truck} warna={po.datang === "LENGKAP" ? "untung" : "mati"} /><span className="min-w-0 flex-1"><b className="block font-semibold">{po.supplierName}</b><span className="cb-muted block text-[12.5px]">{po.poNumber}, dipesan {waktuTeks(po.createdAt, now)}</span></span><b className="font-semibold">{formatRupiah(po.totalIdr)}</b><span className={`rk-status ${po.datang === "LENGKAP" ? "" : "is-tunggu"}`}>{DATANG[po.datang]}</span></li>)}
+            {[...ws.purchaseOrders].reverse().map((po) => <li key={po.id} className="flex flex-wrap items-center gap-3 py-3"><Bola icon={po.datang === "LENGKAP" ? PackageCheck : Truck} warna={po.datang === "LENGKAP" ? "untung" : "mati"} /><span className="min-w-0 flex-1"><b className="block font-semibold">{po.supplierName}</b><span className="cb-muted block text-[12.5px]">{po.poNumber}, dipesan {waktuTeks(po.createdAt, now)}</span></span><b className="font-semibold">{formatRupiah(po.totalIdr)}</b><span className={`rk-status ${po.datang === "LENGKAP" ? "" : "is-tunggu"}`}>{DATANG[po.datang]}</span>{po.datang === "LENGKAP" ? null : <PesanSupplier ws={ws} po={po} />}</li>)}
           </ul>
         </Kotak>
       ) : null}
