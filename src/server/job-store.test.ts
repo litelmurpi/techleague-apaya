@@ -31,6 +31,13 @@ const finding = { artifactKey: "finding", artifactType: "ops_finding", content: 
 const claimed = async () => (await store().claimJob()) as ClaimedJob;
 
 describe("durable job queue", () => {
+  it("leaves stock jobs available when only the report worker polls", async () => {
+    const stock = await store().enqueueJob(input("stock"));
+    const reportsOnly = createJobStore(db, () => now, LEASE, ["DAILY_REPORT", "MONTHLY_REPORT"]);
+    expect(await reportsOnly.claimJob()).toBeNull();
+    expect(await claimed()).toMatchObject({ jobId: stock.job.jobId, attempt: 1 });
+  });
+
   it("keeps one job per outlet and key, even after it finished", async () => {
     const first = await store().enqueueJob(input("a"));
     expect(first).toMatchObject({ created: true, job: { state: "QUEUED", attempt: 0, maxAttempts: 4, resultRefs: [], errorCode: null } });

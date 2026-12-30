@@ -1,18 +1,18 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { catalogOffers, inventoryItems, inventorySnapshots, jobs, reports, workspaces, supplierQuotes } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { closedPeriod, createJobRunner } from "@/lib/ai/jobs";
+import { closedPeriod } from "@/lib/ai/jobs";
 import { getSalesAnalytics } from "./analytics";
 import { listAudit } from "./approvals";
+import { getPolicy, updatePolicy } from "./business-data";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { ApiError } from "./errors";
 import { createHandlers } from "./handlers";
-import { createJobStore } from "./job-store";
-import { loadOutletData } from "./outlet-data";
 import { createSale, voidSale } from "./pos";
 import { closedPeriodOn, listAutomations, listReports, nextSlot, runSchedules, triggerAutomation, updateAutomation } from "./reports";
 import { adjustStock } from "./stock";
@@ -31,7 +31,8 @@ const NOW = new Date("2026-12-24T03:00:00.000Z"); // 24 Dec 10.00 WIB
 const wib = (date: string, time = "07:00") => new Date(`${date}T${time}:00+07:00`);
 let key = 0;
 
-async function scenario() {
+async function scenario(database = db) {
+  const db = database;
   const owner = (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor;
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
   await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, owner.workspaceId)); // these tests run for days
@@ -208,48 +209,220 @@ describe("run now", () => {
   });
 });
 
-it("shows the summary of the AI job runner beside the figures it was written for, also after a correction", async () => {
-  const s = await scenario();
+it("summarizes the exact POS revision through cron without a dashboard or duplicate calls", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  const s = await scenario(database);
   const saleId = await s.sell(NOW);
   const at = wib("2026-12-25", "08:00");
-  await s.run(at);
-  const { outletName, ...data } = await loadOutletData(db, s.owner.outletId);
-  const rows = data.offers.map((o) => ({ date: "2026-12-24", offerId: o.id, qtySold: 1, revenueIdr: 1, cogsIdr: 1, source: "synthetic" as const }));
-  let summary = "Penjualan stabil.";
-  const runner = createJobRunner({
-    store: createJobStore(db, () => at.getTime()),
-    clock: () => at.getTime(),
-    resolve: (role) => ({
-      role, provider: "mock", modelId: "mock", quotaDomain: "mock",
-      model: new MockLanguageModelV4({
-        doGenerate: async () => ({
-          content: [{ type: "text", text: summary }], finishReason: { unified: "stop", raw: "stop" }, warnings: [],
+  vi.setSystemTime(at);
+  const inputs: unknown[] = [];
+  const pending: (() => Promise<unknown>)[] = [];
+  const h = createHandlers(async () => database, task => { pending.push(task); }, role => ({
+    role, provider: "mock", modelId: "mock", quotaDomain: "mock",
+    model: new MockLanguageModelV4({
+      doGenerate: async ({ prompt }) => {
+        expect(role).toBe("FINANCE");
+        const message = prompt.find(m => m.role === "user");
+        const text = message?.content.find(part => part.type === "text");
+        if (text?.type !== "text") throw new Error("Missing report facts");
+        inputs.push(JSON.parse(text.text.slice(text.text.indexOf("{"))));
+        return {
+          content: [{ type: "text", text: "Ringkasan " + inputs.length }],
+          finishReason: { unified: "stop", raw: "stop" }, warnings: [],
           usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
-        }),
-      }),
+        };
+      },
     }),
-    loadScope: (workspaceId) =>
-      workspaceId === s.owner.workspaceId
-        ? { policyVersion: "policy-v1", fixture: { synthetic: true, workspace: { ...data, id: workspaceId, name: outletName, outletName }, history: { workspaceId, rows } } }
-        : null,
-  });
-  const work = async () => {
-    for (let i = 0; i < 100 && (await runner.runOnce()).state !== "IDLE"; i++);
+  }));
+  const cron = async () => {
+    const response = await h.cronDispatch(new Request("http://localhost:3000/api/cron/dispatch", {
+      headers: { authorization: "Bearer rahasia-uji" },
+    }));
+    expect(response.status).toBe(200);
+    await pending.shift()!();
   };
-  await work();
-  const [job] = await s.reportJobs();
-  expect([job.state, job.errorCode]).toEqual(["COMPLETED", null]);
-  expect((await listReports(db, s.owner))[0].aiSummary).toBe("Penjualan stabil.");
-
+  await s.run(at);
+  const policy = await getPolicy(database, s.owner);
+  await updatePolicy(database, s.owner, { version: policy.version, marginMinPct: policy.marginMinPct + 1 }, at);
+  await cron();
+  const first = (await s.rows()).find(row => row.periodStart === "2026-12-24")!;
+  expect(inputs).toContainEqual(expect.objectContaining({ revision: 1, ...first.metricsJson as object }));
   await s.undo(saleId, at);
-  expect((await listReports(db, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: null });
-  summary = "Satu transaksi dibatalkan.";
-  await work();
+  await cron();
+  const second = (await s.rows()).find(row => row.revision === 2)!;
+  expect(inputs).toContainEqual(expect.objectContaining({ revision: 2, ...second.metricsJson as object }));
+  const before = first.metricsJson as { units: number; revenueIdr: number };
+  const after = second.metricsJson as typeof before;
+  expect(after.units).toBe(before.units - 1);
+  expect(after.revenueIdr).toBeLessThan(before.revenueIdr);
   const done = await s.reportJobs();
-  expect(done.map((j) => j.state)).toEqual(["COMPLETED", "COMPLETED"]);
-  expect(new Set(done.map((j) => JSON.stringify(j.resultRefs))).size).toBe(2);
-  expect((await listReports(db, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: summary });
+  expect(done.filter(j => j.state === "COMPLETED")).toHaveLength(done.length);
+  expect(new Set(done.map(j => JSON.stringify(j.resultRefs))).size).toBe(done.length);
+  const count = inputs.length;
+  expect(count).toBe(done.length);
+  await cron();
+  expect(inputs).toHaveLength(count);
+  expect(await s.reportJobs()).toEqual(done);
+  expect((await listReports(database, s.owner))[0]).toMatchObject({ revision: 2, aiSummary: "Ringkasan " + count });
 });
+
+it("leaves reports queued without Finance, drains across outlets past a retry and resumes after the time limit", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "performance"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let index = 0; index < 6; index++) await scenario(database);
+  const reportsInQueue = async () => (await database.select().from(jobs)).filter(job => job.jobType === "DAILY_REPORT");
+  const pending: (() => Promise<unknown>)[] = [];
+  const schedule = (task: () => Promise<unknown>) => { pending.push(task); };
+  const cron = (h: ReturnType<typeof createHandlers>) => h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+    headers: { authorization: "Bearer rahasia-uji" },
+  }));
+
+  const unconfigured = vi.fn(() => { throw new Error("No Finance model configured"); });
+  expect((await cron(createHandlers(async () => database, schedule, unconfigured))).status).toBe(200);
+  expect(unconfigured).toHaveBeenCalledWith("FINANCE", "primary");
+  expect(pending).toHaveLength(0);
+  const queued = await reportsInQueue();
+  expect(queued).toHaveLength(6);
+  expect(queued.every(job => job.state === "QUEUED" && job.attempt === 0)).toBe(true);
+
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+      if (calls === 1) vi.advanceTimersByTime(40_001);
+      if (calls === 2) throw new APICallError({ message: "Unavailable", url: "https://example.invalid", requestBodyValues: {}, statusCode: 503, isRetryable: true });
+      return {
+        content: [{ type: "text", text: "Ringkasan" }], finishReason: { unified: "stop", raw: undefined }, warnings: [],
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      };
+    },
+  });
+  const h = createHandlers(async () => database, schedule, (role, selection) => {
+    if (selection === "fallback") throw new Error("No fallback");
+    return { role, provider: "mock", modelId: "mock", quotaDomain: "mock", model };
+  });
+  const tick = async () => {
+    expect((await cron(h)).status).toBe(200);
+    await pending.shift()!();
+  };
+  await tick();
+  expect(calls).toBe(1);
+  expect((await reportsInQueue()).filter(job => job.state === "QUEUED")).toHaveLength(5);
+
+  await tick();
+  const next = await reportsInQueue();
+  expect(next.filter(job => job.state === "COMPLETED")).toHaveLength(5);
+  expect(next.filter(job => job.state === "RETRY_DELAYED")).toHaveLength(1);
+
+  vi.advanceTimersByTime(30_001);
+  await tick();
+  expect((await reportsInQueue()).every(job => job.state === "COMPLETED")).toBe(true);
+  expect(calls).toBe(7);
+}, 30_000);
+
+it("overlapping crons do not spend attempts on reports while Finance is busy", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let i = 0; i < 3; i++) await scenario(database);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const generate = vi.fn(async () => {
+    started.resolve();
+    await release.promise;
+    return {
+      content: [{ type: "text" as const, text: "Ringkasan" }],
+      finishReason: { unified: "stop" as const, raw: undefined }, warnings: [],
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+    };
+  });
+  const model = new MockLanguageModelV4({ doGenerate: generate });
+  const pending: (() => Promise<unknown>)[] = [];
+  const h = createHandlers(async () => database, task => { pending.push(task); }, role => ({
+    role, provider: "mock", modelId: "mock", quotaDomain: "mock", model,
+  }));
+  const cron = () => h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+    headers: { authorization: "Bearer rahasia-uji" },
+  }));
+  const queue = () => database.select().from(jobs).where(eq(jobs.jobType, "DAILY_REPORT"));
+  expect((await Promise.all([cron(), cron()])).map(r => r.status)).toEqual([200, 200]);
+  expect(pending).toHaveLength(2);
+  const first = pending[0]();
+  try {
+    await started.promise;
+    await pending[1]();
+    const during = await queue();
+    expect(during.filter(j => j.state === "RUNNING" && j.attempt === 1)).toHaveLength(1);
+    expect(during.filter(j => j.state === "QUEUED" && j.attempt === 0)).toHaveLength(2);
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    release.resolve();
+    await first;
+  }
+  const done = await queue();
+  expect(done).toHaveLength(3);
+  expect(done.every(j => j.state === "COMPLETED" && j.attempt === 1)).toBe(true);
+  expect(generate).toHaveBeenCalledTimes(3);
+}, 30_000);
+
+it("waits for a short Finance cooldown and leaves other jobs unclaimed during a long one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: wib("2026-12-25", "08:00") });
+  vi.stubEnv("CRON_SECRET", "rahasia-uji");
+  const database = await createPgliteDb();
+  for (let index = 0; index < 5; index++) await scenario(database);
+
+  let calls = 0;
+  let shortCooldownUntil = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+      if (calls <= 2) {
+        if (calls === 2) {
+          shortCooldownUntil = Date.now() + 1_000;
+          setTimeout(() => vi.setSystemTime(shortCooldownUntil), 100);
+        }
+        throw new APICallError({
+          message: "Rate limited", url: "https://example.invalid", requestBodyValues: {}, statusCode: 429,
+          responseHeaders: { "retry-after": calls === 1 ? "90" : "1" },
+        });
+      }
+      expect(Date.now()).toBeGreaterThanOrEqual(shortCooldownUntil);
+      return {
+        content: [{ type: "text", text: "Ringkasan" }], finishReason: { unified: "stop", raw: undefined }, warnings: [],
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      };
+    },
+  });
+  const pending: (() => Promise<unknown>)[] = [];
+  const h = createHandlers(async () => database, task => { pending.push(task); }, (role, selection) => {
+    if (selection === "fallback") throw new Error("No fallback");
+    return { role, provider: "mock", modelId: "mock", quotaDomain: "mock", model };
+  });
+  const tick = async () => {
+    const response = await h.cronDispatch(new Request("http://localhost/api/cron/dispatch", {
+      headers: { authorization: "Bearer rahasia-uji" },
+    }));
+    expect(response.status).toBe(200);
+    await pending.shift()!();
+    return (await database.select().from(jobs)).filter(job => job.jobType === "DAILY_REPORT");
+  };
+  const during = await tick();
+  expect(calls).toBe(1);
+  expect(during.filter(job => job.state === "QUEUED" && job.attempt === 0)).toHaveLength(4);
+  expect(during.filter(job => job.state === "RETRY_DELAYED" && job.attempt === 1)).toHaveLength(1);
+  expect(await tick()).toEqual(during);
+  expect(calls).toBe(1);
+
+  vi.setSystemTime(Date.now() + 90_001);
+  const completed = await tick();
+  expect(completed).toHaveLength(5);
+  expect(completed.every(job => job.state === "COMPLETED")).toBe(true);
+  expect(completed.map(job => job.attempt).sort()).toEqual([1, 1, 1, 2, 2]);
+  expect(calls).toBe(7);
+}, 30_000);
 
 it("AT-20: the scheduler writes the report while nobody has the page open, and reading writes nothing", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });

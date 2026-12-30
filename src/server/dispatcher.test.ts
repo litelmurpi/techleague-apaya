@@ -1,15 +1,14 @@
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { businessEvents, catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs, outlets, stockEpisodes, stockMovements, supplierQuotes } from "@/db/schema";
+import { businessEvents, catalogOffers, inventoryItems, inventorySnapshots, jobArtifacts, jobs, outlets, stockEpisodes, stockMovements, supplierQuotes, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { createJobRunner } from "@/lib/ai/jobs";
 import { updatePolicy } from "./business-data";
 import { createDemoSession, resetDemo, switchDemoRole } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { createHandlers } from "./handlers";
-import { createJobStore } from "./job-store";
-import { loadOutletData } from "./outlet-data";
+import { createStockWorker } from "./stock-worker";
 import { createSale, voidSale } from "./pos";
 import { sessionCookieHeader, signSession } from "./session";
 import { adjustStock, receiveStock } from "./stock";
@@ -28,28 +27,40 @@ const NOW = new Date("2026-12-24T03:00:00.000Z"); // 10.00 WIB
 let key = 0;
 
 /** Oat milk: 857.1 ml a day on record, one day of lead time. Low from two days left, so from about 1,714 ml. */
-async function scenario() {
-  const owner = (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor;
-  const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
-  const items = await db.select().from(inventoryItems).where(eq(inventoryItems.outletId, owner.outletId));
+async function scenario(database = db) {
+  const owner = (await createDemoSession(database, "kedai-kopi-senja", NOW)).actor;
+  const staff = (await switchDemoRole(database, owner, "STAFF")).actor;
+  const items = await database.select().from(inventoryItems).where(eq(inventoryItems.outletId, owner.outletId));
   const idOf = (name: string) => items.find((i) => i.name === name)!.id;
   const oat = idOf("Susu Oat");
   const line = async (itemId: string, counted: number, unit = "ml") => {
-    const [stock] = await db.select().from(inventorySnapshots).where(eq(inventorySnapshots.inventoryItemId, itemId));
+    const [stock] = await database.select().from(inventorySnapshots).where(eq(inventorySnapshots.inventoryItemId, itemId));
     return { itemId, counted, unit, version: stock.version };
   };
   const count = async (itemId: string, counted: number, unit?: string) =>
-    adjustStock(db, owner, { items: [await line(itemId, counted, unit)], reason: "Hitung fisik", idempotencyKey: `k${++key}` }, NOW);
+    adjustStock(database, owner, { items: [await line(itemId, counted, unit)], reason: "Hitung fisik", idempotencyKey: `k${++key}` }, NOW);
   const receive = (itemId: string, qty: number) =>
-    receiveStock(db, staff, { items: [{ itemId, qty, unit: "ml" }], reason: "Kiriman", idempotencyKey: `k${++key}` }, NOW);
-  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
-  const sell = (qty = 1) => createSale(db, staff, { cart: [{ offerId: paket.id, qty }], idempotencyKey: `k${++key}` }, NOW);
-  const dispatch = () => dispatchEvents(db, { outletId: owner.outletId, now: NOW });
+    receiveStock(database, staff, { items: [{ itemId, qty, unit: "ml" }], reason: "Kiriman", idempotencyKey: `k${++key}` }, NOW);
+  const [paket] = await database.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
+  const sell = (qty = 1) => createSale(database, staff, { cart: [{ offerId: paket.id, qty }], idempotencyKey: `k${++key}` }, NOW);
+  const dispatch = () => dispatchEvents(database, { outletId: owner.outletId, now: NOW });
   const jobsOf = async (itemId: string) =>
-    (await db.select().from(jobs).where(eq(jobs.outletId, owner.outletId))).filter((j) => (j.payloadJson as { itemId: string }).itemId === itemId);
-  const episodesOf = (itemId: string) => db.select().from(stockEpisodes).where(eq(stockEpisodes.inventoryItemId, itemId)).orderBy(stockEpisodes.openedAt);
-  const pending = () => db.$count(businessEvents, and(eq(businessEvents.outletId, owner.outletId), isNull(businessEvents.dispatchedAt)));
+    (await database.select().from(jobs).where(eq(jobs.outletId, owner.outletId))).filter((j) => (j.payloadJson as { itemId: string }).itemId === itemId);
+  const episodesOf = (itemId: string) => database.select().from(stockEpisodes).where(eq(stockEpisodes.inventoryItemId, itemId)).orderBy(stockEpisodes.openedAt);
+  const pending = () => database.$count(businessEvents, and(eq(businessEvents.outletId, owner.outletId), isNull(businessEvents.dispatchedAt)));
   return { owner, staff, idOf, oat, line, count, receive, sell, dispatch, jobsOf, episodesOf, pending };
+}
+
+function mockOps() {
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: "text", text: "Stok perlu diperiksa" }],
+      finishReason: { unified: "stop", raw: "stop" }, warnings: [],
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+    }),
+  });
+  const resolve = vi.fn((role: import("@/lib/ai/models").AgentRole) => ({ role, provider: "mock", modelId: "mock", quotaDomain: "mock", model }));
+  return { model, resolve };
 }
 
 describe("event dispatcher", () => {
@@ -226,20 +237,57 @@ describe("event dispatcher", () => {
     expect([await s.jobsOf(s.oat), await s.episodesOf(s.oat)]).toEqual([[], []]);
   });
 
+  const stockWorker = () => createStockWorker(db, () => {
+    throw new Error("no model configured");
+  }, () => NOW.getTime());
+
+  it.each(["recovered", "policy", "expired", "foreign workspace"] as const)("rechecks %s after dispatch", async change => {
+    const s = await scenario();
+    await db.update(jobs).set({ state: "CANCELLED" });
+    await s.count(s.oat, 1_500);
+    await s.dispatch();
+    const [job] = await s.jobsOf(s.oat);
+    await db.update(jobs).set({ state: "CANCELLED" }).where(eq(jobs.outletId, s.owner.outletId));
+    await db.update(jobs).set({ state: "QUEUED" }).where(eq(jobs.id, job.id));
+    if (change === "recovered") await s.count(s.oat, 8_000);
+    if (change === "policy") await updatePolicy(db, s.owner, { version: 1, marginMinPct: 40 }, NOW);
+    if (change === "expired") await db.update(workspaces).set({ expiresAt: NOW }).where(eq(workspaces.id, s.owner.workspaceId));
+    if (change === "foreign workspace") {
+      const other = await scenario();
+      await db.update(jobs).set({ workspaceId: other.owner.workspaceId }).where(eq(jobs.id, job.id));
+    }
+    const result = await stockWorker().runOnce();
+    expect(result).toMatchObject(change === "recovered" ? { state: "COMPLETED" } : {
+      state: "BLOCKED", reason: change === "policy" ? "POLICY_CHANGED" : "FORBIDDEN_SCOPE",
+    });
+    expect(await db.$count(jobArtifacts, eq(jobArtifacts.jobId, job.id))).toBe(0);
+    if (change === "recovered") await s.dispatch();
+  });
+
+  it("passes the latest quantity to mock Ops, scoped to the claimed outlet", async () => {
+    const s = await scenario();
+    await db.update(jobs).set({ state: "CANCELLED" });
+    await s.count(s.oat, 1_500);
+    await s.dispatch();
+    await s.count(s.oat, 1_000);
+    await s.dispatch();
+    const { model, resolve } = mockOps();
+    const worker = createStockWorker(db, resolve, () => NOW.getTime());
+    await worker.runOnce();
+    await worker.runOnce();
+    expect(resolve).toHaveBeenCalledWith("OPS", "primary");
+    const [job] = await s.jobsOf(s.oat);
+    const [finding] = await db.select().from(jobArtifacts).where(eq(jobArtifacts.jobId, job.id));
+    expect(finding.contentJson).toMatchObject({ facts: { available: 1_000, shortage: 6_714 }, aiSummary: "Stok perlu diperiksa" });
+    expect(model.doGenerateCalls.some(call => JSON.stringify(call.prompt).includes("6714"))).toBe(true);
+  });
+
   it("the AI job runner works on a dispatched job and leaves one finding for the owner", async () => {
     const s = await scenario();
     await db.update(jobs).set({ state: "CANCELLED" }); // only this outlet's jobs are due
     await s.count(s.oat, 1_500);
     await s.dispatch();
-    const { outletName, ...data } = await loadOutletData(db, s.owner.outletId);
-    const runner = createJobRunner({
-      store: createJobStore(db, () => NOW.getTime()),
-      clock: () => NOW.getTime(),
-      resolve: () => {
-        throw new Error("no model configured");
-      },
-      loadScope: () => ({ policyVersion: "policy-v1", fixture: { synthetic: true, workspace: { ...data, id: s.owner.workspaceId, name: outletName, outletName } } }),
-    });
+    const runner = stockWorker();
     await runner.runOnce();
     await runner.runOnce();
     expect(await runner.runOnce()).toEqual({ state: "IDLE" });
@@ -257,6 +305,39 @@ describe("event dispatcher", () => {
 
 describe("dispatch over HTTP", () => {
   const cron = (authorization?: string) => new Request("http://localhost/api/cron/dispatch", { headers: authorization ? { authorization } : {} });
+
+  it("AT-19: two authenticated cron calls leave one oat finding without a dashboard", async () => {
+    const database = await createPgliteDb();
+    const s = await scenario(database);
+    await s.count(s.oat, 1_500);
+    const { model, resolve } = mockOps();
+    const later: (() => Promise<unknown>)[] = [];
+    vi.stubEnv("CRON_SECRET", "rahasia-uji");
+    vi.stubEnv("AI_REPORT_WORKER_ENABLED", "false");
+    const h = createHandlers(async () => database, task => later.push(task), undefined, resolve);
+    expect((await h.cronDispatch(cron("Bearer salah"))).status).toBe(401);
+    expect(later).toHaveLength(0);
+    for (const expectedJobs of [1, 0]) {
+      const response = await h.cronDispatch(cron("Bearer rahasia-uji"));
+      expect(response.status).toBe(200);
+      expect((await response.json()).data.jobsCreated).toBe(expectedJobs);
+      expect(later).toHaveLength(1);
+      await later.shift()!();
+      const stockJobs = await database.select().from(jobs).where(eq(jobs.jobType, "STOCK_CRITICAL"));
+      expect(stockJobs).toHaveLength(1);
+      const [job] = stockJobs;
+      expect(job).toMatchObject({ state: "WAITING_OWNER", attempt: 1, payloadJson: { itemId: s.oat } });
+      expect(model.doGenerateCalls).toHaveLength(1);
+      const findings = await database.select().from(jobArtifacts).where(eq(jobArtifacts.artifactType, "ops_finding"));
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        jobId: job.id, contentJson: {
+          facts: { itemId: s.oat, available: 1_500, requiredQty: 7_714, shortage: 6_214, poApproved: false },
+          aiSummary: "Stok perlu diperiksa",
+        },
+      });
+    }
+  });
 
   it("runs after a stock write has been answered", async () => {
     const s = await scenario();

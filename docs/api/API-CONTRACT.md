@@ -228,6 +228,7 @@ Agreed with Azfa (25 Dec): `requiredQty` is the target stock, the average daily 
 
 Needs agreement:
 - **Ilyas:** nothing runs the jobs yet. `createJobRunner` works on this store in `dispatcher.test.ts`, but its `loadScope` is synchronous and outlet data comes from the database, so it has to accept a promise. `policyVersion` is `policyVersionRef(outlet.policyVersion)`.
+- **Ilyas, worker follow-up on draft PR #30:** `AI_STOCK_WORKER_ENABLED=true` drains eligible `STOCK_CRITICAL` jobs after an authenticated cron response. The worker reads committed data and policy for the claimed outlet before Ops runs. Both workers stop claiming when no job is due or the invocation reaches its 40-second claim cutoff, leaving time to finish the active job. A delayed retry leaves other eligible jobs runnable. Outstanding jobs remain in the durable queue for the next authenticated scheduler call.
 - **Deployment:** a scheduler has to call the route; §2.11 adds one for Vercel.
 
 Report schedules and the Otomasi page are in §2.11, staff tasks in §2.12, the Inbox in §2.13.
@@ -267,6 +268,8 @@ Status: **In review** on branch `feat/report-schedules` (stacked on `feat/evalua
 | `GET /api/reports?limit=` | Latest revision per period, newest first, at most 60 |
 
 For Ilyas: every revision queues its own job with `{periodStart, periodEndExclusive, revision}` and `allowedActions: ["persist_report"]`. In `src/lib/ai/jobs.ts` the `artifactKey` of a report now ends in `:r<revision>` from revision 2 on, so a corrected report gets its own artifact and `aiSummary`, and a retry of the same revision still gives the same one. Without `revision` the key is what it was. Please review this change.
+
+**Ilyas, worker follow-up on draft PR #30:** `AI_REPORT_WORKER_ENABLED=true` drains due daily or monthly report jobs under the same cutoff. If the Finance model cannot be resolved, the jobs stay queued without consuming attempts. Finance reads the stored figures of the exact outlet, period and revision independently of changes to purchasing policy. Transient report reads use normal job backoff. After a 429, Finance pauses claims while all configured model domains are cooling down. It waits within the 40-second claim window or leaves remaining jobs untouched until a later scheduler call. This cooldown is local to the server process. Overlapping cron callbacks in the same server handler share one Finance slot. A busy callback skips the report claim before incrementing attempts. The active worker continues draining within its time limit. Ops runs independently. A 503 only delays the affected job. Both flags default off. The cron response reports the queue snapshot before the workers run. The daily deployment schedule is unchanged.
 
 **Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
 
