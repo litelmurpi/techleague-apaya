@@ -8,6 +8,7 @@ import openapi from "../../docs/api/openapi.json";
 import type { ChatEvent } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import type { ModelResolver } from "@/lib/ai/read-only";
+import { formatRupiah } from "@/lib/umkm-engine";
 import type { ChatMessage } from "@/lib/workspace-model";
 import { createAiChat } from "./ai-chat";
 import { getSalesAnalytics } from "./analytics";
@@ -159,7 +160,7 @@ describe("POST /api/chat on the session and data of the server", () => {
     const choice = { clientMessageId: "choice", conversationId: asked.conversationId, action: { type: "SELECT_PRICE", planId, version, priceIdr: 22_000 } };
     Object.assign(models.calls, promo(offer, 22_000));
     const done = await send(models.resolve, owner, choice);
-    expect(asked.text).toContain("Margin 30,56% di bawah batas 35,00%");
+    expect(asked.text).toContain("Margin 30,56% di bawah batas 35%");
     expect(done.text).toContain("Margin 43,18% memenuhi batas 35%");
     expect(done).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("1 draf PO senilai Rp240.000") });
     const [draft, ...more] = await listDrafts(db, owner.actor);
@@ -225,7 +226,8 @@ describe("POST /api/chat on the session and data of the server", () => {
     expect(actual.units).toBeGreaterThan(0);
     const week = await ask();
     expect(week.status).toBe("COMPLETED");
-    expect(week.text).toContain(`${start} sampai ${yesterday}, terjual ${actual.units} porsi`);
+    expect(week.text).toContain(`terjual ${actual.units} porsi dengan omzet ${formatRupiah(actual.revenueIdr)} dan laba kotor ${formatRupiah(actual.grossProfitIdr)}.`);
+    expect(week.text).toMatch(/^Pada \d{1,2} \p{L}+( \d{4})? sampai \d{1,2} \p{L}+( \d{4})?, terjual/u);
     expect(week.cards[0].typedPayload).toMatchObject({ status: "ok", data: { units: actual.units, revenueIdr: actual.revenueIdr, cogsIdr: actual.cogsIdr, grossProfitIdr: actual.grossProfitIdr } });
     calls.FINANCE = ["get_sales_summary", { start, endExclusive: addDays(yesterday, 2) }];
     expect(await ask()).toMatchObject({ status: "AWAITING_INPUT", text: "Catatan penjualan untuk periode itu belum lengkap." });

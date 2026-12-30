@@ -233,8 +233,21 @@ type RawResult = {
   results?: { tool: string; result: unknown }[]; replies?: { agent: string; results?: { tool: string; result: unknown }[] }[];
 };
 
-/** Adapts runtime results (which run to completion) into typed cards and a deterministic reply. */
-function toolAnswer(tool: string, status: string | undefined, data: unknown, role: Role) {
+const dayFormat = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
+const dayYearFormat = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** "21 Des sampai 27 Des"; the year is written only when the period crosses one. */
+function periodText(start: string, last: string) {
+  const format = start.slice(0, 4) === last.slice(0, 4) ? dayFormat : dayYearFormat;
+  const day = (date: string) => format.format(Date.parse(date));
+  return start === last ? day(last) : `${day(start)} sampai ${day(last)}`;
+}
+/** 35 is written "35%", 43.18 stays "43,18%". */
+const percentText = (value: number) => formatPct(value).replace(",00%", "%");
+
+type ToolResult = { status?: string; data?: unknown; offerName?: string; itemName?: string; issues?: { name: string }[] };
+
+/** One sentence per tool result, from its typed payload. Empty when the card says it all. */
+function toolAnswer(tool: string, { status, data, offerName, itemName, issues }: ToolResult, role: Role) {
   if (tool === "get_inventory_status" || tool === "get_operational_stock") {
     if (status === "not_found") return "Bahan itu belum ditemukan di outlet ini.";
     const stock = data as { name: string; available: number | null; unit: BaseUnit } | null;
@@ -251,17 +264,32 @@ function toolAnswer(tool: string, status: string | undefined, data: unknown, rol
     }
   }
   if (role !== "OWNER") return "";
+  if (tool === "evaluate_margin" || tool === "get_offer_cost") {
+    if (status === "not_found") return "Menu yang ditanyakan belum ditemukan di daftar menu aktif.";
+    if (status === "missing_data" && offerName) {
+      return `HPP ${offerName} belum bisa dihitung. Data ${(issues ?? []).map(issue => issue.name).join(", ") || "resep"} belum lengkap.`;
+    }
+  }
   if (tool === "evaluate_margin" && status === "ok" && data) {
-    const margin = data as { marginPctDisplay: number; thresholdPct: number; passes: boolean };
-    return `Margin ${formatPct(margin.marginPctDisplay)} ${margin.passes ? "memenuhi" : "di bawah"} batas ${formatPct(margin.thresholdPct)}.`;
+    const margin = data as { offerName: string; marginPctDisplay: number; thresholdPct: number; passes: boolean };
+    return `Margin ${margin.offerName} ${percentText(margin.marginPctDisplay)} ${margin.passes ? "memenuhi" : "di bawah"} batas ${percentText(margin.thresholdPct)}.`;
+  }
+  if (tool === "get_offer_cost" && status === "ok" && data) {
+    const cost = data as { offerName: string; hppIdr: number };
+    return `HPP ${cost.offerName} ${formatRupiah(cost.hppIdr)} per porsi.`;
+  }
+  if (tool === "compare_supplier_quotes") {
+    if (status === "not_found") return "Bahan untuk dibandingkan suppliernya belum ditemukan.";
+    if (status === "missing_data") return `Belum ada penawaran supplier aktif untuk ${itemName ?? "bahan itu"}.`;
+    const [best] = (data ?? []) as { supplierName: string; totalIdr: number; leadTimeDays: number }[];
+    if (status === "ok" && best) return `Supplier ${itemName ?? "bahan itu"} yang disarankan ${best.supplierName}, ${formatRupiah(best.totalIdr)}, dikirim ${best.leadTimeDays} hari.`;
   }
   if (tool === "get_sales_summary") {
     if (status === "missing_data") return "Catatan penjualan untuk periode itu belum lengkap.";
-    const sales = data as { start: string; endExclusive: string; units: number; revenueIdr: number } | null;
+    const sales = data as { start: string; endExclusive: string; units: number; revenueIdr: number; grossProfitIdr: number } | null;
     if (status === "ok" && sales) {
       const last = new Date(Date.parse(sales.endExclusive) - 86_400_000).toISOString().slice(0, 10);
-      const period = sales.start === last ? last : `${sales.start} sampai ${last}`;
-      return `Pada ${period}, terjual ${sales.units} porsi dengan omzet ${formatRupiah(sales.revenueIdr)}.`;
+      return `Pada ${periodText(sales.start, last)}, terjual ${sales.units} porsi dengan omzet ${formatRupiah(sales.revenueIdr)} dan laba kotor ${formatRupiah(sales.grossProfitIdr)}.`;
     }
   }
   if (tool === "get_demand_pattern") {
@@ -275,6 +303,7 @@ function toolAnswer(tool: string, status: string | undefined, data: unknown, rol
   return "";
 }
 
+/** Adapts runtime results (which run to completion) into typed cards and a deterministic reply. */
 function projectResult(result: RawResult, role: Role) {
   const cards: Card[] = [];
   const finance = result.finance as { result?: { status?: string; data?: Record<string, unknown> } & object } | undefined;
@@ -307,9 +336,10 @@ function projectResult(result: RawResult, role: Role) {
     ...(result.replies ?? []).flatMap(reply => (reply.results ?? []).map(entry => ({ agent: reply.agent, ...entry })))];
   const answers: string[] = [];
   for (const read of reads) {
-    const { status, data } = (read.result ?? {}) as { status?: string; data?: unknown };
-    const answer = toolAnswer(read.tool, status, data, role);
-    if (answer) answers.push(answer);
+    const outcome = (read.result ?? {}) as ToolResult;
+    const { status, data } = outcome;
+    const answer = toolAnswer(read.tool, outcome, role);
+    if (answer && !answers.includes(answer)) answers.push(answer);
     cards.push({ cardId: randomUUID(), kind: "tool_result", typedPayload: { tool: read.tool, agent: read.agent, status, data: data ?? null }, sourceRefs: refsOf(read.result) });
   }
 
@@ -324,7 +354,7 @@ function projectResult(result: RawResult, role: Role) {
     : result.pendingAction && result.reason === "OPEN_PLAN_EXISTS"
     ? `Harga ${formatRupiah(result.pendingAction.options[0])} lolos margin, tetapi rencana lain untuk menu ini masih terbuka. Gantikan rencana itu, atau putuskan dulu di Persetujuan.`
     : result.pendingAction && margin?.passes === false && typeof margin.marginPctDisplay === "number" && typeof margin.thresholdPct === "number"
-      ? `Margin ${formatPct(margin.marginPctDisplay)} di bawah batas ${formatPct(margin.thresholdPct)}. Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
+      ? `Margin ${percentText(margin.marginPctDisplay)} di bawah batas ${percentText(margin.thresholdPct)}. Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.pendingAction ? `Pilih harga untuk melanjutkan: ${result.pendingAction.options.map(formatRupiah).join(", ")}.`
     : result.status === "FAILED" ? "Permintaan belum dapat diproses. Silakan coba lagi."
     : result.status === "AWAITING_INPUT" && held.length ? `Harga lolos margin, tetapi rencana belum disimpan. ${held.join(" ")}`

@@ -132,8 +132,8 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       if (!offer) return { status: "not_found" as const };
       const cost = calculateOfferHpp(offer, workspace.items);
       const sourceRefs = [sourceRef("offer", offerId)];
-      return cost.ok ? { status: "ok" as const, data: cost, sourceRefs }
-        : { status: "missing_data" as const, issues: cost.issues, sourceRefs };
+      return cost.ok ? { status: "ok" as const, data: { ...cost, offerName: offer.name }, sourceRefs }
+        : { status: "missing_data" as const, offerName: offer.name, issues: cost.issues, sourceRefs };
     },
     getSalesSummary(start: string, endExclusive: string) {
       if (agent !== "FINANCE") return { status: "forbidden" as const };
@@ -169,7 +169,7 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       if (!item) return { status: "not_found" as const };
       const sourceRefs = [sourceRef("item", itemId)];
       const quotes = rankQuotes(item, shortage, workspace.quotes);
-      return { status: quotes.length ? "ok" as const : "missing_data" as const, data: quotes, sourceRefs };
+      return { status: quotes.length ? "ok" as const : "missing_data" as const, itemName: item.name, data: quotes, sourceRefs };
     },
     previewPromo(offerId: string, priceIdr: number) {
       if (agent !== "CREATIVE") return { status: "forbidden" as const };
@@ -189,10 +189,10 @@ export function createFixtureContext(fixture: unknown, scope: FixtureScope) {
       if (!offer) return { status: "not_found" as const };
       const sourceRefs = [sourceRef("offer", offerId)];
       const hpp = calculateOfferHpp(offer, workspace.items);
-      if (!hpp.ok) return { status: "missing_data" as const, issues: hpp.issues, sourceRefs };
+      if (!hpp.ok) return { status: "missing_data" as const, offerName: offer.name, issues: hpp.issues, sourceRefs };
 
       const margin = evaluateMargin(priceIdr, hpp.hppIdr, workspace.policy.marginThresholdPct);
-      return { status: "ok" as const, data: { offerId, targetQty, ...margin,
+      return { status: "ok" as const, data: { offerId, offerName: offer.name, targetQty, ...margin,
         guardrailReason: margin.passes ? null : `Margin kotor ${formatPct(margin.marginPct)} di bawah batas kebijakan ${formatPct(margin.thresholdPct)} (harga minimum ${formatRupiah(margin.minPriceIdr)}).`,
       }, sourceRefs };
     },
