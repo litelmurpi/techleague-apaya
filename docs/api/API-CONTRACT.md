@@ -92,7 +92,7 @@ Common conventions:
 | POST /api/drafts/[id]/approve; /reject; /revise | draft version, allowed revision inputs or reason, idempotency key | status; approve returns unique PO/audit ref; revise supersedes prior draft | Sandy; owner; revalidate sourceHash/TTL/budget/outlet |
 | POST /api/plans/[id]/evaluation | source POS or MANUAL, total units sold, idempotency (§2.10) | actual metrics, variance, source | Sandy; owner; dedupe POS/manual |
 | GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
-| GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
+| GET /api/forecasts | horizon | expected sales per menu item, coverage, model, ingredient shortages (§2.26) | Sandy; engine Ilyas; owner only |
 | GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | enabled, time, version (§2.11) | schedule, nextDueAt, last run, stock findings; the report | Sandy; owner; custom schedule and Trigger Now P1, not active |
 | GET /api/posters/[id] | artifact ID | authorized PNG/preview/version metadata | Sandy service, Azfa creative tool + Ilyas integration; owner; active safe projection for staff |
 | POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
@@ -476,6 +476,17 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 - **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
+
+### 2.26. Implemented by Sandy (30 Des 2026): sales forecast
+
+Status: **In review** on branch `feat/sales-forecast` from `dev`. No migration. §2.24 and §2.25 belong to open PRs. Code: `src/server/forecasts.ts`, types in `src/lib/forecast-view.ts`.
+
+- **`GET /api/forecasts?horizon=1d|3d|7d`** (default `7d`): OWNER, STAFF gets 403. Expected sales per active menu item from today on, totals, units per day, and per ingredient `need`, `incoming`, `stock`, `shortage`, `hasSupplier` and `openDraftId`. It only reads; nothing is stored, sold, moved or ordered.
+- **Same engine as the agents:** `createForecastRunner`, with its default baseline and without TimesFM. Its default from 14 days on is `seasonal_naive_7d`, which repeats last week, so `units` often equals `previousUnits`.
+- **Days that count:** closed days with a recorded sale, at most 56 days back (rule of Azfa, PR #9). With fewer than seven the status is `UNAVAILABLE` and the lists are empty; `coverage` shows how many days are missing.
+- **Shortage** = need - goods of approved POs not received yet - stock, never below zero. What was sold today is taken out of the need, because it left the stock already. Stock that was never counted gives `null`, not zero.
+- **Changed from the plan:** one object instead of a list of forecasts, and no `entityId`, `cutoff` or `cursor` yet.
+- **Not built:** making purchase drafts from the shortages (the UI proposal `POST /api/forecast/purchase`). A draft belongs to a promo plan today, so this needs a decision first.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

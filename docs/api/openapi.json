@@ -5221,11 +5221,11 @@
     "/api/forecasts": {
       "get": {
         "operationId": "list_forecasts",
-        "summary": "List forecasts",
+        "summary": "Get the sales forecast",
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Owner projection of versioned forecasts; actual vs predicted separate. Planned after foundation.",
+        "description": "Expected sales per menu item from today on, and the ingredients that run short because of them. Read only: a forecast is never a sale, a stock movement or a purchase. Learned from the closed days with a recorded sale, at most 56 days back; fewer than seven gives status UNAVAILABLE with empty lists.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -5240,29 +5240,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/components/schemas/Forecast"
-                          }
-                        },
-                        "nextCursor": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "items",
-                        "nextCursor"
-                      ]
+                      "$ref": "#/components/schemas/Forecast"
                     },
                     "requestId": {
                       "$ref": "#/components/schemas/Id"
@@ -5285,9 +5263,6 @@
           "403": {
             "$ref": "#/components/responses/Error403"
           },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
           "429": {
             "$ref": "#/components/responses/Error429"
           },
@@ -5296,14 +5271,6 @@
           }
         },
         "parameters": [
-          {
-            "name": "entityId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
           {
             "name": "horizon",
             "in": "query",
@@ -5314,23 +5281,8 @@
                 "1d",
                 "3d",
                 "7d"
-              ]
-            }
-          },
-          {
-            "name": "cutoff",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Date"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+              ],
+              "default": "7d"
             }
           }
         ]
@@ -7362,23 +7314,37 @@
       "Forecast": {
         "type": "object",
         "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Id"
+          "asOf": {
+            "$ref": "#/components/schemas/Timestamp"
           },
-          "entityId": {
-            "$ref": "#/components/schemas/Id"
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "forecast"
+            ]
           },
-          "unit": {
-            "type": "string"
+          "inputSourceKind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "actual",
+                  "synthetic"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kind of the sales it was learned from; null without sales."
           },
-          "model": {
-            "type": "string"
-          },
-          "modelVersion": {
-            "type": "string"
-          },
-          "cutoff": {
-            "$ref": "#/components/schemas/Date"
+          "status": {
+            "type": "string",
+            "enum": [
+              "BASELINE",
+              "UNAVAILABLE"
+            ],
+            "description": "BASELINE: calculated from the outlet's own recent days."
           },
           "horizon": {
             "type": "string",
@@ -7388,20 +7354,62 @@
               "7d"
             ]
           },
+          "cutoff": {
+            "$ref": "#/components/schemas/Date",
+            "description": "Last closed day; the forecast starts the day after."
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/Date"
+              },
+              "to": {
+                "$ref": "#/components/schemas/Date"
+              },
+              "timezone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "timezone"
+            ]
+          },
+          "observedDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minDays": {
+            "type": "integer",
+            "minimum": 0
+          },
           "coverage": {
             "type": "number",
             "minimum": 0,
-            "maximum": 1
+            "maximum": 1,
+            "description": "Days with a recorded sale / days since the first of them."
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "AVAILABLE",
-              "BASELINE",
-              "UNAVAILABLE"
-            ]
+          "totals": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "revenueIdr": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "units",
+              "revenueIdr"
+            ],
+            "description": "Added up before rounding, at current menu prices."
           },
-          "points": {
+          "daily": {
             "type": "array",
             "items": {
               "type": "object",
@@ -7409,37 +7417,182 @@
                 "date": {
                   "$ref": "#/components/schemas/Date"
                 },
-                "value": {
-                  "type": "number",
-                  "minimum": 0
-                },
-                "lower": {
-                  "type": "number",
-                  "minimum": 0
-                },
-                "upper": {
-                  "type": "number",
+                "units": {
+                  "type": "integer",
                   "minimum": 0
                 }
               },
               "required": [
                 "date",
-                "value"
+                "units"
               ]
             }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "entityId": {
+                  "$ref": "#/components/schemas/Id",
+                  "description": "Menu item."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "pcs"
+                  ]
+                },
+                "model": {
+                  "type": "string"
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "date": {
+                        "$ref": "#/components/schemas/Date"
+                      },
+                      "value": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "date",
+                      "value"
+                    ]
+                  }
+                },
+                "units": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "previousUnits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Sold on as many closed days just before the forecast."
+                }
+              },
+              "required": [
+                "id",
+                "entityId",
+                "name",
+                "unit",
+                "model",
+                "points",
+                "units",
+                "previousUnits"
+              ]
+            }
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "g",
+                    "ml",
+                    "pcs"
+                  ]
+                },
+                "need": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "For the sales still to come; today's sales have left the stock already."
+                },
+                "incoming": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Ordered and not received yet."
+                },
+                "stock": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null = never counted."
+                },
+                "shortage": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null when the stock is unknown."
+                },
+                "hasSupplier": {
+                  "type": "boolean"
+                },
+                "openDraftId": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Open purchase draft that already has this ingredient."
+                }
+              },
+              "required": [
+                "itemId",
+                "name",
+                "unit",
+                "need",
+                "incoming",
+                "stock",
+                "shortage",
+                "hasSupplier",
+                "openDraftId"
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": "null"
           }
         },
         "required": [
-          "id",
-          "entityId",
-          "unit",
-          "model",
-          "modelVersion",
-          "cutoff",
-          "horizon",
-          "coverage",
+          "asOf",
+          "sourceKind",
+          "inputSourceKind",
           "status",
-          "points"
+          "horizon",
+          "cutoff",
+          "period",
+          "observedDays",
+          "minDays",
+          "coverage",
+          "totals",
+          "daily",
+          "items",
+          "ingredients",
+          "nextCursor"
         ]
       },
       "Automation": {
