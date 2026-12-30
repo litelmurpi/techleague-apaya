@@ -31,6 +31,7 @@ import {
   CircleCheck,
   type LucideIcon,
 } from "lucide-react";
+import { IkonKopilot } from "@/components/kopilot";
 import { BUSINESS_TYPE_LABEL, validateCustomWorkspace, type BusinessType, type Workspace } from "@/lib/workspace-model";
 import { switchRole } from "@/lib/session-role";
 import { formatPct, formatRupiah } from "@/lib/umkm-engine";
@@ -77,18 +78,7 @@ const ALL_ITEMS = NAV.flatMap((g) => g.items);
 const BADGE_POLL_MS = 30_000;
 const ROLE_SIMULATION = "Peran demo. Inbox, POS, Tugas, Chat HQ, Persetujuan, Evaluasi, Otomasi, Data Usaha, Audit Log dan analitik penjualan diperiksa server; bagian lain masih simulasi di browser.";
 
-function BrandMark() {
-  return (
-    <span className="grid size-8 place-items-center rounded-[9px] bg-white text-[var(--d-rail)]" aria-hidden="true">
-      <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor">
-        <rect x="2" y="2" width="7" height="7" rx="1.5" />
-        <rect x="11" y="2" width="7" height="7" rx="3.5" />
-        <rect x="2" y="11" width="7" height="7" rx="1.5" />
-        <rect x="11" y="11" width="7" height="7" rx="1.5" opacity="0.45" />
-      </svg>
-    </span>
-  );
-}
+const BrandMark = () => <IkonKopilot className="size-8" />;
 
 function WsGlyph({ ws, className }: { ws: Workspace; className: string }) {
   if (ws.businessType === "FNB" || ws.businessType === "BAKERY") return <Coffee className={className} aria-hidden="true" />;
@@ -149,7 +139,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     <nav aria-label="Navigasi dashboard" className="flex h-full flex-col gap-1 text-[var(--d-rail-ink)]">
       <div className="flex h-[var(--d-header-height)] items-center gap-2.5 px-4">
         <BrandMark />
-        <span className="text-[15px] font-semibold tracking-[-0.01em]">AI Headquarters</span>
+        <span className="text-[15px] font-semibold tracking-[-0.01em]">Kopilot</span>
         <button
           type="button"
           onClick={() => setDrawer(false)}

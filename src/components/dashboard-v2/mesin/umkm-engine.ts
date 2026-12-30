@@ -1,4 +1,4 @@
-// Deterministic calculation engine for AI Headquarters (PRD v1.1 §6).
+// Deterministic calculation engine for Kopilot (PRD v1.1 §6).
 // Pure functions only: no I/O, no Date.now(), no randomness. Rupiah values are integers.
 
 export type BaseUnit = "g" | "ml" | "pcs";
@@ -42,6 +42,8 @@ export type SupplierQuote = {
   moqPacks: number;
   leadTimeDays: number;
   isActive: boolean;
+  /** Nomor WhatsApp supplier, misalnya 6281234567890. Sama untuk semua barang dari supplier ini. */
+  whatsapp?: string;
 };
 
 export type Policy = {

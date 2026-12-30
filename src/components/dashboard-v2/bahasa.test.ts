@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { createAutomation, nextAutomationSlot, parsePrompt, presetKedaiKopiSenja, runHq, runPlanFromChat, triggerAutomationNow, updateAutomation, upsertQuote, approveDraft, type Workspace } from "./mesin/workspace-model";
+import { pakaiDataOri } from "./data-ori";
+import { createAutomation, emailRapi, nextAutomationSlot, parsePrompt, presetKedaiKopiSenja, runHq, runPlanFromChat, triggerAutomationNow, updateAutomation, upsertQuote, approveDraft, type Workspace } from "./mesin/workspace-model";
 import { hasilRamah, jadwalTeks, ramah, tafsirTugas, waktuTeks } from "./bahasa";
 
 const TEKNIS = /\b(HPP|PENDING|BLOCKED|STALE|EXECUTED|SUPERSEDED|CURRENT|guardrail|HITL|draf|PO|Orchestrator|margin|Diblokir)\b/i;
@@ -60,4 +61,21 @@ test("jumlah dikenali tepat sebelum nama menu", () => {
 test("PO tetap ditolak untuk Staf", () => {
   const w = rencana(presetKedaiKopiSenja(now));
   expect(approveDraft(w, w.drafts.at(-1)!.id, { role: "STAFF", idempotencyKey: "x", now }).result.status).toBe(403);
+});
+
+test("laporan penjualan menyiapkan email untuk alamat yang diisi", () => {
+  const w = pakaiDataOri(presetKedaiKopiSenja(now), now);
+  const laporan = { name: "Laporan pagi", cadence: "daily", time: "07:00", agent: "FINANCE", destination: "inbox", prompt: "Kirim laporan penjualan.", report: true, email: ["rina@kedai.id"] } as const;
+  const { ws } = createAutomation(w, { ...laporan, email: [...laporan.email] }, O), job = ws.automations.at(-1)!;
+  const { run } = triggerAutomationNow(ws, job.id, O);
+  expect(hasilRamah(run!)).toMatch(/^Omzet kemarin Rp[\d.]+, laba kotor Rp[\d.]+, dari \d+ porsi/);
+  expect(run!.email).toEqual({ ke: ["rina@kedai.id"], judul: "Laporan pagi, Kedai Kopi Senja" });
+  expect(createAutomation(w, { ...laporan, email: ["bukan-email"] }, O).result.status).toBe(400);
+  expect(createAutomation(w, { ...laporan, email: ["rina@kedai.id"] }, { role: "STAFF", now }).result.status).toBe(403);
+});
+
+test("alamat email dirapikan, tanpa kembar, dan dibatasi", () => {
+  expect(emailRapi([" Rina@Kedai.id ", "rina@kedai.id", ""])).toEqual({ ok: true, email: ["rina@kedai.id"] });
+  expect(emailRapi(["a@b"]).ok).toBe(false);
+  expect(emailRapi(Array.from({ length: 6 }, (_, i) => `a${i}@kedai.id`)).ok).toBe(false);
 });

@@ -10,8 +10,10 @@ import { pintu, useKirim } from "./pintu";
 import { Bola, Judul, Karakter, KepalaPanel, Kotak, PanelKanan, persen, type Panel, type Tujuan } from "./bagian";
 import { FormSupplier, IsiBelanja, alasan, bahan, drafTerbuka } from "./belanja";
 import { ramah, untungTeks } from "./bahasa";
+import { KerjaAgen, MulaiUsaha } from "./arah-view";
 import { Grafik, IsiKartu, Komposisi, Kegiatan, MenuUntung, PilihPeriode, Pola, PromoBelanja, StokHabis, Tren, kartuAngka, rpSingkat, selesai } from "./ringkasan-data";
 import { PERIODE, ringkas, type Periode, type Ringkas } from "./penjualan";
+import { jawabPemilik } from "./tanya-pemilik";
 
 /* ── brief ── */
 const F_TGL = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
@@ -48,6 +50,14 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
   const d = antre[0];
   const teks = isiBrief(ws, u, p.awal);
   const rincian = () => onPanel({ type: "uang", periode });
+
+  // Sebelum ada penjualan semua grafik masih nol, jadi yang tampil langkah menyiapkan usahanya.
+  if (!ws.sales?.length) return (
+    <div className="rk grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
+      <Kotak label="Siapkan usahamu" className="p-5"><MulaiUsaha ws={ws} onGo={onGo} /></Kotak>
+      {d ? <Kotak i={1} label="Perlu keputusan" className="p-5"><Judul icon={ClipboardCheck} extra={<span className="rk-hitung">{antre.length}</span>}>Perlu keputusan</Judul><div className="mt-3"><KartuDraf d={d} ws={ws} onPanel={onPanel} toast={toast} /></div></Kotak> : null}
+    </div>
+  );
 
   return (
     <div className="rk @container">
@@ -99,8 +109,9 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
           <Kotak i={11} label="Akhir pekan dan hari kerja" className="p-5"><Pola ws={ws} now={now} /></Kotak>
         </div>
         <Kotak i={12} label="Perkiraan stok habis" className="@container col-span-12 p-5"><StokHabis ws={ws} now={now} /></Kotak>
-        <Kotak i={13} label="Promo dan belanja" className="col-span-12 p-5 @[900px]:col-span-6"><PromoBelanja ws={ws} now={now} onGo={onGo} /></Kotak>
-        <Kotak i={14} label="Kegiatan terbaru" className="col-span-12 p-5 @[900px]:col-span-6"><Kegiatan ws={ws} now={now} onGo={onGo} /></Kotak>
+        <Kotak i={13} label="Kerja agen" className="@container col-span-12 p-5"><KerjaAgen ws={ws} now={Math.max(now, ws.audit.at(-1)?.at ?? 0)} /></Kotak>
+        <Kotak i={14} label="Promo dan belanja" className="col-span-12 p-5 @[900px]:col-span-6"><PromoBelanja ws={ws} now={now} onGo={onGo} /></Kotak>
+        <Kotak i={15} label="Kegiatan terbaru" className="col-span-12 p-5 @[900px]:col-span-6"><Kegiatan ws={ws} now={now} onGo={onGo} /></Kotak>
       </div>
     </div>
   );
@@ -178,6 +189,7 @@ export function TanyaHQ({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Pan
       : { teks: "Tidak ada belanja yang menunggu keputusanmu." };
     if (/stok|bahan|kurang/.test(t)) return { teks: antre.length ? `Yang kurang untuk promo: ${antre.map(bahan).join(" dan ")}.` : "Tidak ada kekurangan bahan yang menunggu keputusan.", aksi: antre.length ? { label: "Lihat belanja", jalan: () => onGo("approvals") } : undefined };
     if (/menu|laku|untung/.test(t)) return { teks: u.menu[0] ? `${u.menu[0].nama} memberi laba terbesar 7 hari terakhir, ${formatRupiah(u.menu[0].laba)}.` : "Belum ada penjualan 7 hari terakhir.", aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
+    if (/omzet|laba|penjualan/.test(t) && /kemarin|hari ini|bulan/.test(t)) return { teks: jawabPemilik(ws, teks, now)?.teks ?? "", aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
     if (/laba|omzet|uang/.test(t)) return { teks: `7 hari terakhir omzet ${formatRupiah(u.omzet)} dan laba kotor ${formatRupiah(u.laba)}${u.naikLaba === null ? "" : `, ${u.naikLaba >= 0 ? "naik" : "turun"} ${persen(u.naikLaba)} dari 7 hari sebelumnya`}.`, aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
     return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
   }

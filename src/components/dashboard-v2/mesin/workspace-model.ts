@@ -3,7 +3,8 @@
 
 import type { Langkah } from "../alur";
 import type { AturanChat } from "../percakapan";
-import type { JenisLaporan, MutasiStok, TugasStaf } from "../operasional";
+import type { JenisLaporan, MutasiStok, TemuanStok, TugasStaf } from "../operasional";
+import { rangkum, tgl } from "../penjualan";
 import {
   buildSourceSnapshot,
   calculateOfferHpp,
@@ -48,6 +49,8 @@ export type PlanStatus = "AWAITING_PRICE" | "READY" | "AWAITING_APPROVAL" | "BLO
 export type PromoPlan = {
   id: string;
   automationId?: string;
+  /** Belanja dari prakiraan: daftar bahannya sendiri, bukan menu di katalog. */
+  prakiraan?: CatalogOffer;
   version: number;
   offerId: string;
   offerName: string;
@@ -171,7 +174,21 @@ export type AutomationInput = {
   days?: number[];
   /** Pengingat bebas: prompt dikirim apa adanya, bukan ringkasan belanja. */
   note?: boolean;
+  /** Laporan penjualan: kemarin, 7 hari terakhir (mingguan), atau bulan lalu (bulanan). */
+  report?: boolean;
+  /** Alamat yang ikut menerima hasilnya, selain tujuan di aplikasi. */
+  email?: string[];
 };
+
+export const MAX_EMAIL = 5;
+const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+/** Merapikan daftar alamat: huruf kecil, tanpa kembar, paling banyak MAX_EMAIL. */
+export function emailRapi(isi: string[]): { ok: true; email: string[] } | { ok: false; pesan: string } {
+  const email = [...new Set(isi.map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  const salah = email.find((x) => x.length > 254 || !EMAIL.test(x));
+  if (salah) return { ok: false, pesan: `Periksa lagi alamat "${salah.slice(0, 60)}".` };
+  return email.length > MAX_EMAIL ? { ok: false, pesan: `Paling banyak ${MAX_EMAIL} alamat email.` } : { ok: true, email };
+}
 
 export type AutomationJob = AutomationInput & {
   id: string;
@@ -188,6 +205,8 @@ export type AutomationRun = {
   summary: string;
   draftIds: string[];
   status: "sent" | "drafted" | "linked";
+  /** Email yang disiapkan untuk hasil ini. */
+  email?: { ke: string[]; judul: string };
 };
 
 export type TraceStep = {
@@ -229,6 +248,8 @@ export type Card =
   | { type: "stock"; offerName: string; targetQty: number; stock: StockPlan }
   | { type: "facts"; title: string; rows: { label: string; value: string }[]; note?: string }
   | { type: "poster"; posterId: string }
+  /** Hasil promo terakhir untuk menu yang sama. */
+  | { type: "ingatan"; terjual: number; target: number; saranQty: number | null }
   | { type: "approval"; draftIds: string[] }
   | { type: "evaluation"; evaluation: CampaignEvaluation; offerName: string; recommendations: string[]; assumesEightyPercent: boolean; fromPos?: boolean };
 
@@ -265,6 +286,8 @@ export type Penjualan = {
 };
 
 export type Workspace = {
+  /** Akun yang memiliki usaha ini. Kosong = usaha demo. */
+  pemilik?: string;
   id: string;
   presetKey: PresetKey;
   name: string;
@@ -288,6 +311,8 @@ export type Workspace = {
   staffTasks?: TugasStaf[];
   /** Bahan yang sedang menipis dan sejak kapan. */
   lowStock?: Record<string, number>;
+  /** Riwayat pemantau stok, termasuk yang sudah aman lagi. */
+  temuanStok?: TemuanStok[];
   /** Waktu jadwal laporan dimatikan. */
   reportsOff?: Partial<Record<JenisLaporan, number>>;
   inboxSeenAt?: number;
@@ -514,7 +539,8 @@ export function validateAutomation(job: AutomationInput): string | null {
   if (!validAutomationSchedule(job) || typeof job.agent !== "string" || !Object.hasOwn(AUTOMATION_AGENT, job.agent)
     || typeof job.destination !== "string" || !Object.hasOwn(AUTOMATION_DESTINATION, job.destination))
     return "Pilih frekuensi, agen, tujuan dan jam WIB antara 07:00 dan 23:00.";
-  return null;
+  const email = emailRapi(job.email ?? []);
+  return email.ok ? null : email.pesan;
 }
 
 export function createAutomation(input: Workspace, job: AutomationInput, { role, now }: AutomationActor): { ws: Workspace; result: ActionResult } {
@@ -549,7 +575,7 @@ export function updateAutomation(input: Workspace, id: string, patch: Automation
   if (error) return { ws: input, result: { ok: false, status: 400, message: error } };
   // Named fields only: id, active and createdAt stay under the model's control.
   const { cadence, time, agent, destination } = patch;
-  Object.assign(job, { name: patch.name.trim(), cadence, time, agent, destination, prompt: patch.prompt.trim(), days: patch.days, note: patch.note });
+  Object.assign(job, { name: patch.name.trim(), cadence, time, agent, destination, prompt: patch.prompt.trim(), days: patch.days, note: patch.note, report: patch.report, email: patch.email });
   pushAudit(ws, now, role, "AUTOMATION_UPDATE", id, job.name, "OK");
   return { ws, result: { ok: true, status: 200, message: "Perubahan otomasi disimpan." } };
 }
@@ -586,7 +612,7 @@ export function triggerAutomationNow(
 
   const current = refreshStaleness(ws, now);
   const output = automationOutput(current, job, now);
-  const run: AutomationRun = { ...output, id: nextId(current, "run"), jobId: id, at: now, slotKey };
+  const run: AutomationRun = { ...output, id: nextId(current, "run"), jobId: id, at: now, slotKey, ...(job.email?.length ? { email: { ke: [...job.email], judul: `${job.name}, ${current.name}` } } : {}) };
   current.automationRuns.push(run);
   if (current.automationRuns.length > AUTOMATION_RUN_LIMIT) current.automationRuns = current.automationRuns.slice(-AUTOMATION_RUN_LIMIT);
   if (run.destination === "inbox") {
@@ -604,6 +630,7 @@ function automationOutput(ws: Workspace, job: AutomationJob, now: number): Pick<
   const sent = (summary: string) => ({ ...output, draftIds: [], summary });
 
   if (job.note) return sent(`Pengingat: ${job.prompt}`);
+  if (job.report) return sent(laporanPenjualan(ws, job.cadence, now));
   if (job.agent === "HQ") return sent(draftSummary);
   if (job.agent === "CREATIVE") {
     const posters = ws.posters.filter((p) => p.status === "CURRENT");
@@ -662,6 +689,16 @@ function automationOutput(ws: Workspace, job: AutomationJob, now: number): Pick<
   ws.plans.push(plan);
   appendPoDrafts(ws, plan, stock, snapshot, now);
   return { ...output, status: "drafted", draftIds: plan.draftIds, summary: `${summary} ${plan.draftIds.length} draf PO · ${formatRupiah(stock.totalIdr)} · ${plan.status === "BLOCKED" ? "Diblokir" : "Menunggu persetujuan"}.` };
+}
+
+function laporanPenjualan(ws: Workspace, cadence: AutomationInput["cadence"], now: number): string {
+  const kini = tgl(now), bulan = tgl(Date.parse(`${kini.slice(0, 7)}-01T00:00:00Z`) - DAY_MS).slice(0, 7);
+  const [nama, masuk]: [string, (t: string) => boolean] = cadence === "monthly" ? ["bulan lalu", (t) => t.startsWith(bulan)]
+    : cadence === "weekly" ? ["7 hari terakhir", (t) => t >= tgl(now - 7 * DAY_MS) && t < kini] : ["kemarin", (t) => t === tgl(now - DAY_MS)];
+  const r = rangkum((ws.sales ?? []).filter((s) => !s.batalAt && masuk(tgl(s.at))));
+  if (!r.transaksi) return `Belum ada penjualan ${nama}.`;
+  const laris = [...r.menu].sort((a, b) => b.cup - a.cup)[0];
+  return `Omzet ${nama} ${formatRupiah(r.omzet)}, laba kotor ${formatRupiah(r.laba)}, dari ${r.porsi} porsi dan ${r.transaksi} transaksi. Paling laris ${laris.nama}, ${laris.cup} porsi.`;
 }
 
 export function effectivePolicy(ws: Pick<Workspace, "policy">, budgetIdr: number | null): Policy {
@@ -897,7 +934,7 @@ export function executePlan(input: Workspace, req: PlanRequest, { role, now }: P
   return { ws, steps, cards, text, status: "COMPLETED", planId: plan.id };
 }
 
-function appendPoDrafts(ws: Workspace, plan: PromoPlan, stock: StockPlan, snapshot: SourceSnapshot, now: number) {
+export function appendPoDrafts(ws: Workspace, plan: PromoPlan, stock: StockPlan, snapshot: SourceSnapshot, now: number) {
   const sourceDataHash = hashSnapshot(snapshot);
   for (const proposal of stock.drafts) {
     const draft: PoDraft = {
@@ -943,7 +980,7 @@ function outdatePosters(ws: Workspace, planIds: ReadonlySet<string>) {
   }
 }
 
-function supersedeOpenPlans(ws: Workspace, offerId: string, newPlanId: string, now: number) {
+export function supersedeOpenPlans(ws: Workspace, offerId: string, newPlanId: string, now: number) {
   const sameOffer = ws.plans.filter((p) => p.offerId === offerId);
   outdatePosters(ws, new Set(sameOffer.map((p) => p.id)));
   for (const p of sameOffer) {
@@ -1009,7 +1046,7 @@ export function refreshStaleness(input: Workspace, now: number): Workspace {
 
 function staleReason(ws: Workspace, d: PoDraft, now: number): string[] | null {
   const plan = ws.plans.find((p) => p.id === d.planId);
-  const current = plan ? currentSnapshotFor(ws, plan.offerId, plan.budgetIdr) : null;
+  const current = plan?.prakiraan ? buildSourceSnapshot(plan.prakiraan, ws.items, ws.quotes, effectivePolicy(ws, null)) : plan ? currentSnapshotFor(ws, plan.offerId, plan.budgetIdr) : null;
   const diff: string[] = [];
   if (now >= d.expiresAt) diff.push("Draf kedaluwarsa (lewat 24 jam)");
   if (!current) diff.push("Paket tidak ada lagi di katalog");
@@ -1210,6 +1247,9 @@ export function upsertQuote(input: Workspace, quote: Omit<SupplierQuote, "id"> &
     ws.quotes.push({ ...quote, id: nextId(ws, "quote") });
     pushAudit(ws, opts.now, opts.role, "QUOTE_CREATED", quote.supplierName, `${formatRupiah(quote.pricePerPackIdr)}/${quote.packLabel}`, "OK");
   }
+  const saudara = ws.quotes.filter((q) => q.supplierName.trim().toLowerCase() === quote.supplierName.trim().toLowerCase());
+  const nomor = quote.whatsapp || (existing ? undefined : saudara.find((q) => q.whatsapp)?.whatsapp);
+  for (const q of saudara) q.whatsapp = nomor;
   return { ws: refreshStaleness(ws, opts.now), result: { ok: true, status: 200, message: "Penawaran supplier tersimpan." } };
 }
 

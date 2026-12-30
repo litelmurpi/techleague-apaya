@@ -3,15 +3,16 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, ClipboardCheck, Clock, History, ListChecks, MessageSquare, Pencil, PenLine, Play, Plus, Power, ShieldCheck, Store, Trash2 } from "lucide-react";
-import { nextAutomationSlot, parsePrompt, type AgentKey, type AutomationInput, type AutomationJob, type AutomationRun, type Workspace } from "./mesin/workspace-model";
-import { pintu, useKirim } from "./pintu";
-import { Isian, Judul, Karakter, KepalaPanel, Kotak, PanelKanan, Tab, angka, ribuan, type Panel, type Tujuan } from "./bagian";
+import { ArrowLeft, Bell, Check, ChartColumn, ClipboardCheck, Clock, History, ListChecks, Mail, MessageSquare, PanelRight, PenLine, Play, Plus, Power, ShieldCheck, Store, Trash2 } from "lucide-react";
+import { emailRapi, nextAutomationSlot, parsePrompt, type AgentKey, type AutomationInput, type AutomationJob, type AutomationRun, type Workspace } from "./mesin/workspace-model";
+import { pintu, useKedai, useKirim } from "./pintu";
+import { IsianEmail, RincianTugas } from "./otomasi-panel";
+import { Isian, Judul, Karakter, KepalaPanel, Konfirmasi, Kotak, PanelKanan, Tab, angka, ribuan, type Panel, type Tujuan } from "./bagian";
 import { drafTerbuka } from "./belanja";
 import { TugasStafView } from "./tugas-staf-view";
 import { hasilRamah, jadwalTeks, jamTeks, judulTugas, kapital, ramah, tafsirTugas, waktuTeks } from "./bahasa";
 
-type Kerja = "OPS" | "FINANCE" | "HQ" | "CATATAN";
+type Kerja = "OPS" | "FINANCE" | "HQ" | "CATATAN" | "LAPORAN";
 type Jenis = Exclude<Kerja, "CATATAN"> | "TULIS";
 type Hari = AutomationInput["cadence"];
 const ID = "tugas-panel-judul";
@@ -21,20 +22,22 @@ const HARI: { id: Hari; label: string }[] = [
 ];
 const JAM = [{ id: "07:00", label: "Pagi" }, { id: "12:00", label: "Siang" }, { id: "21:00", label: "Malam" }];
 const PILIHAN: { id: Exclude<Jenis, "TULIS">; judul: string; isi: string; jam: string; hari: Hari }[] = [
+  { id: "LAPORAN", judul: "Kirim laporan penjualan", isi: "Omzet, laba, dan menu terlaris dirangkum lalu dikirim.", jam: "07:00", hari: "daily" },
   { id: "OPS", judul: "Cek stok", isi: "Kalau ada bahan yang kurang, belanjanya disiapkan untuk kamu setujui.", jam: "21:00", hari: "daily" },
   { id: "FINANCE", judul: "Cek untung menu", isi: "Kamu dikabari apakah harganya masih menutup modal.", jam: "07:00", hari: "weekdays" },
   { id: "HQ", judul: "Ingatkan belanja", isi: "Kamu diingatkan kalau ada belanja yang belum diputuskan.", jam: "08:00", hari: "daily" },
 ];
 const SEMINGGU = [[1, "Sen"], [2, "Sel"], [3, "Rab"], [4, "Kam"], [5, "Jum"], [6, "Sab"], [0, "Min"]] as const;
-const KERJA: { id: Kerja; label: string }[] = [{ id: "OPS", label: "Cek stok" }, { id: "FINANCE", label: "Cek untung menu" }, { id: "HQ", label: "Ingatkan belanja" }, { id: "CATATAN", label: "Ingatkan aku saja" }];
+const KERJA: { id: Kerja; label: string }[] = [{ id: "LAPORAN", label: "Laporan penjualan" }, { id: "OPS", label: "Cek stok" }, { id: "FINANCE", label: "Cek untung menu" }, { id: "HQ", label: "Ingatkan belanja" }, { id: "CATATAN", label: "Ingatkan aku saja" }];
 const B = ({ children }: { children: ReactNode }) => <b className="font-semibold text-[var(--cb-text)]">{children}</b>;
 
 /** Satu tugas dibaca sebagai satu kalimat, bukan sebagai alur teknis. */
-function Kalimat({ job, ws }: { job: Pick<AutomationInput, "agent" | "cadence" | "time" | "prompt" | "destination" | "days" | "note">; ws: Workspace }) {
+function Kalimat({ job, ws }: { job: Pick<AutomationInput, "agent" | "cadence" | "time" | "prompt" | "destination" | "days" | "note" | "report">; ws: Workspace }) {
   const p = parsePrompt(job.prompt, ws.offers);
   const menu = ws.offers.find((o) => o.id === p.offerId)?.name;
   const kapan = <><B>{jadwalTeks(job)}</B> jam <B>{jamTeks(job.time)}</B></>;
   if (job.note) return <>{kapan}, ingatkan: <B>{job.prompt || "..."}</B></>;
+  if (job.report) return <>{kapan}, kirim laporan penjualan <B>{job.cadence === "monthly" ? "bulan lalu" : job.cadence === "weekly" ? "7 hari terakhir" : "kemarin"}</B>.</>;
   if (job.agent === "OPS") return <>{kapan}, cek bahan{menu ? <> untuk <B>{p.targetQty ? `${p.targetQty} ` : ""}{menu}</B></> : null}. Kalau ada yang kurang, {job.destination === "approval" ? "siapkan belanjanya untuk kamu setujui" : "kabari lewat Chat HQ"}.</>;
   if (job.agent === "FINANCE") return <>{kapan}, cek apakah {menu ? <B>{menu}</B> : "menu"} masih untung, lalu kabari lewat Chat HQ.</>;
   if (job.agent === "CREATIVE") return <>{kapan}, kabari poster promo yang siap dipakai.</>;
@@ -59,6 +62,10 @@ function TugasView({ ws, onPanel, onGo, toast }: { ws: Workspace; onPanel: (p: P
   const [isi, setIsi] = useState(form);
   if (form && form !== isi) setIsi(form);
   const buka = (job?: AutomationJob, jenis?: Jenis) => setForm({ job, jenis, kunci: Date.now() });
+  const [rincian, setRincian] = useState<string | null>(null);
+  const [terakhirDibuka, setTerakhirDibuka] = useState(rincian);
+  if (rincian && rincian !== terakhirDibuka) setTerakhirDibuka(rincian);
+  const dilihat = ws.automations.find((j) => j.id === terakhirDibuka);
   const riwayat = [...ws.automationRuns].reverse();
   const waktu = Math.max(now, riwayat[0]?.at ?? 0);
 
@@ -70,10 +77,10 @@ function TugasView({ ws, onPanel, onGo, toast }: { ws: Workspace; onPanel: (p: P
       </div>
 
       <div className="grid grid-cols-12 items-start gap-4 max-sm:gap-3">
-        <div className={`col-span-12 grid gap-4 max-sm:gap-3 ${riwayat.length ? "@[980px]:col-span-8" : ""}`}>
+        <div className={`col-span-12 grid grid-cols-[minmax(0,1fr)] gap-4 max-sm:gap-3 ${riwayat.length ? "@[980px]:col-span-8" : ""}`}>
           {ws.automations.length ? <AnimatePresence initial={false}>{ws.automations.map((job, i) => (
             <motion.div key={job.id} layout="position" exit={{ opacity: 0, transition: { duration: 0.18 } }}>
-              <KartuTugas i={i} job={job} ws={ws} now={waktu} terakhir={riwayat.find((r) => r.jobId === job.id)} onUbah={() => buka(job)} onPanel={onPanel} onGo={onGo} toast={toast} />
+              <KartuTugas i={i} job={job} ws={ws} now={waktu} terakhir={riwayat.find((r) => r.jobId === job.id)} onRincian={() => setRincian(job.id)} onPanel={onPanel} onGo={onGo} toast={toast} />
             </motion.div>
           ))}</AnimatePresence> : <Kotak label="Pilih tugas pertama" className="p-5"><Judul icon={ListChecks}>Pilih tugas pertama</Judul><div className="mt-3"><DaftarPilihan onPilih={(j) => buka(undefined, j)} /></div></Kotak>}
         </div>
@@ -87,6 +94,9 @@ function TugasView({ ws, onPanel, onGo, toast }: { ws: Workspace; onPanel: (p: P
         ) : null}
       </div>
 
+      <PanelKanan buka={!!rincian && !!dilihat} onClose={() => setRincian(null)} judulId="tugas-rincian">
+        {dilihat ? <RincianTugas key={dilihat.id} id="tugas-rincian" job={dilihat} ws={ws} now={waktu} onUbah={() => { setRincian(null); buka(dilihat); }} onClose={() => setRincian(null)} toast={toast} /> : null}
+      </PanelKanan>
       <PanelKanan buka={!!form} onClose={() => setForm(null)} judulId={ID}>
         {isi ? <FormTugas key={isi.kunci} job={isi.job} jenisAwal={isi.jenis} ws={ws} onClose={() => setForm(null)} onGo={onGo} toast={toast} /> : null}
       </PanelKanan>
@@ -94,9 +104,10 @@ function TugasView({ ws, onPanel, onGo, toast }: { ws: Workspace; onPanel: (p: P
   );
 }
 
-function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo, toast }: { i: number; job: AutomationJob; ws: Workspace; now: number; terakhir?: AutomationRun; onUbah: () => void; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void; toast: (t: string) => void }) {
+function KartuTugas({ i, job, ws, now, terakhir, onRincian, onPanel, onGo, toast }: { i: number; job: AutomationJob; ws: Workspace; now: number; terakhir?: AutomationRun; onRincian: () => void; onPanel: (p: Panel) => void; onGo: (v: Tujuan) => void; toast: (t: string) => void }) {
   const judul = judulTugas(job);
   const next = job.active ? nextAutomationSlot(job, now) : null;
+  const [hapus, setHapus] = useState(false);
   const draf = terakhir ? drafTerbuka(ws).find((d) => terakhir.draftIds.includes(d.id)) : undefined;
   return (
     <Kotak i={i} label={judul} className="p-5">
@@ -105,8 +116,10 @@ function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo, toast }:
         <div className="min-w-0 flex-1">
           <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{judul}</h2>
           <p className="cb-muted mt-1 max-w-[52em] text-[14.5px] leading-relaxed"><Kalimat job={job} ws={ws} /></p>
+          {job.email?.length ? <p className="cb-muted mt-1.5 flex items-center gap-1.5 text-[13px]"><Mail size={15} className="flex-none" aria-hidden="true" /><span className="min-w-0 truncate">{job.email[0]}{job.email.length > 1 ? ` dan ${job.email.length - 1} lainnya` : ""}</span></p> : null}
         </div>
         <button type="button" role="switch" aria-checked={job.active} aria-label={`Nyalakan ${judul}`} className="rk-saklar" onClick={() => void pintu.nyalakanOtomatis(job.id)}><i /></button>
+        <button type="button" className="cb-muted -ml-2 -mr-2 grid h-11 w-11 flex-none place-items-center rounded-full hover:bg-[var(--cb-down-soft)] hover:text-[var(--cb-down)] max-sm:-ml-1" aria-label={`Hapus ${judul}`} title="Hapus" onClick={() => setHapus(true)}><Trash2 size={18} aria-hidden="true" /></button>
       </div>
 
       {terakhir ? (
@@ -123,10 +136,13 @@ function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo, toast }:
       <footer className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="cb-muted flex items-center gap-1.5 text-[13px]">{next !== null ? <><Clock size={15} aria-hidden="true" />Berikutnya {waktuTeks(next, now)}</> : <><Power size={15} aria-hidden="true" />Sedang mati</>}</p>
         <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
-          <button type="button" className="cb-btn" aria-label={`Ubah ${judul}`} onClick={onUbah}><Pencil size={15} aria-hidden="true" />Ubah</button>
+          <button type="button" className="cb-btn" aria-label={`Rincian ${judul}`} onClick={onRincian}><PanelRight size={15} aria-hidden="true" />Rincian</button>
           <button type="button" className="cb-btn" aria-label={`Coba sekarang ${judul}`} onClick={() => void pintu.jalankanOtomatis(job.id).then((r) => toast(r.ok ? "Selesai dijalankan" : ramah(r.message)))}><Play size={15} aria-hidden="true" />Coba sekarang</button>
         </div>
       </footer>
+      <Konfirmasi buka={hapus} judul="Hapus tugas ini?" aksi="Hapus" onBatal={() => setHapus(false)} onYa={async () => { const r = await pintu.hapusOtomatis(job.id); setHapus(false); toast(r.ok ? "Tugas dihapus" : ramah(r.message)); }}>
+        <b className="font-semibold text-[var(--cb-text)]">{judul}</b> dan riwayatnya akan hilang. Belanja yang sudah disiapkan tetap ada.
+      </Konfirmasi>
     </Kotak>
   );
 }
@@ -134,7 +150,7 @@ function KartuTugas({ i, job, ws, now, terakhir, onUbah, onPanel, onGo, toast }:
 function DaftarPilihan({ onPilih }: { onPilih: (j: Jenis) => void }) {
   return (
     <ul className="grid gap-2.5">
-      {PILIHAN.map((p) => <li key={p.id}><button type="button" className="rk-pilihan" onClick={() => onPilih(p.id)}><Karakter agen={p.id} ukuran={44} /><span><b className="block text-[15.5px] font-semibold">{p.judul}</b><span className="cb-muted text-[13.5px]">{p.isi}</span></span></button></li>)}
+      {PILIHAN.map((p) => <li key={p.id}><button type="button" className="rk-pilihan" onClick={() => onPilih(p.id)}>{p.id === "LAPORAN" ? <span className="grid h-11 w-11 flex-none place-items-center rounded-full bg-[var(--cb-well)]" aria-hidden="true"><ChartColumn size={19} /></span> : <Karakter agen={p.id} ukuran={44} />}<span><b className="block text-[15.5px] font-semibold">{p.judul}</b><span className="cb-muted text-[13.5px]">{p.isi}</span></span></button></li>)}
       <li><button type="button" className="rk-pilihan" onClick={() => onPilih("TULIS")}><span className="grid h-11 w-11 flex-none place-items-center rounded-full bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" aria-hidden="true"><PenLine size={19} /></span><span><b className="block text-[15.5px] font-semibold">Tulis sendiri</b><span className="cb-muted text-[13.5px]">Ketik apa saja yang mau kamu serahkan ke HQ.</span></span></button></li>
     </ul>
   );
@@ -145,7 +161,7 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: Automat
   const bawaan = (j?: Jenis): { judul: string; jam: string; hari: Hari } => (j === "TULIS" ? { judul: "Tulis sendiri", jam: "08:00", hari: "daily" } : PILIHAN.find((p) => p.id === j) ?? PILIHAN[0]);
   const hargaMenu = (id: string) => String(ws.plans.findLast((p) => p.offerId === id)?.priceIdr ?? ws.offers.find((o) => o.id === id)?.priceIdr ?? "");
   const menuAwal = awal?.offerId ?? ws.plans.at(-1)?.offerId ?? ws.offers[0]?.id ?? "";
-  const [asal, setAsal] = useState<Jenis | null>(job ? (job.note ? "TULIS" : job.agent === "CREATIVE" ? "HQ" : job.agent) : jenisAwal ?? null);
+  const [asal, setAsal] = useState<Jenis | null>(job ? (job.report ? "LAPORAN" : job.note ? "TULIS" : job.agent === "CREATIVE" ? "HQ" : job.agent) : jenisAwal ?? null);
   const [tulisan, setTulisan] = useState(job?.note ? job.prompt : "");
   const [koreksi, setKoreksi] = useState<Kerja | null>(null);
   const [hari, setHari] = useState<Hari | "pilih">(job?.days ? "pilih" : job?.cadence ?? bawaan(jenisAwal).hari);
@@ -155,22 +171,27 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: Automat
   const [jumlah, setJumlah] = useState(String(awal?.targetQty ?? 50));
   const [harga, setHarga] = useState(awal?.priceIdr ? String(awal.priceIdr) : hargaMenu(menuAwal));
   const { sibuk, galat, setGalat, kirim } = useKirim("Tugas gagal disimpan.");
-  const [hapus, setHapus] = useState(false);
+  const akun = useKedai()!.akun.OWNER;
+  const [pakaiEmail, setPakaiEmail] = useState(!!job?.email?.length || jenisAwal === "LAPORAN");
+  const [email, setEmail] = useState(job?.email ?? []);
+  const [ketikEmail, setKetikEmail] = useState("");
+  const [galatEmail, setGalatEmail] = useState("");
 
   if (!asal) return (
     <>
       <KepalaPanel id={ID} judul="Mau dibantu apa?" onClose={onClose} />
-      <div className="cb-scroll flex-1 overflow-y-auto px-6 pb-6 pt-1 max-sm:px-5"><DaftarPilihan onPilih={(j) => { setAsal(j); setHari(bawaan(j).hari); setJam(bawaan(j).jam); }} /></div>
+      <div className="cb-scroll flex-1 overflow-y-auto px-6 pb-6 pt-1 max-sm:px-5"><DaftarPilihan onPilih={(j) => { setAsal(j); setPakaiEmail(j === "LAPORAN"); setHari(bawaan(j).hari); setJam(bawaan(j).jam); }} /></div>
     </>
   );
 
   const tulis = asal === "TULIS";
   const kerja: Kerja = tulis ? koreksi ?? tafsirTugas(tulisan) : asal;
   const note = kerja === "CATATAN";
-  const jenis: AgentKey = note ? "HQ" : job && !job.note && !tulis ? job.agent : kerja;
-  const perluMenu = jenis === "OPS" || jenis === "FINANCE";
+  const laporan = kerja === "LAPORAN";
+  const jenis: AgentKey = note ? "HQ" : laporan ? "FINANCE" : job && !job.note && !tulis ? job.agent : kerja;
+  const perluMenu = !laporan && (jenis === "OPS" || jenis === "FINANCE");
   const offer = ws.offers.find((o) => o.id === menu);
-  const prompt = perluMenu ? `Periksa stok untuk ${jumlah || 0} ${offer?.name ?? ""} harga Rp${ribuan(harga) || 0}.` : note ? tulisan.trim() : job && !job.note ? job.prompt : "Ringkas belanja yang masih menunggu keputusan.";
+  const prompt = perluMenu ? `Periksa stok untuk ${jumlah || 0} ${offer?.name ?? ""} harga Rp${ribuan(harga) || 0}.` : note ? tulisan.trim() : laporan ? "Kirim laporan penjualan." : job && !job.note ? job.prompt : "Ringkas belanja yang masih menunggu keputusan.";
   const jadwal = hari === "pilih" ? { cadence: "daily" as const, days: pilihHari } : { cadence: hari, days: undefined };
   // Menu, jumlah, dan harga yang disebut dalam tulisan langsung mengisi kolomnya.
   const ketik = (t: string) => {
@@ -191,7 +212,10 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: Automat
     if (perluMenu && !offer) return setGalat("Pilih menunya dulu.");
     if (jenis === "OPS" && Number(jumlah) < 1) return setGalat("Isi jumlah porsi, minimal 1.");
     if (perluMenu && Number(harga) < 1) return setGalat("Isi harga jualnya.");
-    const input: AutomationInput = { name: tulis ? kapital(tulisan.trim()).slice(0, 60) : job?.name ?? `${judul}${offer && perluMenu ? ` ${offer.name}` : ""}`, ...jadwal, note: note || undefined, time: jam, agent: jenis, destination, prompt };
+    const alamat = pakaiEmail ? emailRapi([...email, ...ketikEmail.split(/[\s,;]+/)]) : { ok: true as const, email: [] };
+    if (!alamat.ok) return setGalatEmail(alamat.pesan);
+    if (pakaiEmail && !alamat.email.length) return setGalatEmail("Isi minimal satu alamat email.");
+    const input: AutomationInput = { name: tulis ? kapital(tulisan.trim()).slice(0, 60) : job?.name ?? `${judul}${offer && perluMenu ? ` ${offer.name}` : ""}`, ...jadwal, note: note || undefined, report: laporan || undefined, email: alamat.email.length ? alamat.email : undefined, time: jam, agent: jenis, destination, prompt };
     if (await kirim(() => pintu.simpanOtomatis(job?.id, input))) { toast("Tugas tersimpan"); onClose(); }
   }
 
@@ -210,7 +234,7 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: Automat
           <div className="cb-well rounded-[20px] p-5"><p className="font-semibold">Belum ada menu</p><button type="button" className="cb-btn cb-btn-ink mt-3" onClick={() => { onClose(); onGo("data"); }}><Store size={16} aria-hidden="true" />Tambah menu</button></div>
         ) : (
           <>
-            {!tulis || tulisan.trim() ? <p className="cb-well flex gap-3 rounded-[20px] p-4 text-[15px] leading-relaxed"><Karakter agen={jenis} ukuran={34} /><span aria-live="polite">{hari === "pilih" && !pilihHari.length ? "Pilih harinya dulu." : <Kalimat job={{ agent: jenis, ...jadwal, note, time: jam || "00:00", prompt, destination }} ws={ws} />}</span></p> : null}
+            {!tulis || tulisan.trim() ? <p className="cb-well flex gap-3 rounded-[20px] p-4 text-[15px] leading-relaxed"><Karakter agen={jenis} ukuran={34} /><span aria-live="polite">{hari === "pilih" && !pilihHari.length ? "Pilih harinya dulu." : <Kalimat job={{ agent: jenis, ...jadwal, note, time: jam || "00:00", prompt, destination, report: laporan }} ws={ws} />}</span></p> : null}
             {perluMenu ? (
               <fieldset className="grid grid-cols-2 gap-3">
                 <legend className="mb-3 font-semibold">Menu apa?</legend>
@@ -229,19 +253,19 @@ function FormTugas({ job, jenisAwal, ws, onClose, onGo, toast }: { job?: Automat
                 <label className="flex items-center gap-2 text-[13px] font-medium">Jam lain<input type="time" className="cb-input h-11! w-[124px]!" min="07:00" max="23:00" value={jam} onChange={(e) => setJam(e.target.value)} /></label>
               </div>
             </fieldset>
+            <fieldset><legend className="mb-3 font-semibold">Kirim ke mana?</legend>
+              <p className="flex items-center gap-2.5"><Bell size={17} className="cb-muted flex-none" aria-hidden="true" />{destination === "approval" ? "Persetujuan" : "Chat HQ"}</p>
+              <label className="rk-opsi mt-3 gap-2"><input type="checkbox" checked={pakaiEmail} onChange={(e) => { setPakaiEmail(e.target.checked); setGalatEmail(""); }} /><Mail size={16} aria-hidden="true" />Kirim juga ke email</label>
+              {pakaiEmail ? <IsianEmail value={email} onChange={setEmail} ketik={ketikEmail} onKetik={setKetikEmail} saran={akun.email} galat={galatEmail} onGalat={setGalatEmail} /> : null}
+            </fieldset>
           </>
         )}
       </div>
       <footer className="border-t border-[var(--cb-line)] p-6 max-sm:p-5">
         {galat ? <p role="alert" className="mb-3 font-semibold text-[var(--cb-down)]">{ramah(galat)}</p> : null}
-        {hapus && job ? (
-          <div className="flex flex-wrap items-center justify-end gap-2"><p className="mr-auto font-semibold">Hapus tugas dan riwayatnya?</p><button type="button" className="cb-btn" onClick={() => setHapus(false)}>Batal</button><button type="button" className="cb-btn cb-btn-ink" disabled={sibuk} onClick={async () => { if (await kirim(() => pintu.hapusOtomatis(job.id))) onClose(); }}><Trash2 size={16} aria-hidden="true" />Hapus tugas</button></div>
-        ) : (
           <div className="flex items-center gap-2">
-            {job ? <button type="button" className="cb-btn cb-btn-ghost text-[var(--cb-down)]!" onClick={() => setHapus(true)}><Trash2 size={16} aria-hidden="true" />Hapus</button> : null}
             {perluMenu && !ws.offers.length ? null : <button type="submit" className="cb-btn cb-btn-ink ml-auto h-12! max-sm:flex-1" disabled={sibuk}>{job ? <Check size={16} aria-hidden="true" /> : <Power size={16} aria-hidden="true" />}{job ? "Simpan" : "Nyalakan"}</button>}
           </div>
-        )}
       </footer>
     </form>
   );

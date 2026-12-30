@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { buatAlur } from "./alur";
 import { judulTugas } from "./bahasa";
+import { denganIngatan } from "./chat-hq";
 import { kedaiPagi, pakaiDataOri } from "./data-ori";
 import { nextAutomationSlot, recordEvaluation, runPlanFromChat, triggerAutomationNow, type AutomationJob, type Workspace } from "./mesin/workspace-model";
 import { actions, getState } from "./mesin/workspace-store";
@@ -26,7 +27,7 @@ export function useCeritaDemo(ws: Workspace | undefined): boolean {
       // Tugas dianggap sudah ada sejak minggu lalu, jadi malam dan pagi terakhirnya sempat berjalan.
       let w: Workspace = { ...pakaiDataOri(awal, now), automations: awal.automations.map((j) => ({ ...j, name: judulTugas(j), createdAt: now - 9 * 86_400_000 })) };
       const malam = slotLalu(w.automations[0], now) ?? now;
-      const promo = (offerId: string, targetQty: number, priceIdr: number, teks: string) => (t: number) => { const lama = w; w = runPlanFromChat(w, { offerId, targetQty, priceIdr, budgetIdr: null }, teks, { role, now: t }); w.chat.at(-1)!.alur = buatAlur(lama, w); w.chat.slice(lama.chat.length).forEach((m) => { m.percakapan = `contoh-${t}`; }); };
+      const promo = (offerId: string, targetQty: number, priceIdr: number, teks: string) => (t: number) => { const lama = w; w = denganIngatan(lama, runPlanFromChat(w, { offerId, targetQty, priceIdr, budgetIdr: null }, teks, { role, now: t })); w.chat.at(-1)!.alur = buatAlur(lama, w); w.chat.slice(lama.chat.length).forEach((m) => { m.percakapan = `contoh-${t}`; }); };
       const acara: { t: number; jalan: (t: number) => void }[] = [
         { t: now - 5 * 86_400_000, jalan: promo("paket-wisuda", 10, 22000, "Siapkan 10 Paket Wisuda harga Rp22.000.") },
         { t: now - 3 * 86_400_000, jalan: (t) => { w = recordEvaluation(w, w.plans[0].id, 9, { role, now: t }).ws; } },

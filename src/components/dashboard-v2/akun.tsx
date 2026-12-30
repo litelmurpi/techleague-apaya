@@ -12,7 +12,7 @@ import { ramah } from "./bahasa";
 const inisial = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase()).join("");
 const MILIK_SENDIRI = "ws-custom-";
 
-export function GantiAkun({ role, ws, usaha, pemilik, staf, toast, onGanti }: { role: Role; ws: Workspace; usaha: Workspace[]; pemilik: string; staf: string; toast: (t: string) => void; onGanti: (r: Role) => void }) {
+export function GantiAkun({ role, ws, usaha, pemilik, staf, demo, toast, onGanti }: { role: Role; ws: Workspace; usaha: Workspace[]; pemilik: string; staf: string; demo: boolean; toast: (t: string) => void; onGanti: (r: Role) => void }) {
   const [buka, setBuka] = useState(false);
   const [form, setForm] = useState(0);
   const [hapus, setHapus] = useState<Workspace | null>(null);
@@ -37,10 +37,10 @@ export function GantiAkun({ role, ws, usaha, pemilik, staf, toast, onGanti }: { 
       <AnimatePresence>
         {buka ? (
           <motion.div className="cb-float absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] rounded-[22px] p-2" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }} transition={{ duration: 0.22 }}>
-            <p className="cb-muted px-3 pb-1 pt-2 text-[12.5px] font-medium">Ganti akun</p>
-            <ul>{akun.map((a) => <li key={a.role}><button type="button" className="rk-baris py-2.5!" aria-current={a.role === role ? "true" : undefined} onClick={() => void ganti(a)}><span className="rk-foto" data-peran={a.role} aria-hidden="true">{inisial(a.nama)}</span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{a.nama}</b><span className="cb-muted text-[12.5px]">{a.jabatan}</span></span>{a.role === role ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
+            <p className="cb-muted px-3 pb-1 pt-2 text-[12.5px] font-medium">{demo ? "Ganti akun" : "Akun"}</p>
+            <ul>{akun.filter((a) => demo || a.role === role).map((a) => <li key={a.role}><button type="button" className="rk-baris py-2.5!" aria-current={a.role === role ? "true" : undefined} onClick={() => void ganti(a)}><span className="rk-foto" data-peran={a.role} aria-hidden="true">{inisial(a.nama)}</span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{a.nama}</b><span className="cb-muted text-[12.5px]">{a.jabatan}</span></span>{a.role === role ? <Check size={17} aria-hidden="true" /> : null}</button></li>)}</ul>
             <p className="cb-muted px-3 pb-1 pt-3 text-[12.5px] font-medium">Usaha</p>
-            <ul>{usaha.map((w) => <li key={w.id} className="flex items-center gap-1"><button type="button" className="rk-baris min-w-0 flex-1 py-2.5!" aria-current={w.id === ws.id ? "true" : undefined} onClick={() => void pindah(w)}><Store size={17} className="cb-muted flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate font-medium">{w.name}</span>{w.id === ws.id ? <Check size={17} aria-hidden="true" /> : null}</button>{role === "OWNER" && w.id.startsWith(MILIK_SENDIRI) ? <button type="button" className="grid h-11 w-11 flex-none place-items-center rounded-full text-[var(--cb-down)] hover:bg-[var(--cb-well)]" aria-label={`Hapus ${w.name}`} onClick={() => { setBuka(false); setHapus(w); }}><Trash2 size={17} aria-hidden="true" /></button> : null}</li>)}</ul>
+            <ul>{usaha.map((w) => <li key={w.id} className="flex items-center gap-1"><button type="button" className="rk-baris min-w-0 flex-1 py-2.5!" aria-current={w.id === ws.id ? "true" : undefined} onClick={() => void pindah(w)}><Store size={17} className="cb-muted flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate font-medium">{w.name}</span>{w.id === ws.id ? <Check size={17} aria-hidden="true" /> : null}</button>{role === "OWNER" && demo && w.id.startsWith(MILIK_SENDIRI) ? <button type="button" className="grid h-11 w-11 flex-none place-items-center rounded-full text-[var(--cb-down)] hover:bg-[var(--cb-well)]" aria-label={`Hapus ${w.name}`} onClick={() => { setBuka(false); setHapus(w); }}><Trash2 size={17} aria-hidden="true" /></button> : null}</li>)}</ul>
             {role === "OWNER" && !usaha.some((w) => w.id.startsWith(MILIK_SENDIRI)) ? <button type="button" className="rk-baris py-2.5! font-medium" onClick={() => { setBuka(false); setForm(Date.now()); }}><Plus size={17} className="cb-muted flex-none" aria-hidden="true" />Buat usaha sendiri</button> : null}
           </motion.div>
         ) : null}

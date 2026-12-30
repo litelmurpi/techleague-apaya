@@ -24,11 +24,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 
 export const metadata: Metadata = {
-  title: "AI Headquarters | Ruang Kerja Agen AI End-to-End untuk UMKM",
+  title: "Kopilot | Asisten AI untuk kedai kopi",
   description:
-    "Platform agen AI end-to-end untuk UMKM: validasi HPP & margin deterministik, cek stok & perbandingan supplier PO dengan persetujuan pemilik (HITL), poster promo anti-typo, hingga evaluasi pasca-promo.",
+    "Kopilot menghitung untung, memantau stok, menyiapkan belanja, dan membuat promo dari data kedaimu sendiri. Pemilik yang memutuskan.",
   keywords: [
-    "AI Headquarters",
+    "Kopilot",
     "Agentic AI UMKM",
     "HPP UMKM",
     "Tech League 2026",

@@ -144,3 +144,11 @@ describe("usaha lain dan menu nonaktif", () => {
     expect(runHq(w, "Siapkan 10 Es Americano harga Rp15.000", "HQ", O).plans).toHaveLength(0);
   });
 });
+
+it("pemantau stok menyimpan temuan sampai bahannya aman lagi", () => {
+  const a = kedai(), buka = a.temuanStok!.find((t) => t.itemId === "caramel")!;
+  expect(buka).toMatchObject({ nama: "Sirup Karamel", stok: 0 });
+  expect(buka.selesaiAt).toBeUndefined();
+  const b = terimaBarang(a, { isi: { caramel: 5000 }, alasan: "beli langsung" }, S).ws;
+  expect(b.temuanStok!.filter((t) => t.itemId === "caramel")).toMatchObject([{ id: buka.id, selesaiAt: now }]);
+});

@@ -3,12 +3,13 @@
 
 import { useEffect, useState } from "react";
 import { Check, ClipboardCheck, ClipboardList, FileText, Inbox, Minus, Package, Plus, type LucideIcon } from "lucide-react";
-import { formatRupiah } from "./mesin/umkm-engine";
+import { formatQty, formatRupiah } from "./mesin/umkm-engine";
 import type { Workspace } from "./mesin/workspace-model";
-import { Bola, Kosong, Kotak, Tab, type Panel, type Tujuan } from "./bagian";
+import { Bola, Judul, Kosong, Kotak, Tab, type Panel, type Tujuan } from "./bagian";
 import { kapital, untungTeks, waktuTeks } from "./bahasa";
 import { Transaksi } from "./kasir-view";
 import { pintu } from "./pintu";
+import { KartuPrakiraan } from "./prakiraan-view";
 import { daftarKabar, daftarLaporan, jadwalBerikut, judulLaporan, type JenisLaporan, type Kabar, type Laporan } from "./operasional";
 
 const JADWAL: { id: JenisLaporan; judul: string; isi: string }[] = [
@@ -16,7 +17,7 @@ const JADWAL: { id: JenisLaporan; judul: string; isi: string }[] = [
   { id: "bulanan", judul: "Laporan bulanan", isi: "Setiap tanggal 1 jam 07.00, merangkum bulan lalu" },
 ];
 
-export function LaporanView({ ws, toast }: { ws: Workspace; toast: (t: string) => void }) {
+export function LaporanView({ ws, toast, onPanel }: { ws: Workspace; toast: (t: string) => void; onPanel: (p: Panel) => void }) {
   const [tab, setTab] = useState<"laporan" | "transaksi">("laporan");
   const [now] = useState(Date.now);
   const [buka, setBuka] = useState<string | null>(null);
@@ -25,19 +26,38 @@ export function LaporanView({ ws, toast }: { ws: Workspace; toast: (t: string) =
     <div className="rk grid gap-4">
       <div className="max-sm:w-full sm:w-max"><Tab label="Bagian laporan" value={tab} onChange={setTab} items={[{ id: "laporan", label: "Laporan" }, { id: "transaksi", label: "Transaksi" }]} /></div>
       {tab === "transaksi" ? <Transaksi ws={ws} isOwner toast={toast} /> : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid items-start gap-4 max-lg:grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="lg:col-span-2"><KartuPrakiraan ws={ws} now={now} onPanel={onPanel} /></div>
           <Kotak key="laporan" label="Daftar laporan" className="px-5 py-2 max-sm:px-4">
             {laporan.length ? <ul className="divide-y divide-[var(--cb-line)]">{laporan.map((l) => <Baris key={l.id} l={l} buka={buka === l.id} onBuka={() => setBuka(buka === l.id ? null : l.id)} now={now} />)}</ul> : <Kosong icon={FileText} teks="Belum ada laporan" />}
           </Kotak>
+          <div className="grid gap-4">
           <Kotak i={1} label="Jadwal laporan" className="px-5 py-2">
             <ul className="divide-y divide-[var(--cb-line)]">{JADWAL.map((j) => { const nyala = !ws.reportsOff?.[j.id]; return (
               <li key={j.id} className="flex items-center gap-4 py-4"><div className="min-w-0 flex-1"><p className="font-semibold">{j.judul}</p><p className="cb-muted text-[13px]">{j.isi}</p><p className="cb-muted mt-1 text-[13px]">{nyala ? `Berikutnya ${waktuTeks(jadwalBerikut(j.id, now), now)}` : "Sedang mati"}</p></div>
                 <button type="button" role="switch" aria-checked={nyala} aria-label={`Nyalakan ${j.judul.toLowerCase()}`} className="rk-saklar" onClick={async () => { const r = await pintu.aturLaporan(j.id, !nyala); if (!r.ok) toast(r.message); }}><i /></button></li>
             ); })}</ul>
           </Kotak>
+          <PemantauStok ws={ws} now={now} />
+          </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** Apa yang ditemukan pemantau stok, kapan, dan apakah sudah aman lagi. */
+function PemantauStok({ ws, now }: { ws: Workspace; now: number }) {
+  const daftar = [...(ws.temuanStok ?? [])].sort((a, b) => Number(!!a.selesaiAt) - Number(!!b.selesaiAt) || b.at - a.at).slice(0, 6);
+  return (
+    <Kotak i={2} label="Pemantau stok" className="p-5">
+      <Judul icon={Package}>Pemantau stok</Judul>
+      {daftar.length ? <ul className="mt-1.5 divide-y divide-[var(--cb-line)]">{daftar.map((t) => (
+        <li key={t.id} className="py-3 last:pb-0"><p className="flex flex-wrap items-center justify-between gap-2 font-semibold">{t.nama}<span className={`rk-status text-[11.5px]! ${t.selesaiAt ? "" : t.stok ? "is-awas" : "is-stop"}`}>{t.selesaiAt ? "Sudah aman" : t.stok ? "Menipis" : "Habis"}</span></p>
+          <p className="cb-muted text-[13px]">{t.stok ? `Sisa ${formatQty(t.stok, t.unit)} saat ditemukan` : "Habis saat ditemukan"}{t.butuh ? `, perlu ${formatQty(t.butuh, t.unit)}` : ""}</p>
+          <p className="cb-muted text-[13px]">{t.selesaiAt ? `Aman lagi ${waktuTeks(t.selesaiAt, now)}` : kapital(waktuTeks(t.at, now))}</p></li>
+      ))}</ul> : <p className="cb-muted mt-3">Belum ada bahan yang menipis</p>}
+    </Kotak>
   );
 }
 

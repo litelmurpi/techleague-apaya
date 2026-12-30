@@ -66,10 +66,11 @@ export function jadwalTeks({ cadence, days }: Pick<AutomationJob, "cadence" | "d
 }
 
 /** Menebak pekerjaan dari tulisan bebas. Yang tidak dikenali menjadi pengingat biasa, bukan janji yang tidak bisa dikerjakan. */
-export function tafsirTugas(teks: string): "OPS" | "FINANCE" | "HQ" | "CATATAN" {
+export function tafsirTugas(teks: string): "OPS" | "FINANCE" | "HQ" | "CATATAN" | "LAPORAN" {
   const t = teks.toLowerCase();
   if (/belanja|keputusan|persetujuan/.test(t) && /ingat|belum|menunggu|tunggu/.test(t)) return "HQ";
   if (/^\s*(tolong\s+)?ingat/.test(t)) return "CATATAN";
+  if (/\blaporan\b|\bomzet\b|\bpenjualan\b|\brekap\b/.test(t)) return "LAPORAN";
   if (/\bstok\b|\bbahan\b|\brestok\b|\bhabis\b|\bmenipis\b/.test(t)) return "OPS";
   if (/\buntung\b|\bmodal\b|\bmargin\b|\brugi\b/.test(t)) return "FINANCE";
   return "CATATAN";

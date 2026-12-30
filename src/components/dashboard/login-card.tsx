@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
+import { LogoKopilot } from "@/components/kopilot";
 import { movePreset, moveSession } from "@/lib/session-role";
 import type { Role } from "@/lib/workspace-model";
 import { actions } from "@/lib/workspace-store";
@@ -58,17 +59,7 @@ export function LoginCard() {
       <main className="flex flex-1 items-center justify-center px-4 pb-10">
         <div className="d-step-in grid w-full max-w-[920px] overflow-hidden rounded-[20px] border border-[var(--d-line)] bg-[var(--d-surface)] shadow-[0_20px_60px_rgba(17,18,17,0.08)] md:grid-cols-[1fr_1fr]">
           <section className="flex flex-col gap-5 p-6 sm:p-8">
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-9 place-items-center rounded-[10px] bg-[var(--d-ink)] text-[var(--d-on-ink)]" aria-hidden="true">
-                <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor">
-                  <rect x="2" y="2" width="7" height="7" rx="1.5" />
-                  <rect x="11" y="2" width="7" height="7" rx="3.5" />
-                  <rect x="2" y="11" width="7" height="7" rx="1.5" />
-                  <rect x="11" y="11" width="7" height="7" rx="1.5" opacity="0.45" />
-                </svg>
-              </span>
-              <span className="text-[16px] font-semibold">AI Headquarters</span>
-            </div>
+            <LogoKopilot className="h-8 w-auto self-start text-[#251C18]" />
             <div>
               <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Masuk ke workspace</h1>
               <p className="mt-1 text-[14.5px] text-[var(--d-mute)]">Kelola promo, draf PO dan evaluasi usahamu.</p>

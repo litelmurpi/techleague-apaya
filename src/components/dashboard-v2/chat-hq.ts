@@ -1,6 +1,7 @@
 // Aturan rencana di Chat HQ, sama dengan src/server/hq-chat.ts: rencana yang masih terbuka hanya diganti kalau Pemilik memilihnya.
 import { formatRupiah } from "./mesin/umkm-engine";
 import { priceChoiceText, runHq, runPlanFromChat, type AgentKey, type OpenPlan, type Role, type Workspace } from "./mesin/workspace-model";
+import { tanyaData } from "./tanya-pemilik";
 
 type Aktor = { role: Role; now: number };
 export type PilihanHarga = { offerId: string; offerName: string; targetQty: number; priceIdr: number; budgetIdr: number | null; replaces?: OpenPlan | null };
@@ -11,8 +12,20 @@ export function rencanaTerbuka(ws: Workspace, offerId: string): OpenPlan | null 
   return p ? { planId: p.id, version: p.version, targetQty: p.targetQty, priceIdr: p.priceIdr } : null;
 }
 
+/** Hasil promo terakhir untuk menu yang sama, supaya Pemilik tahu dasar sarannya. */
+export function denganIngatan(awal: Workspace, akhir: Workspace): Workspace {
+  const m = akhir.chat.at(-1);
+  if (akhir === awal || m?.role !== "agent") return akhir;
+  const baru = akhir.plans.length > awal.plans.length ? akhir.plans.at(-1) : undefined, kartu = m.cards?.find((c) => c.type === "pricing" || c.type === "replace");
+  const minta = baru ?? kartu, ev = minta && awal.evaluations.findLast((e) => awal.plans.find((p) => p.id === e.planId)?.offerId === minta.offerId);
+  if (!minta || !ev) return akhir;
+  const saranQty = ev.achievementPct < 80 && ev.actualUnitsSold > 0 && minta.targetQty > ev.actualUnitsSold ? ev.actualUnitsSold : null;
+  return { ...akhir, chat: [...akhir.chat.slice(0, -1), { ...m, cards: [{ type: "ingatan", terjual: ev.actualUnitsSold, target: ev.targetQty, saranQty }, ...(m.cards ?? [])] }] };
+}
+
 /** Rencana baru hanya disimpan bila lolos dan tidak menimpa yang lama; selain itu yang bertambah hanya percakapannya. */
-export function tanyaHq(ws: Workspace, teks: string, route: AgentKey, aktor: Aktor): Workspace {
+export const tanyaHq = (ws: Workspace, teks: string, route: AgentKey, aktor: Aktor): Workspace => (aktor.role === "OWNER" ? tanyaData(ws, teks, route, aktor.now) : null) ?? denganIngatan(ws, jawabHq(ws, teks, route, aktor));
+function jawabHq(ws: Workspace, teks: string, route: AgentKey, aktor: Aktor): Workspace {
   const h = runHq(ws, teks, route, aktor);
   const usul = h.plans.length > ws.plans.length ? h.plans.at(-1) : undefined;
   if (!usul) return h;

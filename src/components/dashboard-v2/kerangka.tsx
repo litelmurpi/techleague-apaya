@@ -6,9 +6,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
-import { Bell, ChartColumn, Check, ClipboardList, Clock, LayoutGrid, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Settings, ShoppingBasket, ShoppingCart, Sun, Users, X, Zap, type LucideIcon } from "lucide-react";
+import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, KeyRound, LogOut, MessageSquare, Moon, MoreHorizontal, Package, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Trash2, UserPlus, Users, X, Zap, type LucideIcon } from "lucide-react";
 
 import { GantiAkun } from "./akun";
+import { STYLE } from "./gaya";
+import { IkonKopilot, SimbolKopilot } from "@/components/kopilot";
+import { ALAMAT } from "./alamat";
+import { DaftarStaf } from "./staf-form";
 import { FormPassword, FormProfil } from "./akun-form";
 import { KasirView } from "./kasir-view";
 import { KabarView, LaporanView } from "./laporan-view";
@@ -24,8 +28,10 @@ import { PersetujuanView } from "./persetujuan-view";
 import { PromoView } from "./promo-view";
 import { DataView } from "./data-view";
 import { RiwayatView } from "./riwayat-view";
+import { PanduanView } from "./arah-view";
 import { useAutomationScheduler } from "./mesin/workspace-store";
 import { pintu, useKedai, useKirim } from "./pintu";
+import type { Workspace } from "./mesin/workspace-model";
 
 type Palet = "mono" | "pastel" | "ocean" | "sage";
 type Tema = "light" | "dark";
@@ -40,155 +46,9 @@ const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
 /* =========================================================================
    Styles: tokens per palette and theme, the tiles, a few keyframes.
    ========================================================================= */
-const STYLE = `
-.cb{
-  --cb-glass:rgba(255,255,255,.5);--cb-glass-2:rgba(255,255,255,.66);--cb-glass-3:rgba(255,255,255,.86);--cb-rim:rgba(255,255,255,.82);
-  --cb-float:#fbfcfd;--cb-surface:#fbfcfd;
-  --cb-well:rgba(20,32,42,.06);--cb-line:rgba(20,32,42,.09);--cb-line-2:rgba(20,32,42,.16);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 24px 48px -30px rgba(28,60,82,.3);
-  --cb-shadow-lift:0 1px 2px rgba(20,32,42,.05),0 14px 30px -16px rgba(28,60,82,.3);
-  --cb-shadow-pop:0 24px 60px -18px rgba(20,40,56,.34),0 2px 6px rgba(20,40,56,.08);
-  --cb-text:#14202a;--cb-muted:#4c5a65;--cb-faint:#5f6d78;
-  --cb-primary:#2a6f9a;
-  --cb-pill:#14202a;--cb-on-pill:#f3f7f8;--cb-dock:#14202a;--cb-on-dock:#f3f7f8;
-  --cb-sky:#a9d2f1;--cb-mint:#a7e1ca;--cb-coral:#f6b4a3;
-  --cb-hatch:rgba(42,111,154,.22);--cb-hatch-bg:rgba(42,111,154,.05);
-  --cb-up:#22735c;--cb-up-soft:#d5eee4;--cb-down:#b1412a;--cb-down-soft:#f8e1da;
-  --cb-warn:#85580a;--cb-warn-soft:#f5ead2;
-  --background:var(--cb-bg);--foreground:var(--cb-text);--muted-foreground:var(--cb-muted);--border:var(--cb-line);--card:var(--cb-float);
-  color-scheme:light;color:var(--cb-text);background:var(--cb-bg);
-  font-family:var(--font-urbanist,'Urbanist'),'Urbanist','Avenir Next','Avenir','Segoe UI Variable Display','Segoe UI','Helvetica Neue',ui-sans-serif,system-ui,-apple-system,sans-serif;
-  font-size:14px;font-weight:500;line-height:1.45;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
-}
-.cb[data-theme="dark"]{
-  --cb-bg:#0c1216;--cb-mesh-a:rgba(70,140,200,.32);--cb-mesh-b:rgba(46,160,128,.24);--cb-mesh-c:rgba(230,120,95,.15);
-  --cb-glass:rgba(255,255,255,.05);--cb-glass-2:rgba(255,255,255,.085);--cb-glass-3:#1d272e;--cb-rim:rgba(255,255,255,.075);
-  --cb-float:#1a242b;--cb-surface:#172129;
-  --cb-well:rgba(255,255,255,.065);--cb-line:rgba(255,255,255,.085);--cb-line-2:rgba(255,255,255,.16);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 24px 48px -30px rgba(0,0,0,.7);
-  --cb-shadow-lift:0 1px 2px rgba(0,0,0,.3),0 14px 32px -16px rgba(0,0,0,.75);
-  --cb-shadow-pop:0 24px 60px -18px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.08);
-  --cb-text:#e8eef1;--cb-muted:#a7b3bb;--cb-faint:#8d9aa3;
-  --cb-primary:#79b6e3;
-  --cb-pill:#e8eef1;--cb-on-pill:#0f171c;--cb-dock:rgba(255,255,255,.08);--cb-on-dock:#e8eef1;
-  --cb-hatch:rgba(140,195,235,.26);--cb-hatch-bg:rgba(140,195,235,.06);
-  --cb-up:#6fd3b0;--cb-up-soft:rgba(111,211,176,.13);--cb-down:#f2937c;--cb-down-soft:rgba(242,147,124,.13);
-  --cb-warn:#e8bd62;--cb-warn-soft:rgba(232,189,98,.13);
-  color-scheme:dark;
-}
-.cb[data-palette="mono"]{
-  --cb-bg:#efefed;--cb-mesh-a:#e1e1de;--cb-mesh-b:#f9f9f7;--cb-mesh-c:#e6e6e3;
-  --cb-glass:rgba(255,255,255,.64);--cb-glass-2:rgba(255,255,255,.78);--cb-glass-3:rgba(255,255,255,.94);--cb-rim:rgba(255,255,255,.92);
-  --cb-float:#fcfcfb;--cb-surface:#fcfcfb;
-  --cb-well:rgba(17,17,17,.06);--cb-line:rgba(17,17,17,.09);--cb-line-2:rgba(17,17,17,.17);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 22px 44px -30px rgba(0,0,0,.22);
-  --cb-text:#121212;--cb-muted:#4f4f4c;--cb-faint:#636360;
-  --cb-primary:#121212;
-  --cb-pill:#121212;--cb-on-pill:#f6f6f4;--cb-dock:#121212;--cb-on-dock:#f6f6f4;
-  --cb-sky:#121212;--cb-mint:#ffffff;--cb-coral:#d2d2cd;
-  --cb-hatch:rgba(0,0,0,.16);--cb-hatch-bg:rgba(0,0,0,.035);
-}
-.cb[data-palette="mono"][data-theme="dark"]{
-  --cb-bg:#0b0b0b;--cb-mesh-a:rgba(255,255,255,.05);--cb-mesh-b:rgba(255,255,255,.025);--cb-mesh-c:rgba(255,255,255,.035);
-  --cb-glass:rgba(255,255,255,.045);--cb-glass-2:rgba(255,255,255,.08);--cb-glass-3:#202020;--cb-rim:rgba(255,255,255,.075);
-  --cb-float:#1a1a1a;--cb-surface:#161616;
-  --cb-well:rgba(255,255,255,.065);--cb-line:rgba(255,255,255,.085);--cb-line-2:rgba(255,255,255,.16);
-  --cb-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 24px 48px -30px rgba(0,0,0,.8);
-  --cb-text:#ededeb;--cb-muted:#a9a9a5;--cb-faint:#8e8e8a;
-  --cb-primary:#ededeb;
-  --cb-pill:#ededeb;--cb-on-pill:#111111;--cb-dock:rgba(255,255,255,.08);--cb-on-dock:#ededeb;
-  --cb-sky:#f0f0ee;--cb-mint:#d6d6d2;--cb-coral:#ababa6;
-  --cb-hatch:rgba(255,255,255,.2);--cb-hatch-bg:rgba(255,255,255,.04);
-}
-.cb[data-palette="ocean"]{
-  --cb-bg:#e4ebf0;--cb-mesh-a:#b4d3ef;--cb-mesh-b:#b6e2e6;--cb-mesh-c:#cfe0f3;
-  --cb-sky:#9fcbef;--cb-mint:#9fdce0;--cb-coral:#8fc6d6;
-}
-.cb[data-palette="ocean"][data-theme="dark"]{
-  --cb-bg:#0a1118;--cb-mesh-a:rgba(60,130,200,.34);--cb-mesh-b:rgba(40,160,170,.24);--cb-mesh-c:rgba(90,140,210,.16);
-}
-.cb[data-palette="sage"]{
-  --cb-bg:#e9ebe4;--cb-mesh-a:#cfe3c8;--cb-mesh-b:#e6e2c6;--cb-mesh-c:#c9e2d6;
-  --cb-primary:#2f6b4f;
-  --cb-sky:#bfe0c4;--cb-mint:#a9dcc6;--cb-coral:#e9c9a7;
-  --cb-hatch:rgba(47,107,79,.22);--cb-hatch-bg:rgba(47,107,79,.05);
-}
-.cb[data-palette="sage"][data-theme="dark"]{
-  --cb-bg:#0c120f;--cb-mesh-a:rgba(80,160,110,.28);--cb-mesh-b:rgba(200,180,90,.14);--cb-mesh-c:rgba(60,150,130,.2);
-  --cb-primary:#8fd1ad;
-  --cb-hatch:rgba(150,215,175,.26);--cb-hatch-bg:rgba(150,215,175,.06);
-}
-@layer components{
-.cb *,.cb *::before,.cb *::after{box-sizing:border-box}
-.cb button{cursor:pointer}
-.cb :focus-visible{outline:2px solid var(--cb-text);outline-offset:2px}
-.cb ::selection{background:var(--cb-sky);color:#14202a}
-.cb-muted{color:var(--cb-muted)}.cb-faint{color:var(--cb-faint)}
-.cb-pane{position:relative;min-width:0;border-radius:22px;background:var(--cb-glass);box-shadow:inset 0 0 0 1px var(--cb-rim),var(--cb-shadow)}
-.cb-float{background:var(--cb-float);box-shadow:var(--cb-shadow-pop),inset 0 0 0 1px var(--cb-line)}
-.cb-well{background:var(--cb-well)}
-.cb-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 16px;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);font-weight:600;font-size:13.5px;white-space:nowrap;transition:background-color .2s,color .2s}
-.cb-btn:hover{background:var(--cb-glass-3)}
-.cb-btn-ink{background:var(--cb-pill);color:var(--cb-on-pill);box-shadow:none}
-.cb-btn-ink:hover{background:color-mix(in srgb,var(--cb-pill) 84%,var(--cb-primary))}
-.cb-btn-ghost{background:transparent;box-shadow:none;color:var(--cb-muted)}
-.cb-btn-ghost:hover{background:var(--cb-well);color:var(--cb-text)}
-.cb-btn-sm{height:34px;padding:0 13px;font-size:12.5px}
-.cb-input{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;transition:box-shadow .2s}
-.cb-input::placeholder{color:var(--cb-faint)}
-.cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
-.cb-hatch{background:repeating-linear-gradient(-45deg,var(--cb-hatch) 0 2px,transparent 2px 7px),var(--cb-hatch-bg)}
-.cb-mesh i{position:absolute;border-radius:50%;filter:blur(60px);opacity:.95}
-.cb-mesh i:nth-child(1){width:62vmax;height:62vmax;left:-18vmax;top:-24vmax;background:radial-gradient(closest-side,var(--cb-mesh-a),transparent);animation:cb-drift-a 26s ease-in-out infinite alternate}
-.cb-mesh i:nth-child(2){width:70vmax;height:70vmax;right:-24vmax;bottom:-30vmax;background:radial-gradient(closest-side,var(--cb-mesh-b),transparent);animation:cb-drift-b 32s ease-in-out infinite alternate}
-.cb-mesh i:nth-child(3){width:46vmax;height:46vmax;right:8vmax;top:-16vmax;background:radial-gradient(closest-side,var(--cb-mesh-c),transparent);animation:cb-drift-c 22s ease-in-out infinite alternate}
-@keyframes cb-drift-a{to{transform:translate3d(8vmax,6vmax,0) scale(1.08)}}
-@keyframes cb-drift-b{to{transform:translate3d(-7vmax,-5vmax,0) scale(1.1)}}
-@keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
-.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;transition:opacity .2s,background-color .2s}
-.cb-dock-btn:hover,.cb-dock-btn:focus-visible,.cb-dock-btn[aria-current="page"],.cb-dock-btn[aria-expanded="true"]{opacity:1;background:rgba(255,255,255,.13)}
-.cb-dock-btn:focus-visible{outline-color:var(--cb-on-dock)}
-.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
-.cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:6px 10px;border-radius:10px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:12.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
-.cb-dock-btn:hover .cb-tipr,.cb-dock-btn:focus-visible .cb-tipr{opacity:1}
-@media (max-width:1023.98px){
-  .cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}
-  .cb-tipr{display:none}
-}
-.cb-trace{--background:var(--cb-surface);--foreground:var(--cb-text);--card:var(--cb-surface);--muted:var(--cb-well);--muted-foreground:var(--cb-muted);--border:var(--cb-line-2);--ring:var(--cb-primary);
-  --color-background:var(--background);--color-foreground:var(--foreground);--color-card:var(--card);--color-muted:var(--muted);--color-muted-foreground:var(--muted-foreground);--color-border:var(--border);min-width:0;color:var(--cb-text)}
-.cb-trace .stroke-neutral-300{stroke:var(--cb-line-2)}
-.cb-trace .stroke-rose-300{stroke:var(--cb-down)}
-.cb-trace .text-rose-600{color:var(--cb-down)}
-.cb-trace .grid{transition-property:grid-template-rows,opacity,visibility}
-.cb-trace .grid-rows-\[0fr\]{visibility:hidden}
-.cb-trace.is-live [style*="agent-row-in"]{animation-delay:0ms !important}
-.cb-trace:not(.is-live) [style*="agent-row-in"]{animation:none !important}
-.cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
-.cb-noscroll{scrollbar-width:none}.cb-noscroll::-webkit-scrollbar{display:none}
-
- .cb select option{background:var(--cb-float);color:var(--cb-text)}
-
-.cb-dock-btn[data-on="true"]{opacity:1;background:rgba(255,255,255,.13)}
-.cb-dock-btn[data-on="true"]::after{content:'';position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[data-on="true"]::after{background:#fff}
-@media (prefers-reduced-motion:reduce){.cb-mesh i{animation:none}}
-::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
-}
-`;
-
 /* =========================================================================
    Small pieces
    ========================================================================= */
-function Logo({ className = "" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path d="M4.5 3.5h15v4.2h-4.6v4.4h-4.4v4.4H6.6v4h-2.1z" fill="currentColor" />
-    </svg>
-  );
-}
-
 /** Equal-column segmented control: the pill only ever moves on x. */
 function Segmented<T extends string>({ items, value, onChange, label, tabs = false }: {
   items: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string; tabs?: boolean;
@@ -400,7 +260,7 @@ function PalettePicker({ value, onChange }: { value: Palet; onChange: (p: Palet)
     refs.current[n]?.focus();
   };
   return (
-    <div role="radiogroup" aria-labelledby="cb-set-pal" className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-4">
+    <div role="radiogroup" aria-labelledby="cb-set-pal" className="grid grid-cols-[repeat(auto-fit,minmax(118px,1fr))] gap-2">
       {PALETTE_OPTS.map((p, i) => {
         const on = p.id === value;
         return (
@@ -444,34 +304,51 @@ function SettingsView({ theme, palette, onTheme, onPalette, toast }: {
   theme: Tema; palette: Palet; toast: (t: string) => void;
   onTheme: (t: Tema, el?: HTMLElement | null) => void; onPalette: (p: Palet) => void;
 }) {
-  const { ws, role, akun } = useKedai()!;
-  const aku = akun[role];
-  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- muat penuh, supaya data usaha di memori ikut hilang
-  const keluar = async () => { const r = await pintu.keluar(); if (r.ok) window.location.assign("/login"); else toast(r.message); };
+  const { ws, role, akun, demo, staf } = useKedai()!;
+  const router = useRouter(), aku = akun[role];
+  const [gantiSandi, setGantiSandi] = useState(false), [pergi, setPergi] = useState(false);
+  // Saat tersambung, muat penuh halaman ini supaya data usaha di memori ikut hilang.
+  const keluar = async () => { const r = await pintu.keluar(); if (r.ok) router.push(ALAMAT.masuk); else toast(r.message); };
   return (
-    <div className="grid gap-4 pb-2">
-      <SetCard i={0} title="Profil"><FormProfil key={role + aku.email} akun={aku} toast={toast} /></SetCard>
-      <SetCard i={1} title="Password"><FormPassword key={role} akun={aku} toast={toast} /></SetCard>
-      <SetCard i={2} title="Tampilan">
-        <Row title="Tema">
-          <Segmented<Tema>
-            items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
-            value={theme}
-            label="Tema"
-            onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
-          />
-        </Row>
+    <div className="grid items-start gap-4 pb-2 lg:grid-cols-2">
+      <div className="grid gap-4">
+      <SetCard i={0} title="Akun">
+        {demo ? <Row title="Pakai untuk usahamu sendiri"><button type="button" className="cb-btn cb-btn-ink" onClick={() => router.push(ALAMAT.daftar)}><UserPlus size={16} aria-hidden="true" />Buat akun</button></Row> : <>
+          <FormProfil key={role + aku.email} akun={aku} toast={toast} />
+          <div className="border-t border-[var(--cb-line)] pt-4">
+            {gantiSandi ? <FormPassword key={role} akun={aku} toast={toast} onTutup={() => setGantiSandi(false)} /> : <Row title="Password"><button type="button" className="cb-btn" onClick={() => setGantiSandi(true)}><KeyRound size={16} aria-hidden="true" />Ganti password</button></Row>}
+          </div>
+        </>}
         <div className="border-t border-[var(--cb-line)] pt-4">
-          <Row id="cb-set-pal" title="Warna"><PalettePicker value={palette} onChange={onPalette} /></Row>
+          <Row title={demo ? "Selesai mencoba" : "Keluar dari akun"}><button type="button" className="cb-btn" onClick={() => (demo ? setPergi(true) : void keluar())}><LogOut size={16} aria-hidden="true" />Keluar</button></Row>
         </div>
+        <Konfirmasi buka={pergi} judul="Keluar sekarang?" aksi="Keluar" onBatal={() => setPergi(false)} onYa={() => { setPergi(false); void keluar(); }}>
+          Semua yang kamu ubah akan kembali ke awal. Untuk pindah peran saja, pakai menu akun di kanan atas.
+        </Konfirmasi>
       </SetCard>
-      {role === "OWNER" ? <FormNamaUsaha key={ws.id + ws.name} nama={ws.name} toast={toast} /> : null}
-      <button type="button" className="cb-btn h-12! justify-self-start max-sm:w-full" onClick={() => void keluar()}><LogOut size={16} aria-hidden="true" />Keluar dari akun</button>
+      {role === "OWNER" && !demo ? <SetCard i={1} title="Staf"><DaftarStaf key={ws.id} staf={staf} toast={toast} /></SetCard> : null}
+      </div>
+      <div className="grid gap-4">
+        <SetCard i={1} title="Tampilan">
+          <Row title="Tema">
+            <Segmented<Tema>
+              items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
+              value={theme}
+              label="Tema"
+              onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+            />
+          </Row>
+          <div className="grid gap-3 border-t border-[var(--cb-line)] pt-4"><b id="cb-set-pal" className="font-semibold">Warna</b><PalettePicker value={palette} onChange={onPalette} /></div>
+        </SetCard>
+        {role === "OWNER" ? <KartuUsaha key={ws.id + ws.name} ws={ws} demo={demo} toast={toast} /> : null}
+      </div>
     </div>
   );
 }
 
-function FormNamaUsaha({ nama, toast }: { nama: string; toast: (t: string) => void }) {
+/** Di demo, usaha buatan sendiri bisa dihapus dan usaha bawaan bisa dikembalikan ke isi awalnya; di server keduanya POST /api/demo/reset. Akun sungguhan belum bisa menghapus usahanya. */
+function KartuUsaha({ ws, demo, toast }: { ws: Workspace; demo: boolean; toast: (t: string) => void }) {
+  const nama = ws.name, milik = ws.presetKey === "custom";
   const [isi, setIsi] = useState(nama);
   const [tanya, setTanya] = useState(false);
   const { sibuk, galat, setGalat, kirim } = useKirim();
@@ -480,24 +357,25 @@ function FormNamaUsaha({ nama, toast }: { nama: string; toast: (t: string) => vo
     if (isi.trim().length < 3) return setGalat("Isi nama usahanya, minimal 3 huruf.");
     if (await kirim(() => pintu.namaUsaha(isi.trim()))) toast("Nama usaha tersimpan");
   };
+  const jalankan = async () => { const r = await (milik ? pintu.hapusUsaha(ws.id) : pintu.pulihkanDemo()); setTanya(false); toast(!r.ok ? r.message : milik ? `${nama} dihapus` : "Data kembali ke awal"); };
   return (
-    <SetCard i={3} title="Usaha">
-      <form onSubmit={simpan} noValidate className="flex flex-wrap items-end gap-3">
-        <label className="grid min-w-0 flex-1 basis-[240px] gap-1.5"><span className="text-[13px] font-medium">Nama usaha</span><input className="cb-input h-12!" value={isi} maxLength={60} aria-invalid={!!galat} onChange={(e) => { setIsi(e.target.value); setGalat(""); }} /></label>
+    <SetCard i={2} title="Usaha">
+      {milik ? <form onSubmit={simpan} noValidate className="flex flex-wrap items-end gap-3">
+        <label className="grid min-w-0 flex-1 basis-[200px] gap-1.5"><span className="text-[13px] font-medium">Nama usaha</span><input className="cb-input h-12!" value={isi} maxLength={60} aria-invalid={!!galat} onChange={(e) => { setIsi(e.target.value); setGalat(""); }} /></label>
         <button type="submit" className="cb-btn cb-btn-ink h-12!" disabled={sibuk || isi.trim() === nama}>{sibuk ? "Menyimpan" : "Simpan"}</button>
-      </form>
+      </form> : null}
       {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
-      <div className="border-t border-[var(--cb-line)] pt-4">
-        <Row title="Kembalikan ke data awal"><button type="button" className="cb-btn" onClick={() => setTanya(true)}>Kembalikan</button></Row>
-      </div>
-      <Konfirmasi buka={tanya} judul="Kembalikan ke data awal?" aksi="Kembalikan" onBatal={() => setTanya(false)} onYa={async () => { const r = await pintu.pulihkanDemo(); setTanya(false); toast(r.ok ? "Data kembali ke awal" : r.message); }}>
-        Semua penjualan, stok, promo, dan pengaturan yang kamu ubah akan hilang.
+      {demo ? <div className={milik ? "border-t border-[var(--cb-line)] pt-4" : ""}>
+        <Row title={milik ? "Hapus usaha ini" : "Kembalikan ke data awal"}><button type="button" className={`cb-btn ${milik ? "text-[var(--cb-down)]!" : ""}`} onClick={() => setTanya(true)}>{milik ? <Trash2 size={16} aria-hidden="true" /> : <RotateCcw size={16} aria-hidden="true" />}{milik ? "Hapus usaha" : "Kembalikan"}</button></Row>
+      </div> : null}
+      <Konfirmasi buka={tanya} judul={milik ? `Hapus ${nama}?` : "Kembalikan ke data awal?"} aksi={milik ? "Hapus usaha" : "Kembalikan"} onBatal={() => setTanya(false)} onYa={jalankan}>
+        {milik ? "Menu, stok, penjualan, promo, dan percakapannya akan hilang." : "Semua usaha kembali ke isi awalnya, dan usaha buatanmu ikut dihapus."}
       </Konfirmasi>
     </SetCard>
   );
 }
 
-type View = "dashboard" | "chat" | "approvals" | "promo" | "laporan" | "automations" | "data" | "audit" | "kabar" | "kasir" | "stok" | "tugas-staf" | "settings";
+type View = "dashboard" | "chat" | "approvals" | "promo" | "laporan" | "automations" | "data" | "audit" | "kabar" | "kasir" | "stok" | "tugas-staf" | "panduan" | "settings";
 /** Alamat dasar dashboard. Saat menggantikan yang lama, ubah ini dan pindahkan folder rutenya. */
 const DASAR = "/mockup-v2";
 const PAGES: Record<View, { id: View; label: string; icon: LucideIcon; alamat: string }> = {
@@ -513,14 +391,17 @@ const PAGES: Record<View, { id: View; label: string; icon: LucideIcon; alamat: s
   data: { id: "data", label: "Menu & Supplier", icon: Package, alamat: "menu" },
   audit: { id: "audit", label: "Riwayat", icon: Clock, alamat: "riwayat" },
   automations: { id: "automations", label: "Tugas", icon: Zap, alamat: "tugas" },
+  panduan: { id: "panduan", label: "Panduan", icon: CircleHelp, alamat: "panduan" },
   settings: { id: "settings", label: "Pengaturan", icon: Settings, alamat: "pengaturan" },
 };
-/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Kasir juga boleh dibuka Pemilik (PRD), lewat tombol di Ringkasan. */
+/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Kasir dan Stok juga boleh dibuka Pemilik, lewat menu Usaha. */
 const MENU_PERAN: Record<"OWNER" | "STAFF", View[]> = {
   OWNER: ["dashboard", "chat", "approvals", "promo", "laporan", "automations", "data"],
   STAFF: ["kasir", "stok", "tugas-staf", "chat"],
 };
-const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["kasir", "tugas-staf", "audit", "kabar", "settings"], STAFF: ["settings"] };
+const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["stok", "kasir", "tugas-staf", "audit", "kabar", "panduan", "settings"], STAFF: ["panduan", "settings"] };
+/** Bagian di dalam menu Usaha, sama dengan PR 34. */
+const USAHA: View[] = ["data", "stok", "kasir", "audit"];
 function MoreSheet({ view, onGo, onClose, triggerRef, nama, isi }: { nama: (v: View) => string; isi: View[]; view: View; onGo: (v: View) => void; onClose: () => void; triggerRef: RefObject<HTMLButtonElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => { onClose(); triggerRef.current?.focus(); }, [onClose, triggerRef]);
@@ -667,20 +548,21 @@ export function Kerangka() {
   const storeName = ws.name;
   const openOrders = ws.drafts.filter(d => ["PENDING", "STALE", "BLOCKED"].includes(d.status)).length;
   const lihat: View = boleh ? view : pertama;
-  const tabValue: View = lihat === "audit" ? "data" : role === "OWNER" && lihat === "tugas-staf" ? "automations" : lihat;
-  const subs = tabValue === "data" ? [PAGES.data, PAGES.audit] : null;
+  const tabValue: View = role === "OWNER" && USAHA.includes(lihat) ? "data" : role === "OWNER" && lihat === "tugas-staf" ? "automations" : lihat;
+  const subs = role === "OWNER" && tabValue === "data" ? USAHA.map((v) => PAGES[v]) : null;
   const nama = (v: View) => (v === "chat" && role === "STAFF" ? "Asisten" : PAGES[v].label);
   const tugasBuka = (ws.staffTasks ?? []).filter((t) => !t.selesaiAt).length;
   const belumDibaca = role === "OWNER" ? kabarBaru(ws, jam) : 0;
   const tabItems = MENU_PERAN[role].map(id => ({
     ...PAGES[id],
-    label: nama(id),
+    label: id === "data" ? "Usaha" : nama(id),
     count: id === "approvals" ? openOrders : id === "tugas-staf" ? tugasBuka || undefined : undefined,
   }));
   const isiLembar: View[] = [...MENU_PERAN[role], ...TAMBAHAN[role]].filter((v) => !(role === "OWNER" ? ["dashboard", "approvals", "chat", "kabar", "tugas-staf"] : ["kasir", "stok", "tugas-staf", "chat"]).includes(v));
   const inSheet = isiLembar.includes(lihat);
   const dockBtns: { id: string; label: string; icon: LucideIcon; onClick: (el: HTMLButtonElement) => void; current?: boolean; expanded?: boolean; count?: number; className?: string }[] = [
     { id: "chat", label: nama("chat"), icon: MessageSquare, onClick: () => go("chat"), current: lihat === "chat" },
+    { id: "panduan", label: "Panduan", icon: CircleHelp, onClick: () => go("panduan"), current: lihat === "panduan", className: "max-lg:hidden" },
     { id: "settings", label: "Pengaturan", icon: Settings, onClick: () => go("settings"), current: view === "settings", className: "max-lg:hidden" },
 
     { id: "more", label: "Halaman lain", icon: MoreHorizontal, onClick: () => setMoreSheet((o) => !o), expanded: moreSheet, className: "lg:hidden" },
@@ -712,7 +594,7 @@ export function Kerangka() {
               transition={{ duration: 0.7, ease: EXPO, delay: 0.1 }}
             >
               {role === "STAFF" ? (["kasir", "stok"] as const).map((v) => { const Ikon = PAGES[v].icon; return <button key={v} type="button" onClick={() => go(v)} aria-current={lihat === v ? "page" : undefined} aria-label={nama(v)} className="cb-dock-btn lg:hidden"><Ikon size={18} aria-hidden="true" /></button>; }) : <>
-              <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined} aria-label="Ringkasan" className="cb-dock-btn lg:hidden"><Logo className="h-[18px] w-[18px]" /></button>
+              <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined} aria-label="Ringkasan" className="cb-dock-btn lg:hidden"><SimbolKopilot className="h-[22px] w-[22px]" /></button>
               <button type="button" onClick={() => go("approvals")} aria-current={view === "approvals" ? "page" : undefined} aria-label={`Persetujuan, ${openOrders} terbuka`} className="cb-dock-btn lg:hidden">
                 <ShoppingCart size={18} aria-hidden="true" />
                 <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{openOrders}</span>
@@ -753,7 +635,7 @@ export function Kerangka() {
             transition={{ duration: 0.7, ease: EXPO }}
           >
             <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${storeName}: dashboard`}>
-              <span className="grid h-10 w-10 flex-none place-items-center rounded-[13px] bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"><Logo className="h-5 w-5" /></span>
+              <IkonKopilot className="h-10 w-10 flex-none" />
               <span className={`grid min-w-0 leading-[1.2] lg:max-[1400px]:hidden`}>
                 <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{storeName}</b>
                 <small className="cb-muted truncate text-xs">{ws.outletName} · {role === "OWNER" ? "Pemilik" : "Staf"}</small>
@@ -764,14 +646,14 @@ export function Kerangka() {
             </div>
             <div className="flex items-center gap-2.5 justify-self-end">
               {role === "OWNER" && <TanyaHQ ws={ws} onPanel={setPanel} onGo={go} />}
-              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={kedai.akun.OWNER.nama} staf={kedai.akun.STAFF.nama} toast={toast} onGanti={(r) => go(MENU_PERAN[r][0])} />
+              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={kedai.akun.OWNER.nama} staf={kedai.akun.STAFF.nama} demo={kedai.demo} toast={toast} onGanti={(r) => go(MENU_PERAN[r][0])} />
             </div>
           </motion.header>
 
           <main ref={mainRef} className={`cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7 ${lihat === "chat" ? "lg:flex lg:flex-col lg:pb-4" : ""}`}>
             {/* page head: the title, the glass row of sub-pages, live shoppers */}
             <div className="mb-5 flex min-h-12 flex-wrap items-center gap-x-[clamp(20px,2.4vw,36px)] gap-y-3 max-md:mb-4">
-              <RiseTitle key={lihat + role} text={nama(lihat)} />
+              <RiseTitle key={lihat + role} text={lihat === "chat" && role === "OWNER" ? "Headquarters" : nama(lihat)} />
               {subs && (
                 <motion.div key={`sub-${tabValue}`} className="min-w-0 max-w-full max-md:order-3" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5, ease: EXPO }}>
                   <PillTabs<View>
@@ -794,10 +676,11 @@ export function Kerangka() {
                   : lihat === "chat" ? <ChatView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} onPanel={setPanel} onGo={go} />
                   : lihat === "approvals" ? <PersetujuanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
                   : lihat === "promo" ? <PromoView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
-                  : lihat === "laporan" ? <LaporanView key={ws.id} ws={ws} toast={toast} />
+                  : lihat === "laporan" ? <LaporanView key={ws.id} ws={ws} toast={toast} onPanel={setPanel} />
                   : lihat === "kabar" ? <KabarView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
                   : lihat === "data" ? <DataView key={ws.id} ws={ws} toast={toast} />
                   : lihat === "audit" ? <RiwayatView key={ws.id} ws={ws} />
+                  : lihat === "panduan" ? <PanduanView key={ws.id + role} ws={ws} role={role} onGo={go} />
                   : lihat === "automations" || lihat === "tugas-staf" ? <TugasHalaman key={ws.id + ws.createdAt + lihat} awal={lihat === "automations" ? "otomatis" : "staf"} ws={ws} onPanel={setPanel} onGo={go} toast={toast} /> : null)}
                 {lihat === "settings" && (
                   <SettingsView

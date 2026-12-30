@@ -7,7 +7,7 @@ import { ArrowUp, Check, BadgeCheck, Calculator, CircleAlert, ClipboardCheck, Co
 import { formatQty, formatRupiah } from "./mesin/umkm-engine";
 import type { AgentKey, Card, ChatMessage, PoDraft, Route, Workspace } from "./mesin/workspace-model";
 import type { PilihanHarga } from "./chat-hq";
-import { pintu, useKirim, type BalasanChat } from "./pintu";
+import { pintu, useKirim, type BalasanChat, type GagalChat } from "./pintu";
 import { PosterSvg } from "@/components/dashboard/poster";
 import { Markdown, StreamingText, ThinkingState, type TraceNode } from "@/components/ui/ai-agent-response";
 import { draftsForCard, threadMessages, threadNeedsAction } from "./mesin/hq-chat-model";
@@ -17,6 +17,9 @@ import { TEMPO, judulAlur, type Langkah } from "./alur";
 import { daftarPercakapan } from "./percakapan";
 import { RiwayatChat } from "./riwayat-chat";
 import { AGEN, kapital, ramah, untungTeks, waktuTeks } from "./bahasa";
+
+/** Di halaman ini HQ ditulis lengkap; di navbar dan pencarian tetap singkat. */
+const namaAgen = (a: AgentKey) => (a === "HQ" ? "Headquarters" : AGEN[a].nama);
 
 type Jalan = { route: Route; teks: string; pratinjau: ChatMessage[]; simpan: () => void };
 type HargaCard = Extract<Card, { type: "pricing" }>;
@@ -69,7 +72,7 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
   const [riwayat, setRiwayat] = useState(false);
   const [info, setInfo] = useState("");
   const [menunggu, setMenunggu] = useState(false);
-  const [galat, setGalat] = useState("");
+  const [gagal, setGagal] = useState<{ route: AgentKey; pesan: string; tanpaAi?: () => void } | null>(null);
   const [now, setNow] = useState(Date.now);
   const ujung = useRef<HTMLDivElement>(null), isi = useRef<HTMLDivElement>(null), ikut = useRef(false), input = useRef<HTMLTextAreaElement>(null);
   const daftarAgen = isOwner ? AGEN_CHAT : (["OPS"] as AgentKey[]);
@@ -100,19 +103,24 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
     utasLalu.current = agen + aktif;
   }, [pesan.length, agen, aktif, kosong, reduce]);
 
-  async function mulaiJalan(route: AgentKey, userText: string, isi: string | PilihanHarga) {
+  async function mulaiJalan(route: AgentKey, userText: string, isi: string | PilihanHarga, pakaiAi = true) {
     if (jalan || menunggu) return;
     const terakhir = dibuka[route] ?? daftarPercakapan(ws, route, isOwner)[0]?.id ?? "baru";
-    setMenunggu(true); setGalat("");
-    let r: BalasanChat | null = null;
-    try { r = await pintu.chat(route, terakhir === "baru" ? `p-${Date.now()}` : terakhir, isi); }
-    catch { setGalat("Pesan belum terkirim. Periksa jaringan, lalu coba lagi."); setTulis((m) => ({ ...m, [route]: m[route] || userText })); }
+    setMenunggu(true); setGagal(null);
+    let r: BalasanChat | GagalChat | null = null;
+    const kembalikan = () => setTulis((m) => ({ ...m, [route]: m[route] || userText }));
+    try { r = await pintu.chat(route, terakhir === "baru" ? `p-${Date.now()}` : terakhir, isi, pakaiAi); }
+    catch { setGagal({ route, pesan: "Pesan belum terkirim. Periksa jaringan, lalu coba lagi." }); kembalikan(); }
     finally { setMenunggu(false); }
     if (!r) return;
+    if ("galat" in r) {
+      kembalikan();
+      return setGagal({ route, pesan: r.galat, ...(r.tanpaAi ? { tanpaAi: () => { setTulis((m) => ({ ...m, [route]: "" })); void mulaiJalan(route, userText, isi, false); } } : {}) });
+    }
     const { pesan: pratinjau, percakapan } = r, simpan = () => { r.simpan(); setNow(Date.now()); };
     setAgen(route); setDibuka((x) => ({ ...x, [route]: percakapan })); ikut.current = true;
     if (reduce || !pratinjau.at(-1)?.alur?.length) return simpan();
-    setInfo(`${AGEN[route].nama} sedang bekerja.`);
+    setInfo(`${namaAgen(route)} sedang bekerja.`);
     setJalan({ route, teks: userText, pratinjau, simpan });
   }
   function selesaiPikir() { if (!jalan) return; jalan.simpan(); setJalan(null); setInfo("Hitungan selesai."); }
@@ -137,8 +145,8 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
   }
 
   const composer = (
-    <>{galat ? <p role="alert" className="mb-2 font-semibold text-[var(--cb-down)]">{galat}</p> : null}<form className="rk-tulis" onSubmit={(e: FormEvent) => { e.preventDefault(); kirim(teks); }}>
-      <textarea ref={input} rows={1} maxLength={500} value={teks} aria-label={`Pesan untuk ${isOwner ? AGEN[agen].nama : "Asisten"}`} placeholder={agen === "HQ" ? "Mau bikin promo apa?" : (isOwner ? `Tanya soal ${AGEN[agen].bidang.toLowerCase()}` : "Tanya stok, promo, atau tugas")} onChange={(e) => setTulis((m) => ({ ...m, [agen]: e.target.value }))} onKeyDown={tombol} />
+    <>{gagal?.route === agen ? <div role="alert" className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[16px] bg-[var(--cb-warn-soft)] px-4 py-3"><p className="flex min-w-0 flex-1 basis-[220px] items-center gap-2 font-semibold"><CircleAlert size={18} className="flex-none text-[var(--cb-warn)]" aria-hidden="true" />{gagal.pesan}</p>{gagal.tanpaAi ? <button type="button" className="cb-btn cb-btn-sm max-sm:w-full" onClick={gagal.tanpaAi}><Calculator size={15} aria-hidden="true" />Jawab tanpa AI</button> : null}</div> : null}<form className="rk-tulis" onSubmit={(e: FormEvent) => { e.preventDefault(); kirim(teks); }}>
+      <textarea ref={input} rows={1} maxLength={500} value={teks} aria-label={`Pesan untuk ${isOwner ? namaAgen(agen) : "Asisten"}`} placeholder={agen === "HQ" ? "Mau bikin promo apa?" : (isOwner ? `Tanya soal ${AGEN[agen].bidang.toLowerCase()}` : "Tanya stok, promo, atau tugas")} onChange={(e) => setTulis((m) => ({ ...m, [agen]: e.target.value }))} onKeyDown={tombol} />
       {disini ? <button key="henti" type="button" className="rk-kirim" aria-label="Hentikan" onClick={henti}><Square size={15} fill="currentColor" aria-hidden="true" /></button>
         : <button key="kirim" type="submit" className="rk-kirim" aria-label="Kirim" disabled={!teks.trim() || !!jalan || menunggu}><ArrowUp size={19} aria-hidden="true" /></button>}
     </form></>
@@ -146,7 +154,7 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
   const barisContoh = (
     <ul className="grid gap-0.5">{(isOwner ? contoh(ws, agen) : contohStaf(ws)).map((c) => <li key={c.teks}><button type="button" className="rk-contoh" disabled={!!jalan} onClick={() => kirim(c.kirim)}><CornerDownRight size={17} className="flex-none" aria-hidden="true" />{c.teks}</button></li>)}</ul>
   );
-  const nama = isOwner ? AGEN[agen].nama : "Asisten";
+  const nama = isOwner ? namaAgen(agen) : "Asisten";
   const buka = (id: string) => { setDibuka((x) => ({ ...x, [agen]: id })); setNow(Date.now()); setRiwayat(false); };
   const tombolan = (
     <>
@@ -163,7 +171,7 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
             {daftarAgen.map((a) => { const akhir = utas(ws, a, isOwner).at(-1); const perlu = threadNeedsAction(ws, a); return (
               <li key={a} className="min-w-0 max-lg:flex-none"><button type="button" className="rk-baris max-lg:rounded-full! max-lg:py-1.5! max-lg:pl-1.5! max-lg:pr-4! max-lg:gap-2!" aria-current={a === agen ? "true" : undefined} onClick={() => { setAgen(a); setNow(Date.now()); }}>
                 <Karakter agen={a} ukuran={34} kerja={jalan?.route === a} />
-                <span className="min-w-0 flex-1"><b className="block font-semibold">{AGEN[a].nama}</b><span className="cb-muted block truncate text-[12.5px] max-lg:hidden">{jalan?.route === a ? "Sedang bekerja" : akhir ? ramah(akhir.text) : AGEN[a].bidang}</span></span>
+                <span className="min-w-0 flex-1"><b className="block font-semibold">{namaAgen(a)}</b><span className="cb-muted block truncate text-[12.5px] max-lg:hidden">{jalan?.route === a ? "Sedang bekerja" : akhir ? ramah(akhir.text) : AGEN[a].bidang}</span></span>
                 {perlu ? <span className="h-2.5 w-2.5 flex-none rounded-full bg-[#d9540e]" role="img" aria-label="Menunggu keputusanmu" /> : null}
               </button></li>
             ); })}
@@ -258,6 +266,8 @@ function Hasil({ c, ws, isOwner, aktif, onHarga, onPanel, onGo }: { c: Card; ws:
       const kurang = c.stock.lines.filter((l) => !l.sufficient);
       return <Baris icon={Package} ok={!kurang.length} judul={kurang.length ? `Kurang ${kurang.map((l) => `${l.name} ${formatQty(l.shortage, l.baseUnit)}`).join(", ")}` : `Bahan cukup untuk ${c.targetQty} ${c.offerName}`} isi={kurang.length ? kurang.map((l) => `Ada ${formatQty(l.stock ?? 0, l.baseUnit)}, perlu ${formatQty(l.need, l.baseUnit)}`).join(". ") : undefined} />;
     }
+    case "ingatan":
+      return <Baris icon={History} ok={c.saranQty === null} judul={`Promo terakhir terjual ${c.terjual} dari ${c.target}`} isi={c.saranQty === null ? undefined : `Coba ${c.saranQty} porsi dulu supaya bahannya tidak sisa`} />;
     case "approval":
       return <>{draftsForCard(ws, c.draftIds).map((id) => { const d = ws.drafts.find((x) => x.id === id); return d ? <BarisBelanja key={id} d={d} onPanel={onPanel} /> : null; })}</>;
     case "poster": {

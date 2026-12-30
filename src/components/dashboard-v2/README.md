@@ -4,8 +4,8 @@ Tampilan baru untuk Pemilik dan Staf. Sekarang berjalan dengan mesin lokal di br
 
 **Status: pratinjau.** `/dashboard` tetap dashboard P0. Rute ini hanya terbuka saat `next dev` dan di Preview Deployment Vercel (`VERCEL_ENV=preview`); di produksi jawabannya 404. Untuk mencoba build produksi di komputer sendiri, set `VERCEL_ENV=preview` saat `next build`. Semua aksi, termasuk tugas otomatis, "Coba sekarang", dan "Kembalikan ke data awal", hanya mengubah data di browser.
 
-- Rute: `/mockup-v2/<halaman>`, rangkanya di `src/app/mockup-v2/layout.tsx`.
-- Akun diganti dari foto profil. Pemilik: Ringkasan, Chat HQ, Persetujuan, Promo, Laporan, Tugas, Menu & Supplier, dan Kasir lewat tombol di Ringkasan. Staf: Kasir, Stok, Tugas, Asisten.
+- Rute: `/mockup-v2/<halaman>`, rangkanya di `src/app/mockup-v2/(dashboard)/layout.tsx`. Halaman masuk, daftar, lupa password, password baru, dan undangan berdiri sendiri di luar rangka. Tampilan ini belum memaksa masuk dulu; saat tersambung, jawaban 401 diarahkan ke `/masuk`.
+- Akun diganti dari foto profil. Pemilik: Ringkasan, Chat HQ, Persetujuan, Promo, Laporan, Tugas, dan Usaha (Menu & Supplier, Stok, Kasir, Riwayat). Staf: Kasir, Stok, Tugas, Asisten.
 - Satu-satunya paket tambahan: `motion`.
 
 ## Cara menyambung ke server
@@ -48,13 +48,43 @@ Yang sudah disamakan: harga di bawah batas dijawab 422, catatan wajib untuk semu
 
 ## Belum ada endpointnya
 
-- Tugas otomatis buatan sendiri (cek stok, cek untung, pengingat, hari dan jam bebas). Server baru punya jadwal laporan dan pantauan stok.
+- Tugas otomatis buatan sendiri (laporan penjualan, cek stok, cek untung, pengingat, hari dan jam bebas). Server baru punya jadwal laporan dan pantauan stok. Yang dibutuhkan:
+  - `POST /api/automations`, `PATCH` dan `DELETE /api/automations/{id}`, dan `POST /api/automations/{id}/run` untuk "Coba sekarang".
+  - Isi tugas: `name, agent, prompt, cadence, days?, time, destination, report?, note?, email?`.
+  - `GET /api/automations/{id}/runs`: waktu, sesuai jadwal atau dicoba, ringkasan, draf terkait, dan status email per alamat (`SENT`, `FAILED`, `UNCERTAIN`).
+  - Cron yang lebih rapat. Sekarang sekali sehari jam 07.00, jadi jam lain tidak akan tepat waktu.
+- Nomor WhatsApp supplier: perlu kolom baru di supplier. Tombol WhatsApp hanya membuka `wa.me` dengan pesan terisi, jadi tidak butuh API WhatsApp dan aplikasi tidak tahu pesannya jadi dikirim atau tidak.
+- Email penerima, paling banyak lima per tugas. Alamat disimpan di server dan hanya bisa diubah Pemilik. Sebelum mengirim, alamat perlu dikonfirmasi pemiliknya, lalu dibatasi jumlah kirimannya. Pengirimnya memakai Resend di server; `RESEND_API_KEY` tidak boleh sampai ke browser. Tampilan ini hanya menyiapkan email dan menulis "Email disiapkan", tidak mengirim apa pun.
 - Sematkan, ganti nama, dan hapus percakapan. Pengelompokan percakapan juga masih dari tampilan.
 - Hapus usaha dan ganti nama usaha.
-- Profil: usul `PATCH /api/auth/profile {name, email, currentPassword?}`. Ganti email wajib memeriksa password sekarang dan menolak email yang sudah dipakai (409).
-- Password: usul `POST /api/auth/password {currentPassword, newPassword}`. Server memeriksa password lama, membatasi percobaan, dan mengakhiri sesi lain. Tampilan ini tidak menyimpan password, jadi password lama belum benar-benar diperiksa.
+- **Daftar akun:** usul `POST /api/auth/register {name, email, password, businessName}`. Dalam satu transaksi membuat pengguna, workspace, outlet, dan keanggotaan Pemilik, lalu mengirim cookie sesi. Email dipakai = 409. Perlu batas percobaan per alamat jaringan dan verifikasi email.
+- **Lupa password:** usul `POST /api/auth/forgot {email}` yang selalu menjawab sama, dan `POST /api/auth/reset {token, newPassword}` dengan token sekali pakai yang cepat kedaluwarsa. Emailnya bisa memakai Resend. Halamannya `/password-baru#<token>`: token ditaruh di belakang tanda `#` supaya tidak masuk log server, lalu diperiksa lewat `POST /api/auth/link {token}`. Setelah password diganti, semua sesi lama akun itu diputus. Selama belum ada pengirim email, tautannya hanya dicetak di konsol browser saat `next dev`.
+- **Staf:** usul `GET /api/staff`, `POST /api/staff/invites {name, email}`, `POST /api/staff/invites/{id}/link`, `DELETE /api/staff/invites/{id}`, `DELETE /api/staff/{id}`, dan `POST /api/auth/invite/accept {token, password}`. Khusus Pemilik, dibatasi ke usahanya sendiri. Token undangan sekali pakai dan berlaku 7 hari; server hanya menyimpan sidiknya, jadi "Salin tautan" selalu membuat token baru. Mencabut akses harus memutus sesi staf saat itu juga dan tidak menghapus catatannya.
+- **Prakiraan:** usul `GET /api/forecast`, memakai `createForecastRunner` dan `projectForecastIngredientNeed` di `src/lib/ai/forecast.ts`, khusus Pemilik. Bentuk yang dibutuhkan layar ada di tipe `Prakiraan` (`prakiraan.ts`). `POST /api/forecast/purchase` membuat draf belanja untuk bahan yang kurang; draf ini tidak terikat menu, jadi server perlu mengizinkan draf tanpa rencana promo. Yang tampil sekarang rata-rata per nama hari dari 28 hari terakhir, bukan TimesFM.
+- **Hasil promo lama di jawaban HQ:** balasan `POST /api/plans/chat` perlu kartu `ingatan {terjual, target, saranQty}` dari evaluasi terakhir menu yang sama.
+- **Jatah AI habis (PR 35 dan 38):** `POST /api/chat` perlu menolak dengan kode sendiri, usul 429 `AI_BUDGET_EXCEEDED`, sebelum run dibuat supaya percobaannya tidak ikut memotong 15 pesan per jam. Layarnya sudah ada, lengkap dengan tombol "Jawab tanpa AI". Untuk melihatnya di `next dev`: `/chat?ai=AI_BUDGET_EXCEEDED`, `RATE_LIMITED`, atau `AI_FAILED`.
+- Menghapus usaha dan akun sungguhan.
+
+Sudah ada: profil, ganti password, dan ganti nama usaha (PR 36), serta batas salah password saat login (PR 39). Seperti di sana, akun demo tidak menampilkan formulir profil dan password.
 
 Logout sudah ada: `POST /api/auth/logout`. Nama akun berasal dari `GET /api/session` atau endpoint profil.
+
+## Saat digabung dengan PR 34 dan 36
+
+Ambil dari sini: halaman masuk, daftar, lupa password, password baru, dan undangan; kartu Staf; Pengaturan dua kolom; tugas Otomatis dan email; Laporan dengan Prakiraan di atas, lalu Jadwal dan Pemantau stok di kolom kanan; tombol WhatsApp; Panduan, jejak promo, dan kerja agen; Prakiraan; kartu `ingatan`; ujung donat yang membulat.
+
+Pertahankan dari PR 34: navigasi yang bisa digeser (`geser.tsx`), penunjuk di grafik (`grafik.tsx`), layar "Membuka data usaha" dan "Data usaha belum terbaca", tanda data lama, langkah AI yang tampil langsung, pesan "Halaman ini belum bisa dibuka" per halaman, serta "Samakan stok" memakai selisih. Itu tidak dibuat ulang di sini.
+
+`tanya-pemilik.ts` hanya pengganti sementara agen AI. Yang perlu ditiru di jawaban server adalah bentuknya: semua yang ditanya dijawab, data yang tidak ada disebut, untung diberi nama menu, dan tanggal ditulis "27 Des".
+
+## Landing
+
+`src/app/page.tsx` menampilkan `src/components/landing/Landing.tsx`. Huruf, warna, tombol, dan kartunya memakai gaya yang sama dengan halaman masuk dan dashboard (`gaya.ts`).
+
+- Semua kalimat ada di `isi.ts` dan hanya menjelaskan fitur yang ada di dashboard. Tugas otomatis buatan sendiri, prakiraan, dan undangan staf belum punya endpoint, jadi cocokkan lagi sebelum rilis.
+- Gambar di `public/images/landing/` adalah tangkapan layar dashboard ini. Ambil ulang kalau tampilannya berubah.
+- **Jendela demo harus tetap terpisah dari dashboard sungguhan.** Demo memakai mesin di browser ini, tidak memanggil server, dan `next.config.ts` menutup jalurnya ke `/api`. Jangan arahkan `DEMO` di `tautan.ts` ke `/dashboard`. Saat rilis, buka demo ini di alamatnya sendiri (misalnya `/demo`): ganti `DASAR` di `kerangka.tsx`, `ALAMAT`, `DASAR_DEMO`, dan pola di `next.config.ts`, lalu lepas penutup produksi di `mockup-v2/layout.tsx`. Tombol Masuk dan Buat akun mengikuti halaman masuk yang sungguhan.
+- Setiap bagian setinggi satu layar. Gerak yang mengikuti guliran ada di `gerak.tsx`; di layar kecil atau saat gerak dikurangi, isinya tampil biasa.
 
 ## Batas akses
 

@@ -7,6 +7,8 @@ import { HARI, WIB, catat, gagal, rangkum, tgl, type Rangkum } from "./penjualan
 
 export type MutasiStok = { id: string; at: number; jenis: "DATANG" | "KOREKSI"; itemId: string; delta: number; alasan: string; oleh: Role };
 export type TugasStaf = { id: string; judul: string; itemId?: string; dari: "OPS" | "OWNER"; dibuatAt: number; selesaiAt?: number; catatan?: string; hitung?: number; tercatat?: number | null; oleh?: Role; beres?: boolean };
+/** Sama dengan `stockFindings` di GET /api/automations. `butuh` = pemakaian selama masa kirim, ditambah 1 hari cadangan dan 7 hari jualan. */
+export type TemuanStok = { id: string; itemId: string; nama: string; unit: BaseUnit; stok: number; butuh: number; at: number; selesaiAt?: number };
 export type JenisLaporan = "harian" | "bulanan";
 type Aktor = { role: Role; now: number };
 type Hasil = { ws: Workspace; result: ActionResult };
@@ -92,7 +94,7 @@ export function bukuStok(ws: Workspace): BarisMutasi[] {
   });
 }
 
-export type StokBahan = { itemId: string; nama: string; unit: BaseUnit; stok: number | null; status: "HABIS" | "MENIPIS" | "KOSONG" | "AMAN"; hariLagi: number | null; kirim: number | null };
+export type StokBahan = { itemId: string; nama: string; unit: BaseUnit; stok: number | null; status: "HABIS" | "MENIPIS" | "KOSONG" | "AMAN"; hariLagi: number | null; perHari: number; kirim: number | null };
 /** Menipis = habis sebelum kiriman tercepat bisa sampai, ditambah satu hari. Rata-rata dari 7 hari yang sudah tutup. */
 export function pantauan(ws: Workspace, now: number): StokBahan[] {
   const hariIni = tgl(now), awal = tgl(now - 7 * HARI);
@@ -103,17 +105,22 @@ export function pantauan(ws: Workspace, now: number): StokBahan[] {
     const kirim = Math.min(...ws.quotes.filter((q) => q.itemId === b.id && q.isActive).map((q) => q.leadTimeDays));
     const perHari = pakai.get(b.id) ?? 0;
     const hariLagi = b.stock !== null && perHari > 0 ? b.stock / perHari : null;
-    return { itemId: b.id, nama: b.name, unit: b.baseUnit, stok: b.stock, hariLagi, kirim: Number.isFinite(kirim) ? kirim : null, status: b.stock === null ? "KOSONG" : b.stock <= 0 ? "HABIS" : hariLagi !== null && Number.isFinite(kirim) && hariLagi <= kirim + 1 ? "MENIPIS" : "AMAN" };
+    return { itemId: b.id, nama: b.name, unit: b.baseUnit, stok: b.stock, hariLagi, perHari, kirim: Number.isFinite(kirim) ? kirim : null, status: b.stock === null ? "KOSONG" : b.stock <= 0 ? "HABIS" : hariLagi !== null && Number.isFinite(kirim) && hariLagi <= kirim + 1 ? "MENIPIS" : "AMAN" };
   }).sort((a, b) => urut[a.status] - urut[b.status] || (a.hariLagi ?? 1e9) - (b.hariLagi ?? 1e9) || a.nama.localeCompare(b.nama));
 }
 
 /** Satu tugas periksa untuk setiap bahan yang baru menipis; tidak berulang sampai bahannya sempat aman lagi. Mengubah `ws`. */
 export function pantauStok(ws: Workspace, now: number): void {
-  const rendah = (ws.lowStock ??= {});
+  const rendah = (ws.lowStock ??= {}), temuan = (ws.temuanStok ??= []);
   for (const s of pantauan(ws, now)) {
-    if (s.status === "AMAN" || s.status === "KOSONG") { delete rendah[s.itemId]; continue; }
+    if (s.status === "AMAN" || s.status === "KOSONG") {
+      const buka = temuan.find((t) => t.itemId === s.itemId && !t.selesaiAt);
+      if (buka) buka.selesaiAt = now;
+      delete rendah[s.itemId]; continue;
+    }
     if (rendah[s.itemId]) continue;
     rendah[s.itemId] = now;
+    temuan.push({ id: `temuan-${++ws.seq}`, itemId: s.itemId, nama: s.nama, unit: s.unit, stok: s.stok ?? 0, butuh: Math.round(s.perHari * ((s.kirim ?? 0) + 8)), at: now });
     if (!ws.staffTasks?.some((t) => t.itemId === s.itemId && !t.selesaiAt)) (ws.staffTasks ??= []).push({ id: `tugas-${++ws.seq}`, judul: `Periksa stok ${s.nama}`, itemId: s.itemId, dari: "OPS", dibuatAt: now });
   }
 }

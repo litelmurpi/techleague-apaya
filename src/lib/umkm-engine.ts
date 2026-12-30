@@ -1,4 +1,4 @@
-// Deterministic calculation engine for AI Headquarters (PRD v1.1 §6).
+// Deterministic calculation engine for Kopilot (PRD v1.1 §6).
 // Pure functions only: no I/O, no Date.now(), no randomness. Rupiah values are integers.
 
 export type BaseUnit = "g" | "ml" | "pcs";

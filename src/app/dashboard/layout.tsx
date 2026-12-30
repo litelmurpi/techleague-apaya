@@ -3,7 +3,7 @@ import { DashboardShell } from "@/components/dashboard/shell";
 import { THEME_SCRIPT } from "@/components/dashboard/theme-script";
 
 export const metadata: Metadata = {
-  title: { default: "Dashboard | AI Headquarters", template: "%s | AI Headquarters" },
+  title: { default: "Dashboard | Kopilot", template: "%s | Kopilot" },
 };
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {

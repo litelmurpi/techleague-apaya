@@ -1,4 +1,4 @@
-# AI Headquarters
+# Kopilot
 
 Ruang kerja agen AI untuk pemilik coffee shop. Tulis tujuan promo dengan bahasa sehari-hari, lalu agen menghitung margin, mengecek stok, menyiapkan draf belanja ke supplier, dan membuat poster. Pembelian baru tercatat setelah pemilik menyetujuinya.
 
