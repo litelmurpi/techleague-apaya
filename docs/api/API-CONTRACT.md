@@ -93,7 +93,8 @@ Common conventions:
 | POST /api/plans/[id]/evaluation | source POS or MANUAL, total units sold, idempotency (§2.10) | actual metrics, variance, source | Sandy; owner; dedupe POS/manual |
 | GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
 | GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
-| GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | enabled, time, version (§2.11) | schedule, nextDueAt, last run, stock findings; the report | Sandy; owner; custom schedule and Trigger Now P1, not active |
+| GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | enabled, time, version (§2.11) | schedule, nextDueAt, last run, stock findings; the report | Sandy; owner; the trigger has no route |
+| GET/POST /api/custom-automations; PATCH/DELETE .../[id]; POST .../[id]/run | kind, name, cadence, days, time and the fields of the kind; version; idempotency (§2.28) | the owner's recurring tasks and their latest runs | Sandy; owner; P1-2 |
 | GET /api/posters/[id] | artifact ID | authorized PNG/preview/version metadata | Sandy service, Azfa creative tool + Ilyas integration; owner; active safe projection for staff |
 | POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
 
@@ -271,9 +272,9 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 
 **Ilyas, worker follow-up on draft PR #30:** `AI_REPORT_WORKER_ENABLED=true` drains due daily or monthly report jobs under the same cutoff. If the Finance model cannot be resolved, the jobs stay queued without consuming attempts. Finance reads the stored figures of the exact outlet, period and revision independently of changes to purchasing policy. Transient report reads use normal job backoff. After a 429, Finance pauses claims while all configured model domains are cooling down. It waits within the 40-second claim window or leaves remaining jobs untouched until a later scheduler call. This cooldown is local to the server process. Overlapping cron callbacks in the same server handler share one Finance slot. A busy callback skips the report claim before incrementing attempts. The active worker continues draining within its time limit. Ops runs independently. A 503 only delays the affected job. Both flags default off. The cron response reports the queue snapshot before the workers run. The daily deployment schedule is unchanged.
 
-**Not active:** Trigger Now is P1-2 in the PRD. `triggerAutomation` exists and is tested, but there is no route or button until the team turns it on.
+**Not active:** running one of these two reports by hand. `triggerAutomation` exists and is tested, but there is no route. The tasks an owner makes are in §2.28 and do have one.
 
-**Not built:** custom schedules (P1), `GET /api/reports/{id}`, email delivery. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
+**Not built:** `GET /api/reports/{id}`, email delivery. A custom business or another preset keeps the browser simulation. The cron entry has not run on Vercel yet, because nothing is deployed.
 
 ### 2.12. Implemented by Sandy (24 Des 2026): staff tasks and the staff workspace
 
@@ -310,7 +311,7 @@ Status: **In review** on branch `feat/owner-inbox` (stacked on `feat/staff-tasks
 
 | Route | Body and result |
 | --- | --- |
-| `GET /api/inbox` | OWNER; STAFF gets 403 and uses `GET /api/tasks` with the badge in the sidebar. `items`: `{id, kind, title, detail, status, createdAt, isNew, aiSummary, resultRefs}`, newest first. `kind` is `STOCK`, `PO_DRAFT`, `REPORT` or `TASK` |
+| `GET /api/inbox` | OWNER; STAFF gets 403 and uses `GET /api/tasks` with the badge in the sidebar. `items`: `{id, kind, title, detail, status, createdAt, isNew, aiSummary, resultRefs}`, newest first. `kind` is `STOCK`, `PO_DRAFT`, `REPORT`, `TASK` or `AUTOMATION` (§2.28) |
 | `POST /api/inbox/seen` | OWNER. `{seenAt}`: `createdAt` of the newest entry shown. Safe to repeat, so no idempotency key |
 
 Differs from the first proposal (owner only agreed with Azfa, 25 Dec): owner only, because it holds revenue and purchase totals; staff read `GET /api/tasks`. No `cursor` or `status`, the list is short.
@@ -479,6 +480,42 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 - **Rule-based chat:** a menu is also found by its whole name, so short names ("Es Teh") and names inside other names ("Americano" and "Americano Large") work. The example prompt uses the owner's menu and a price that passes the margin limit.
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
+
+### 2.28. Implemented by Sandy (30 Des 2026): recurring tasks the owner makes (P1-2)
+
+Status: **In review** on branch `feat/custom-automations`, from `dev` `4812361`. Code: `src/server/custom-automations.ts`, `src/lib/custom-automation-view.ts`, migration `0014_custom_automations` (`custom_automations`, `custom_automation_runs`). Asked for by Ilyas on PR #34; the rules follow his demo. Owner only; staff get 403 and an audit row for writes. The report schedules of §2.11 are unchanged.
+
+| Kind | Needs | What a run gives |
+| --- | --- | --- |
+| `REPORT` | | Revenue, gross profit, units, transactions and the best seller of yesterday; the last seven days for `weekly`, last month for `monthly` |
+| `STOCK` | `offerId`, `targetQty`, `priceIdr` | What is short for that many portions, and PO drafts for it |
+| `MARGIN` | `offerId`, `priceIdr` | Cost and margin at that price against the policy, with the lowest price that passes |
+| `DRAFTS` | | How many PO drafts still wait, are blocked or must be recalculated |
+| `NOTE` | `note` | The note itself |
+
+- **Schedule:** `cadence` is `daily`, `weekdays`, `weekly` (Monday) or `monthly` (the 1st). `days` (0 = Sunday) replaces the days of the cadence. `time` is 07:00 to 23:00 on the clock of the outlet.
+- **No model.** Every result is calculated from the database. The text of a note is stored and shown, never followed as an instruction.
+- **Purchases stay with the owner.** A stock check only makes ordinary `PENDING` or `BLOCKED` drafts for Persetujuan. It makes none while a short item is in an open draft (also one past its 24 hours) or on an order that has not fully arrived; the run is then `LINKED`. It also makes none below the margin limit, or while the menu has another open plan, because only the owner replaces a plan (Azfa, PR #10).
+- **One run per slot**, under the outlet lock and with a unique index. After a stop only the latest missed slot runs. A task that fails stays due and does not stop the others.
+- **Results** go to the Inbox as `INFO` with kind `AUTOMATION`, the 20 latest. `DRAFTED` and `LINKED` runs are not repeated there: their drafts have their own entry.
+- **Audit:** settings and runs by hand carry the owner; a plan made by a schedule has `actorRole` `SYSTEM` and no actor.
+
+| Route | Body and result |
+| --- | --- |
+| `GET /api/custom-automations` | `items` and `runs`, the 50 latest. Only reads |
+| `POST /api/custom-automations` | `{kind, name, cadence, time, days?, ...}` with `Idempotency-Key`; 201. At most 20 per outlet, then 409 `AUTOMATION_LIMIT` |
+| `PATCH /api/custom-automations/{id}` | `{version, ...}` with the fields to change, `enabled` to pause; 409 `VERSION_CONFLICT` |
+| `DELETE /api/custom-automations/{id}` | Removes the task and its runs. Drafts it made stay |
+| `POST /api/custom-automations/{id}/run` | `Idempotency-Key`; 201 with the run. Also while paused; the schedule does not move |
+
+- **When they run: not exactly at their hour yet.** `GET /api/cron/dispatch` runs what is due, but `vercel.json` calls it once a day at 07.00 WIB. A sale or stock change in the outlet also runs its due tasks, so with the till in use they come close. A task of 21.00 in a quiet outlet runs the next morning. Exact hours need something that calls the same route more often, with `CRON_SECRET`.
+
+For Ilyas:
+- Send `kind` and the numbers of the form instead of a prompt: `agent`, `destination`, `prompt`, `note: true` and `report: true` of the demo are not used.
+- `email` is 400. Your report emails (PR #40) can be connected to the runs once both are on `dev`, only to confirmed addresses.
+- The inbox has a new `kind`, so a `Record<InboxItem["kind"], ...>` needs an `AUTOMATION` entry.
+
+**Not built:** a page for these tasks, email, and an AI summary.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

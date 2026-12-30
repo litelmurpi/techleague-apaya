@@ -13,6 +13,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
+import { createCustomAutomation, deleteCustomAutomation, listCustomAutomations, runCustomAutomationNow, runCustomAutomations, updateCustomAutomation } from "./custom-automations";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
@@ -100,9 +101,16 @@ export function createHandlers(
     (opts: { write: boolean }, fn: (c: { request: Request; db: Database; rid: string; actor: ActorScope; ctx?: Ctx }) => Promise<Response>) =>
     route(opts, async (c) => fn({ ...c, actor: await resolveActor(c.db, c.request) }));
 
-  /** The stock write is already committed with its event; if this run is lost, the scheduler picks the event up. */
+  /**
+   * The stock write is already committed with its event; if this run is lost, the scheduler picks the event up.
+   * The owner's own tasks go along, so while the till is in use they run close to their hour.
+   */
   const dispatchLater = (db: Database, actor: ActorScope) =>
-    afterResponse(() => dispatchEvents(db, { outletId: actor.outletId }).catch((error) => console.error("Event dispatch failed", error)));
+    afterResponse(() =>
+      dispatchEvents(db, { outletId: actor.outletId })
+        .then(() => runCustomAutomations(db, { outletId: actor.outletId }))
+        .catch((error) => console.error("Event dispatch failed", error))
+    );
 
   const withSession = async (db: Database, issued: IssuedSession, rid: string) =>
     ok(await describeSession(db, issued.actor), rid, { headers: { "set-cookie": sessionCookieHeader(issued.token) } });
@@ -323,6 +331,7 @@ export function createHandlers(
       const startJobsUntil = performance.now() + 40_000;
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
+      const custom = await runCustomAutomations(db);
       const drain = (worker: ReturnType<typeof createStockWorker>, cooldownUntil?: () => number) => afterResponse(async () => {
         while (performance.now() < startJobsUntil) {
           const wait = (cooldownUntil?.() ?? 0) - Date.now();
@@ -344,7 +353,7 @@ export function createHandlers(
       if (reportWorker) drain(reportWorker, reportWorker.cooldownUntil);
       if (stockResolver) drain(createStockWorker(db, stockResolver));
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
-      return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+      return ok({ ...events, ...schedules, ...custom, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
 
     automationsList: authed({ write: false }, async ({ db, rid, actor }) => {
@@ -355,6 +364,27 @@ export function createHandlers(
     automationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
       ok(await updateAutomation(db, actor, ctx!.id, await readJson(request)), rid)
     ),
+
+    customAutomationsList: authed({ write: false }, async ({ db, rid, actor }) => {
+      const { items, runs } = await listCustomAutomations(db, actor);
+      return ok({ ...page(items), runs }, rid);
+    }),
+
+    customAutomationCreate: authed({ write: true }, async ({ request, db, rid, actor }) => {
+      const body = await readJson(request);
+      return ok(await createCustomAutomation(db, actor, body, idempotencyKeyOf(request, body)), rid, { status: 201 });
+    }),
+
+    customAutomationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
+      ok(await updateCustomAutomation(db, actor, ctx!.id, await readJson(request)), rid)
+    ),
+
+    customAutomationDelete: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await deleteCustomAutomation(db, actor, ctx!.id), rid)),
+
+    customAutomationRun: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const body = await readJson(request);
+      return ok(await runCustomAutomationNow(db, actor, ctx!.id, idempotencyKeyOf(request, body)), rid, { status: 201 });
+    }),
 
     reportsList: authed({ write: false }, async ({ request, db, rid, actor }) =>
       ok(page(await listReports(db, actor, Number(new URL(request.url).searchParams.get("limit")))), rid)

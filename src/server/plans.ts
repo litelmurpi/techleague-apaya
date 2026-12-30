@@ -12,7 +12,7 @@ import {
   type StockPlan,
 } from "@/lib/umkm-engine";
 import { effectivePolicy, type OpenPlan } from "@/lib/workspace-model";
-import { writeAudit } from "./audit";
+import { writeAudit, type AuditInput } from "./audit";
 import { ApiError, forbidden, notFound } from "./errors";
 import { loadOutletData } from "./outlet-data";
 import type { ActorScope } from "./session";
@@ -194,7 +194,7 @@ export type ChatPlan = Pick<PlanInput, "offerId" | "targetQty" | "priceIdr" | "b
  * (rule of Azfa, PR #10): when another one is open by now it is 409 PLAN_CHANGED and nothing is stored.
  * Needs the outlet lock. An outcome other than CREATED has written nothing.
  */
-export async function storeChatPlan(ex: Executor, actor: PlanActor, { replaces, ...input }: ChatPlan, source: string, now: Date): Promise<PlanOutcome> {
+export async function storeChatPlan(ex: Executor, actor: PlanActor, { replaces, ...input }: ChatPlan, source: string, now: Date, auditActor: AuditInput["actor"] = actor): Promise<PlanOutcome> {
   const open = await findOpenPlan(ex, actor.outletId, input.offerId);
   if (open?.planId !== replaces?.planId || open?.version !== replaces?.version) throw planChanged();
   const [latest] = await plansOf(ex, actor.outletId, input.offerId);
@@ -206,7 +206,7 @@ export async function storeChatPlan(ex: Executor, actor: PlanActor, { replaces, 
     await ex.update(promoArtifacts).set({ status: "OUTDATED" }).where(and(eq(promoArtifacts.promoPlanId, replaces.planId), eq(promoArtifacts.status, "CURRENT")));
   }
   await writeAudit(ex, {
-    actor,
+    actor: auditActor,
     action: "PLAN_CREATED",
     entityType: "promo_plan",
     entityId: created.planId,

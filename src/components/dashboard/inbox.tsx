@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, Bell, CircleCheck, ClipboardCheck, ClipboardList, FileText, Inbox, PackageSearch, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bell, CalendarClock, CircleCheck, ClipboardCheck, ClipboardList, FileText, Inbox, PackageSearch, type LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { refreshInboxNews, useInboxNews } from "@/lib/badges";
 import type { InboxItem } from "@/lib/inbox-view";
@@ -15,6 +15,7 @@ const KIND: Record<InboxItem["kind"], { icon: LucideIcon; href: string; action: 
   PO_DRAFT: { icon: ClipboardCheck, href: "/dashboard/approvals", action: "Buka Persetujuan" },
   REPORT: { icon: FileText, href: "/dashboard/automations", action: "Lihat laporan" },
   TASK: { icon: ClipboardList, href: "/dashboard/tasks", action: "Lihat tugas" },
+  AUTOMATION: { icon: CalendarClock, href: "/dashboard/automations", action: "Buka Otomasi" },
 };
 
 /** Opening the page marks everything on it as read. What was new stays marked "Baru" until the owner leaves. */

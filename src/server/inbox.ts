@@ -5,6 +5,7 @@ import type { InboxItem } from "@/lib/inbox-view";
 import { REPORT_LABEL, reportPeriodLabel } from "@/lib/reports-view";
 import { formatQty, formatRupiah, formatWib, type BaseUnit } from "@/lib/umkm-engine";
 import { listDrafts } from "./approvals";
+import { latestRuns } from "./custom-automations";
 import { ApiError, forbidden } from "./errors";
 import { listReports, summaryOf } from "./reports";
 import type { ActorScope } from "./session";
@@ -96,6 +97,20 @@ async function taskEntries(db: Database, actor: ActorScope): Promise<Entry[]> {
   });
 }
 
+/** Runs that made or point to a draft are left out: that draft has its own entry. */
+async function automationEntries(db: Database, outletId: string): Promise<Entry[]> {
+  return (await latestRuns(db, outletId, MAX_NEWS, ["SENT"])).map(({ run, name }) => ({
+    id: run.id,
+    kind: "AUTOMATION",
+    title: name,
+    detail: run.summary,
+    status: "INFO",
+    createdAt: run.createdAt.toISOString(),
+    aiSummary: null,
+    resultRefs: [{ entityType: "custom_automation_run", id: run.id }],
+  }));
+}
+
 const ownMembership = (actor: ActorScope) => and(eq(memberships.userId, actor.userId), eq(memberships.outletId, actor.outletId));
 
 /**
@@ -106,7 +121,7 @@ export async function listInbox(db: Database, actor: ActorScope, now = new Date(
   requireOwner(actor);
   const [membership] = await db.select({ seenAt: memberships.inboxSeenAt }).from(memberships).where(ownMembership(actor));
   const seenAt = membership?.seenAt?.getTime() ?? 0;
-  const groups = await Promise.all([stockEntries(db, actor.outletId), draftEntries(db, actor, now), reportEntries(db, actor), taskEntries(db, actor)]);
+  const groups = await Promise.all([stockEntries(db, actor.outletId), draftEntries(db, actor, now), reportEntries(db, actor), taskEntries(db, actor), automationEntries(db, actor.outletId)]);
   return groups
     .flat()
     .map((e) => ({ ...e, isNew: Date.parse(e.createdAt) > seenAt }))

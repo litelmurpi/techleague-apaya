@@ -8,6 +8,7 @@ import { createRunStore, type PendingPlan } from "./agent-runs";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
 import { login } from "./auth";
+import { createCustomAutomation, listCustomAutomations, runCustomAutomationNow, runCustomAutomations } from "./custom-automations";
 import { createDemoSession, DEMO_TTL_MS, purgeExpiredDemos, resetDemo } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { recordEvaluation } from "./evaluations";
@@ -265,6 +266,25 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     expect([5, 6]).toContain(deleted); // six when a cleanup got to the one that is reset first
     const left = await db.select({ id: workspaces.id }).from(workspaces).where(inArray(workspaces.id, [...old, fresh].map((s) => s.actor.workspaceId).concat(actor.workspaceId)));
     expect(left.map((w) => w.id).sort()).toEqual([fresh.actor.workspaceId, actor.workspaceId].sort());
+  });
+
+  it("one slot of a stock check, called by four schedulers and three clicks at once, prepares one set of drafts", async () => {
+    const { actor, offerId } = await demo();
+    await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, actor.workspaceId));
+    const body = { kind: "STOCK", name: "Cek stok", cadence: "daily", time: "21:00", offerId, targetQty: 50, priceIdr: 25_000 };
+    const made = await Promise.all([1, 2, 3].map(() => createCustomAutomation(db, actor, body, "same-key")));
+    expect(new Set(made.map((m) => m.id)).size).toBe(1);
+
+    const now = new Date(made[0].nextDueAt!);
+    const [clicks, scheduled] = await Promise.all([
+      Promise.all([1, 2, 3].map(() => runCustomAutomationNow(db, actor, made[0].id, "same-click", now))),
+      Promise.all([1, 2, 3, 4].map(() => runCustomAutomations(db, { outletId: actor.outletId, now }))),
+    ]);
+    expect(new Set(clicks.map((c) => c.id)).size).toBe(1);
+    expect(scheduled.reduce((n, r) => n + r.automationsRun, 0)).toBe(1);
+    const { runs } = await listCustomAutomations(db, actor);
+    expect(runs.map((r) => r.status).sort()).toEqual(["DRAFTED", "LINKED"]);
+    expect(await db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId))).toHaveLength(1);
   });
 
   it("AT-22/AT-23: voids during the daily run leave one current pattern with the right units, also for a new connection", async () => {

@@ -10,7 +10,7 @@ import { ErrorText, OwnerOnly, ServerGate, messageOf, useServerData, type Sessio
 import { Btn, Empty, Panel, StatusBadge, cx, inputCls, tdCls, thCls, useWorkspace } from "./ui";
 
 const LIMIT = 100;
-const ACTOR_LABEL: Record<AuditEntry["actorRole"], string> = { OWNER: "Pemilik", STAFF: "Staf" };
+const ACTOR_LABEL: Record<AuditEntry["actorRole"], string> = { OWNER: "Pemilik", STAFF: "Staf", SYSTEM: "Otomatis" };
 
 type Page = { items: AuditEntry[]; nextCursor: string | null };
 const readPage = (cursor?: string) => api<Page>(`/api/audit?limit=${LIMIT}${cursor ? `&cursor=${cursor}` : ""}`);
@@ -111,6 +111,7 @@ function Log({ latest, refresh }: { latest: Page; refresh: () => Promise<void> }
             <option value="ALL">Semua aktor</option>
             <option value="OWNER">{ACTOR_LABEL.OWNER}</option>
             <option value="STAFF">{ACTOR_LABEL.STAFF}</option>
+            <option value="SYSTEM">{ACTOR_LABEL.SYSTEM}</option>
           </select>
         </label>
         <label className="flex flex-col gap-1.5 text-[13px] font-medium">

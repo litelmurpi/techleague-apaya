@@ -5645,6 +5645,580 @@
         ]
       }
     },
+    "/api/custom-automations": {
+      "get": {
+        "operationId": "list_custom_automations",
+        "summary": "List the owner's recurring tasks",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. The tasks, oldest first, and the 50 latest runs, newest first. Only reads.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P1",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/CustomAutomation"
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AutomationRun"
+                          }
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor",
+                        "runs"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_custom_automation",
+        "summary": "Create a recurring task",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. MARGIN needs offerId and priceIdr, STOCK also targetQty, NOTE needs note; fields of other kinds are dropped. An email is 400, results are not sent by email. 409 AUTOMATION_LIMIT from the 21st task on. 404 for a menu of another outlet.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P1",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/CustomAutomation"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
+                          ]
+                        }
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "REPORT",
+                      "STOCK",
+                      "MARGIN",
+                      "DRAFTS",
+                      "NOTE"
+                    ],
+                    "description": "REPORT sales of yesterday, or of the last seven days (weekly) or last month (monthly); STOCK a stock check that may prepare PO drafts; MARGIN the margin of a menu at a price; DRAFTS the PO drafts still undecided; NOTE a reminder."
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 100
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekdays",
+                      "weekly",
+                      "monthly"
+                    ],
+                    "description": "Every day, Monday to Friday, Monday, or the 1st."
+                  },
+                  "days": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 6
+                        },
+                        "description": "0 = Sunday. When set, these days replace those of the cadence."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "time": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "description": "HH:MM on the clock of the outlet, 07:00 to 23:00."
+                  },
+                  "offerId": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "cadence",
+                  "time"
+                ]
+              },
+              "example": {
+                "kind": "STOCK",
+                "name": "Cek stok malam",
+                "cadence": "daily",
+                "time": "21:00",
+                "offerId": "3f0c8f0e-0000-4000-8000-000000000001",
+                "targetQty": 50,
+                "priceIdr": 25000
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/custom-automations/{id}": {
+      "patch": {
+        "operationId": "update_custom_automation",
+        "summary": "Change or pause a recurring task",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. Only the fields sent change; the result is checked as a whole. A slot that has already passed still runs as it was planned. Switching a task on again does not make up for the time it was off. 409 VERSION_CONFLICT on an old version.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P1",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CustomAutomation"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "$ref": "#/components/schemas/Version"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "REPORT",
+                      "STOCK",
+                      "MARGIN",
+                      "DRAFTS",
+                      "NOTE"
+                    ],
+                    "description": "REPORT sales of yesterday, or of the last seven days (weekly) or last month (monthly); STOCK a stock check that may prepare PO drafts; MARGIN the margin of a menu at a price; DRAFTS the PO drafts still undecided; NOTE a reminder."
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 100
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekdays",
+                      "weekly",
+                      "monthly"
+                    ],
+                    "description": "Every day, Monday to Friday, Monday, or the 1st."
+                  },
+                  "days": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 6
+                        },
+                        "description": "0 = Sunday. When set, these days replace those of the cadence."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "time": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "description": "HH:MM on the clock of the outlet, 07:00 to 23:00."
+                  },
+                  "offerId": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "targetQty": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "priceIdr": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "version"
+                ]
+              },
+              "example": {
+                "version": 1,
+                "enabled": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_custom_automation",
+        "summary": "Delete a recurring task",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. Removes the task with its runs. PO drafts it prepared stay.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P1",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ]
+      }
+    },
+    "/api/custom-automations/{id}/run": {
+      "post": {
+        "operationId": "run_custom_automation",
+        "summary": "Run a recurring task now",
+        "tags": [
+          "Operations"
+        ],
+        "description": "OWNER only. Also while it is paused; the schedule does not move. The same key gives the same run. PO drafts it prepares wait for the owner as usual.",
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER"
+        ],
+        "x-priority": "P1",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/AutomationRun"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "replayed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "replayed"
+                          ]
+                        }
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Draft choice: reuse key with identical payload and scope; conflicting payload returns 409."
+          }
+        ]
+      }
+    },
     "/api/posters/{id}": {
       "get": {
         "operationId": "get_poster",
@@ -5954,7 +6528,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due, in all outlets, then deletes demos older than 24 hours. When enabled, the stock and Finance workers drain eligible jobs after the response until idle or the invocation reaches its claim cutoff. Unclaimed jobs remain queued for the next scheduler call. Finance leaves jobs queued if its model cannot be resolved. Overlapping callbacks in the same handler skip report claims while Finance is busy, preserving attempts. After a 429, Finance pauses claims while all configured model domains are cooling down, without consuming attempts on other reports. Queue counts are a snapshot before the workers finish. Both workers default off. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
+        "description": "For the scheduler, not for users. Turns committed business events that are still pending into jobs and writes the reports that are due and runs the owner's recurring tasks that are due, in all outlets, then deletes demos older than 24 hours. When enabled, the stock and Finance workers drain eligible jobs after the response until idle or the invocation reaches its claim cutoff. Unclaimed jobs remain queued for the next scheduler call. Finance leaves jobs queued if its model cannot be resolved. Overlapping callbacks in the same handler skip report claims while Finance is busy, preserving attempts. After a 429, Finance pauses claims while all configured model domains are cooling down, without consuming attempts on other reports. Queue counts are a snapshot before the workers finish. Both workers default off. Safe to repeat. Refuses everyone when CRON_SECRET is not configured.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [],
         "x-priority": "P0",
@@ -6010,6 +6584,16 @@
                           "type": "integer",
                           "minimum": 0,
                           "description": "Expired demos that could not be deleted; the next run tries again."
+                        },
+                        "automationsRun": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Recurring tasks of owners that ran."
+                        },
+                        "failedAutomations": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Tasks that failed; they stay due for the next run."
                         }
                       },
                       "required": [
@@ -6019,7 +6603,9 @@
                         "queue",
                         "reportsCreated",
                         "demosDeleted",
-                        "failedDemos"
+                        "failedDemos",
+                        "automationsRun",
+                        "failedAutomations"
                       ]
                     },
                     "requestId": {
@@ -6942,7 +7528,8 @@
               "STOCK",
               "PO_DRAFT",
               "REPORT",
-              "TASK"
+              "TASK",
+              "AUTOMATION"
             ]
           },
           "title": {
@@ -9352,6 +9939,208 @@
           "trigger",
           "metrics",
           "aiSummary",
+          "createdAt"
+        ]
+      },
+      "CustomAutomation": {
+        "type": "object",
+        "description": "A recurring task the owner made. offerId is null for kinds without a menu, and after the menu was removed. nextDueAt is null while it is paused.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "REPORT",
+              "STOCK",
+              "MARGIN",
+              "DRAFTS",
+              "NOTE"
+            ],
+            "description": "REPORT sales of yesterday, or of the last seven days (weekly) or last month (monthly); STOCK a stock check that may prepare PO drafts; MARGIN the margin of a menu at a price; DRAFTS the PO drafts still undecided; NOTE a reminder."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100
+          },
+          "cadence": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "weekdays",
+              "weekly",
+              "monthly"
+            ],
+            "description": "Every day, Monday to Friday, Monday, or the 1st."
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "0 = Sunday. When set, these days replace those of the cadence."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "description": "HH:MM on the clock of the outlet, 07:00 to 23:00."
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "offerId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetQty": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priceIdr": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "nextDueAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "cadence",
+          "days",
+          "time",
+          "timezone",
+          "offerId",
+          "targetQty",
+          "priceIdr",
+          "note",
+          "enabled",
+          "version",
+          "nextDueAt",
+          "createdAt"
+        ]
+      },
+      "AutomationRun": {
+        "type": "object",
+        "description": "One result of a task. slotAt is the scheduled moment, null for a run by hand.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "automationId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "SCHEDULE",
+              "MANUAL"
+            ]
+          },
+          "slotAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SENT",
+              "DRAFTED",
+              "LINKED"
+            ],
+            "description": "DRAFTED made the PO drafts in draftIds. LINKED: what is short is already in the open drafts in draftIds, or on order when that list is empty. SENT: anything else."
+          },
+          "summary": {
+            "type": "string"
+          },
+          "draftIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "automationId",
+          "trigger",
+          "slotAt",
+          "status",
+          "summary",
+          "draftIds",
           "createdAt"
         ]
       }

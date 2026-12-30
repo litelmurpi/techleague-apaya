@@ -3,7 +3,8 @@ import type { Executor } from "@/db/types";
 import type { ActorScope } from "./session";
 
 export type AuditInput = {
-  actor: Pick<ActorScope, "userId" | "role" | "outletId">;
+  /** SYSTEM = a schedule did it, nobody was signed in. */
+  actor: Pick<ActorScope, "userId" | "role" | "outletId"> | { userId: null; role: "SYSTEM"; outletId: string };
   action: string;
   entityType: string;
   entityId: string;
