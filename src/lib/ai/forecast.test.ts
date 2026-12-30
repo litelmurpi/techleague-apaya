@@ -22,7 +22,7 @@ describe("numeric forecast", () => {
     expect(series).toHaveLength(32);
     const input = { ...request, horizon };
     const results = evaluateForecastBacktest(input);
-    expect(results).toHaveLength(4);
+    expect(results).toHaveLength(5);
     for (const result of results) {
       expect(result.splits).toBe(26 - horizon);
       expect(Number.isFinite(result.mae)).toBe(true);
@@ -65,7 +65,7 @@ describe("numeric forecast", () => {
     for (const runner of [run, createForecastRunner({ externalRunner: () => { throw Error("offline"); } }),
       createForecastRunner({ externalRunner: () => [] })]) {
       const fallback = await runner(input);
-      expect(fallback.modelUsed).toBe("seasonal_naive_7d");
+      expect(fallback.modelUsed).toBe("weekday_mean_28d");
       expect(fallback.fallbackReason).toBeTruthy();
     }
     const short = await run({ ...input, series: series.slice(-7) });
@@ -82,13 +82,35 @@ describe("numeric forecast", () => {
     const result = await run({ ...request, series: series.slice(1).filter((_, i) => i !== 4).map(p => ({ ...p, qty: 0, isClosedDay: true })) });
     expect(result.coverage).toEqual({ observedDays: 30, missingDays: 1, expectedDays: 31, ratio: 30 / 31 });
     expect(result.predictions.every(p => p.point === 0)).toBe(true);
-    for (const method of ["last_value", "moving_average_7d", "seasonal_naive_7d", "ridge_linear"] as const) {
+    for (const method of ["weekday_mean_28d", "last_value", "moving_average_7d", "seasonal_naive_7d", "ridge_linear"] as const) {
       const zero = await run({ ...request, preferredModel: method, series: series.map(p => ({ ...p, qty: 0 })) });
       expect(zero.predictions.every(p => p.point === 0)).toBe(true);
     }
     for (const history of [[], series.slice(-6)]) {
       expect(await run({ ...request, series: history })).toMatchObject({ status: "INSUFFICIENT_DATA", predictions: [] });
     }
+  });
+  describe("weekday mean, the default from 14 recorded days on", () => {
+    // Sunday 22 November to Saturday 19 December 2026: four full weeks. The forecast starts on a Sunday.
+    const weeks = Array.from({ length: 28 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 22 + i)).toISOString().slice(0, 10), qty: 10 * Math.floor(i / 7) + i % 7 }));
+    const points = async (history: typeof weeks) => {
+      const result = await run({ ...request, series: history });
+      expect(result.modelUsed).toBe("weekday_mean_28d");
+      return result.predictions.map(p => p.point);
+    };
+    it("averages the same weekday over four weeks and ignores what is older", async () => {
+      expect(await points(weeks)).toEqual([15, 16, 17, 18, 19, 20, 21]);
+      expect(await points([{ date: "2026-11-15", qty: 9999 }, ...weeks])).toEqual([15, 16, 17, 18, 19, 20, 21]);
+    });
+    it("expects nothing on a weekday the shop is always closed, and skips a single holiday", async () => {
+      expect(await points(weeks.filter((_, i) => i % 7 !== 0))).toEqual([0, 16, 17, 18, 19, 20, 21]);
+      expect((await points(weeks.filter((_, i) => i !== 21)))[0]).toBe(10); // Sundays 0, 10 and 20 stay
+    });
+    it("uses the recent mean when a missing weekday passed only once", async () => {
+      const short = weeks.slice(-8).filter(p => p.date !== "2026-12-13"); // Saturday 12 to 19 December without the Sunday
+      const result = await run({ ...request, series: short, preferredModel: "weekday_mean_28d" });
+      expect(result.predictions[0].point).toBeCloseTo(short.reduce((sum, p) => sum + p.qty, 0) / 7, 9);
+    });
   });
   it("projects canonical BOM without mutation and denies unauthorized scope", async () => {
     const forecast = await run({ ...request, preferredModel: "last_value", series: series.map(p => ({ ...p, qty: 10 })) });
@@ -146,7 +168,7 @@ describe("TimesFM subprocess runner", () => {
       durationMs:1,point:[1],lower:[0],upper:[2]}))`)), "TIMESFM_FAILED"],
   ] as const)("falls back to the deterministic baseline on %s", async (_, make, reason) => {
     const result = await make()(input);
-    expect(result).toMatchObject({ status: "COMPLETED", modelUsed: "seasonal_naive_7d", fallbackReason: reason });
+    expect(result).toMatchObject({ status: "COMPLETED", modelUsed: "weekday_mean_28d", fallbackReason: reason });
     expect(result.predictions).toHaveLength(3);
   });
 

@@ -12,7 +12,7 @@ const dateSchema = z.iso.date();
 const quantity = z.number().finite().nonnegative();
 const id = z.string().min(1);
 export const forecastHorizonSchema = z.union([z.literal(1), z.literal(3), z.literal(7)]);
-export const forecastModelKindSchema = z.enum(["timesfm_2_5", "seasonal_naive_7d", "moving_average_7d", "last_value", "ridge_linear"]);
+export const forecastModelKindSchema = z.enum(["timesfm_2_5", "weekday_mean_28d", "seasonal_naive_7d", "moving_average_7d", "last_value", "ridge_linear"]);
 export const dailySeriesPointSchema = z.strictObject({ date: dateSchema, qty: quantity, isClosedDay: z.boolean().optional() });
 const identity = {
   workspaceId: id, outletId: id, entityType: z.enum(["offer", "item"]), entityId: id,
@@ -47,7 +47,7 @@ export type ForecastRequest = z.infer<typeof forecastRequestSchema>;
 export type ForecastArtifact = z.infer<typeof forecastArtifactSchema>;
 type Prediction = z.infer<typeof predictionSchema>;
 type Baseline = Exclude<ForecastModelKind, "timesfm_2_5">;
-const baselines = ["last_value", "moving_average_7d", "seasonal_naive_7d", "ridge_linear"] as const;
+const baselines = ["weekday_mean_28d", "last_value", "moving_average_7d", "seasonal_naive_7d", "ridge_linear"] as const;
 const offset = (date: string, days: number) => new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value / values.length, 0);
 const ordered = (series: DailySeriesPoint[]) => [...series].sort((a, b) => a.date.localeCompare(b.date));
@@ -68,6 +68,18 @@ function ridgeCoefficients(rows: number[][], targets: number[]) {
     }
   }
   return matrix.map(row => row[n]);
+}
+
+/**
+ * The mean of the same weekday in the 28 days up to the cutoff. A weekday that passed at least twice in that time
+ * without a recorded sale is a day the shop is closed: zero, so nobody buys ingredients for it.
+ */
+function weekdayMean(series: DailySeriesPoint[], date: string, average: number) {
+  // At most 7 days ahead, so none of these days is after the cutoff.
+  const past = [1, 2, 3, 4].map(week => offset(date, -7 * week)).filter(day => day >= series[0].date);
+  const recorded = series.filter(p => past.includes(p.date));
+  if (recorded.length) return mean(recorded.map(p => p.qty));
+  return past.length >= 2 ? 0 : average;
 }
 
 function predict(request: ForecastRequest, model: Baseline): Prediction[] {
@@ -97,6 +109,7 @@ function predict(request: ForecastRequest, model: Baseline): Prediction[] {
     let point = average;
     if (model === "last_value") point = series.at(-1)!.qty;
     if (model === "seasonal_naive_7d") point = lag7;
+    if (model === "weekday_mean_28d") point = weekdayMean(series, date, average);
     if (model === "ridge_linear" && coefficients) {
       const row = features(date, values.get(offset(date, -1)) ?? average, lag7);
       point = coefficients.reduce((sum, coefficient, j) => sum + coefficient * row[j], 0);
@@ -131,7 +144,7 @@ export function createForecastRunner({ externalRunner }: { externalRunner?: Exte
     const observedDays = sorted.length;
     const expectedDays = observedDays ? (Date.parse(identity.actualCutoff) - Date.parse(sorted[0].date)) / dayMs + 1 : 0;
     const coverage = { observedDays, expectedDays, missingDays: expectedDays - observedDays, ratio: expectedDays ? observedDays / expectedDays : 0 };
-    const fallback = observedDays >= 14 ? "seasonal_naive_7d" : "moving_average_7d";
+    const fallback = observedDays >= 14 ? "weekday_mean_28d" : "moving_average_7d";
     let modelUsed = preferredModel ?? fallback;
     const base = { ...identity, forecastId: randomUUID(), sourceKind: "forecast" as const, inputSourceKind: sourceKind, coverage };
     if (observedDays < 7) {
