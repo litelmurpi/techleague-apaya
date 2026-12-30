@@ -22,8 +22,8 @@ const refusal = (p: Promise<unknown>) => p.then(() => null, (e: ApiError) => [e.
 it("makes an account that can sign in again and owns an empty shop that never expires", async () => {
   const input = valid({ email: ` Rina.${++n}@Example.test ` }), { actor } = await register(db, from(), input);
   expect(actor).toMatchObject({ role: "OWNER", isDemo: false });
-  expect((await login(db, { email: input.email, password: input.password })).actor).toEqual(actor);
-  expect(await refusal(login(db, { email: input.email, password: "salah-sekali" }))).toEqual([401, "INVALID_CREDENTIALS"]);
+  expect((await login(db, from(), { email: input.email, password: input.password })).actor).toEqual(actor);
+  expect(await refusal(login(db, from(), { email: input.email, password: "salah-sekali" }))).toEqual([401, "INVALID_CREDENTIALS"]);
   const [user] = await db.select().from(users).where(eq(users.id, actor.userId));
   expect(user.passwordHash).toMatch(/^scrypt\$/);
   expect((await listAutomations(db, actor)).items).toHaveLength(2);

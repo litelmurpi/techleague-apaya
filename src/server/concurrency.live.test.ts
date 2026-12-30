@@ -7,6 +7,7 @@ import type { Database } from "@/db/types";
 import { createRunStore, type PendingPlan } from "./agent-runs";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listDrafts, listPlans } from "./approvals";
+import { login } from "./auth";
 import { createDemoSession, DEMO_TTL_MS, purgeExpiredDemos, resetDemo } from "./demo";
 import { dispatchEvents } from "./dispatcher";
 import { recordEvaluation } from "./evaluations";
@@ -242,6 +243,14 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const drafts = await db.select().from(poDrafts).where(eq(poDrafts.outletId, actor.outletId));
     expect(drafts.map((d) => d.status).sort()).toEqual(["PENDING", "SUPERSEDED"]);
     await db.delete(rateLimits).where(eq(rateLimits.bucket, `ai.run:user:${actor.userId}`));
+  });
+
+  it("forty wrong logins at once from one address: fifteen are checked", async () => {
+    const address = `live-${crypto.randomUUID()}`;
+    const email = `${address}@test.invalid`;
+    const request = new Request("http://localhost/api/auth/login", { headers: { "x-forwarded-for": address } });
+    const codes = await Promise.all(Array.from({ length: 40 }, () => login(db, request, { email, password: "salah" }).then(() => "OK", (e: { code?: string }) => e.code)));
+    expect([codes.filter((c) => c === "INVALID_CREDENTIALS").length, codes.filter((c) => c === "RATE_LIMITED").length]).toEqual([RUN_LIMIT, 40 - RUN_LIMIT]);
   });
 
   it("three cleanups at once delete each expired demo once, also while one of them is reset", async () => {

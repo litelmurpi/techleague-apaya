@@ -23,7 +23,7 @@ it("lets one person in with the link, as staff only", async () => {
   expect(JSON.stringify(await db.select().from(staffInvites))).not.toContain(token);
   const { actor } = await acceptInvite(db, web(), { token, email, password });
   expect(actor).toMatchObject({ role: "STAFF", outletId: boss.outletId, isDemo: false });
-  expect((await login(db, { email, password })).actor).toEqual(actor);
+  expect((await login(db, web(), { email, password })).actor).toEqual(actor);
   expect(await refusal(listDrafts(db, actor))).toEqual([403, "FORBIDDEN"]);
   expect(await listStaff(db, boss)).toMatchObject({ items: [{ name: "Sari", email }], invites: [] });
   for (const run of [() => readInvite(db, { token }), () => acceptInvite(db, web(), { token, email: mail(), password })]) expect(await refusal(run())).toEqual([404, "INVITE_INVALID"]);
@@ -40,7 +40,7 @@ it("ends an open session when the access is removed, and the person can be invit
   expect((await resolveActor(db, web(session.token))).role).toBe("STAFF");
   await removeStaff(db, boss, (await listStaff(db, boss)).items[0].id);
   expect((await refusal(resolveActor(db, web(session.token))))?.[0]).toBe(401);
-  expect(await refusal(login(db, { email, password }))).toEqual([401, "INVALID_CREDENTIALS"]);
+  expect(await refusal(login(db, web(), { email, password }))).toEqual([401, "INVALID_CREDENTIALS"]);
   const again = await inviteStaff(db, boss, { name: "Sari" });
   expect((await acceptInvite(db, web(), { token: again.token, email, password: "password-baru" })).actor.role).toBe("STAFF");
 });
