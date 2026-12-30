@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { memberships, users, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { ApiError } from "./errors";
+import { takeLogin } from "./rate-limit";
 import { signSession, type ActorScope } from "./session";
 import type { IssuedSession } from "./demo";
 
@@ -29,12 +30,17 @@ const DUMMY_HASH = hashPassword("not-a-real-password");
 
 const invalidLogin = () => new ApiError(401, "INVALID_CREDENTIALS", "Email atau kata sandi salah.");
 
-/** Password login for real (non-demo) accounts. Picks the user's first membership unless `outletId` is given. */
+/** Password login for real (non-demo) accounts, with a limit on wrong passwords (`takeLogin`). Picks the user's first membership unless `outletId` is given. */
 export async function login(
   db: Database,
-  input: { email: string; password: string; outletId?: string }
+  request: Request,
+  input: { email: string; password: string; outletId?: string },
+  now = new Date()
 ): Promise<IssuedSession> {
-  const [user] = await db.select().from(users).where(eq(users.email, input.email.trim().toLowerCase()));
+  const email = input.email.trim().toLowerCase();
+  const attempt = await takeLogin(db, request, email, now);
+  if ("retryAt" in attempt) throw new ApiError(429, "RATE_LIMITED", "Terlalu banyak percobaan masuk. Coba lagi nanti.", { details: attempt });
+  const [user] = await db.select().from(users).where(eq(users.email, email));
   const ok = verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !ok) throw invalidLogin();
 
@@ -54,6 +60,7 @@ export async function login(
     );
   const m = rows[0];
   if (!m || (m.role !== "OWNER" && m.role !== "STAFF")) throw invalidLogin();
+  await attempt.undo();
 
   const actor: ActorScope = {
     userId: user.id,
