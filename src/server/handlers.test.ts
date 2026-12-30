@@ -420,4 +420,14 @@ describe("HTTP layer", () => {
     expect(a.status).toBe(401);
     expect((await json(a)).error.code).toBe("INVALID_CREDENTIALS");
   });
+
+  it("answers 429 with the time to try again after 15 wrong passwords from one address", async () => {
+    const attempt = () =>
+      h.authLogin(new Request(`${BASE}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ email: "ghost@x.test", password: "nope" }) }));
+    for (let i = 0; i < 15; i++) expect((await attempt()).status).toBe(401);
+    const refused = await attempt();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("set-cookie")).toBeNull();
+    expect((await json(refused)).error).toMatchObject({ code: "RATE_LIMITED", details: { retryAt: expect.any(String) } });
+  });
 });

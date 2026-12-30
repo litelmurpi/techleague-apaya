@@ -147,7 +147,7 @@ export function createHandlers(
         throw new ApiError(400, "INVALID_INPUT", "Email dan kata sandi wajib diisi.");
       }
       const outletId = typeof body.outletId === "string" ? body.outletId : undefined;
-      return withSession(db, await login(db, { email: body.email, password: body.password, outletId }), rid);
+      return withSession(db, await login(db, request, { email: body.email, password: body.password, outletId }), rid);
     }),
 
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),

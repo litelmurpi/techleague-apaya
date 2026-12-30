@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, like, sql } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import { insertPreset } from "@/db/presets";
@@ -7,6 +7,7 @@ import {
   inventoryItems,
   inventorySnapshots,
   memberships,
+  rateLimits,
   users,
   workspaces,
 } from "@/db/schema";
@@ -18,6 +19,7 @@ import { ApiError } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { createHandlers } from "./handlers";
 import { createPlan } from "./plans";
+import { LOGIN_EMAIL_LIMIT, RUN_LIMIT, RUN_WINDOW_MS, takeLogin } from "./rate-limit";
 import { SESSION_COOKIE, resolveActor, signSession, verifySession } from "./session";
 
 let db: Database;
@@ -258,18 +260,72 @@ describe("password login", () => {
       .insert(memberships)
       .values({ userId: user.id, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "OWNER" });
 
-    const ok = await login(db, { email: "  Owner@Kedai.Test ", password: "kopi-senja-2026" });
+    const ok = await login(db, requestWith(), { email: "  Owner@Kedai.Test ", password: "kopi-senja-2026" });
     expect(ok.actor).toMatchObject({ role: "OWNER", outletId: preset.outletId, isDemo: false });
     expect((await resolveActor(db, requestWith(ok.token), NOW)).userId).toBe(user.id);
 
-    expect(await status(login(db, { email: "owner@kedai.test", password: "salah" }))).toBe(401);
-    expect(await status(login(db, { email: "tidak-ada@kedai.test", password: "apa-saja" }))).toBe(401);
+    expect(await status(login(db, requestWith(), { email: "owner@kedai.test", password: "salah" }))).toBe(401);
+    expect(await status(login(db, requestWith(), { email: "tidak-ada@kedai.test", password: "apa-saja" }))).toBe(401);
   });
 
   it("never lets a demo account sign in with a password", async () => {
     const demo = await createDemoSession(db, "kedai-kopi-senja", NOW);
     const [owner] = await db.select().from(users).where(eq(users.id, demo.actor.userId));
-    expect(await status(login(db, { email: owner.email, password: "!" }))).toBe(401);
+    expect(await status(login(db, requestWith(), { email: owner.email, password: "!" }))).toBe(401);
+  });
+
+  describe("limit on wrong passwords", () => {
+    const email = "batas@kedai.test";
+    const RIGHT = "kopi-senja-2026";
+    const from = (address: string) => new Request("http://localhost/api/auth/login", { method: "POST", headers: { "x-forwarded-for": address } });
+    const attempt = (address: string, password: string, to = email, at = NOW) => login(db, from(address), { email: to, password }, at);
+    const wrong = async (n: number, address: (i: number) => string, to?: (i: number) => string) => {
+      for (let i = 0; i < n; i++) expect(await status(attempt(address(i), "salah", to?.(i)))).toBe(401);
+    };
+
+    beforeAll(async () => {
+      const preset = await insertPreset(db, "kedai-kopi-senja", { isDemo: false });
+      const [user] = await db.insert(users).values({ email, name: "Owner", passwordHash: hashPassword(RIGHT) }).returning();
+      await db.insert(memberships).values({ userId: user.id, workspaceId: preset.workspaceId, outletId: preset.outletId, role: "OWNER" });
+    });
+    beforeEach(async () => {
+      await db.delete(rateLimits);
+    });
+
+    it("stops an address after 15, also with the right password, and only for an hour", async () => {
+      await wrong(RUN_LIMIT, () => "203.0.113.1");
+      const refused = await attempt("203.0.113.1", RIGHT).catch((e: unknown) => e);
+      expect(refused).toMatchObject({ status: 429, code: "RATE_LIMITED", extra: { details: { retryAt: new Date(NOW.getTime() + RUN_WINDOW_MS).toISOString() } } });
+      expect((await attempt("203.0.113.2", RIGHT)).token).toBeTruthy(); // the owner elsewhere is not locked out
+      expect((await attempt("203.0.113.1", RIGHT, email, new Date(NOW.getTime() + RUN_WINDOW_MS))).token).toBeTruthy();
+    });
+
+    it("counts an address over all emails, known or not, and stores no row for an email it refuses", async () => {
+      await wrong(RUN_LIMIT, () => "203.0.113.1", (i) => (i % 2 ? email : `tebakan-${i}@kedai.test`));
+      const before = (await db.select().from(rateLimits)).length;
+      expect(await status(attempt("203.0.113.1", "salah", "email-baru@kedai.test"))).toBe(429);
+      const rows = await db.select().from(rateLimits);
+      expect(rows).toHaveLength(before);
+      expect(JSON.stringify(rows)).not.toMatch(/kedai\.test|203\.0/);
+    });
+
+    it("stops an email that is guessed from many addresses", async () => {
+      // Counted without checking a password: a hundred scrypt runs take seconds.
+      for (let i = 0; i < LOGIN_EMAIL_LIMIT; i++) expect(await takeLogin(db, from(`198.51.100.${Math.floor(i / 10)}`), email, NOW)).not.toHaveProperty("retryAt");
+      expect(await status(attempt("192.0.2.1", RIGHT))).toBe(429);
+    });
+
+    it("counts attempts at the same time, and forgets only the one that was right", async () => {
+      const results = await Promise.all(Array.from({ length: 20 }, () => status(attempt("203.0.113.1", "salah"))));
+      expect(results.filter((s) => s === 401)).toHaveLength(RUN_LIMIT);
+      expect(results.filter((s) => s === 429)).toHaveLength(5);
+
+      await db.delete(rateLimits);
+      await wrong(RUN_LIMIT - 1, () => "203.0.113.1");
+      for (let i = 0; i < 3; i++) expect((await attempt("203.0.113.1", RIGHT)).token).toBeTruthy();
+      await wrong(1, () => "203.0.113.1"); // the fifteenth: a login does not clear the others
+      expect(await status(attempt("203.0.113.1", RIGHT))).toBe(429);
+    });
   });
 });
 

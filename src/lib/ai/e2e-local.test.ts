@@ -167,7 +167,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     const lateReplay = prepareProcurementDraft(artifactStore, fixture, ownerScope("OPS"), { sourceRef: aiDraft.sourceRef as never,
       offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, idempotencyKey: aiDraft.idempotencyKey }, { now: () => new Date(at + 25 * 3_600_000) });
     expect(lateReplay).toMatchObject({ status: "stale", issues: [{ code: "DRAFT_EXPIRED" }] });
-    expect(artifactStore.state.poDrafts[0]).toMatchObject({ poApproved: false, status: "PENDING_OWNER_APPROVAL" });
+    expect(artifactStore.state.poDrafts[0]).toMatchObject({ poApproved: false, status: "STALE" });
 
     // AT-16: Finance evaluates 40 realized units and records PROMO_OUTCOME through the trusted run scope.
     plan = { FINANCE: ["get_campaign_evaluation", { planId: pending.planId, planVersion: 2, offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, actualUnits: 40, sourceKind: "POS" }] };
@@ -251,7 +251,7 @@ describe("E2E 2: STOCK_CRITICAL job → episode + draft + staff task → staff c
 
     expect(await ask(["get_active_promotions", {}], "e2-promos")).toMatchObject({ status: "ok", data: [{ offerId: "paket-wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
     expect(await ask(["get_my_tasks", {}], "e2-tasks")).toMatchObject({ status: "ok", data: [{ id: job.jobId, status: "OPEN", title: "Periksa stok Susu Oat" }] });
-    const done = await ask(["complete_staff_task", { taskId: job.jobId, observedNote: "Sisa 5 botol oat di chiller", observedStockQty: 5000 }], "e2-done");
+    const done = await ask(["complete_staff_task", { taskId: job.jobId, observedNote: "Sisa 5 botol oat di chiller", observedStockQty: 5000, expectedVersion: 1 }], "e2-done");
     expect(done).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
     expect(artifactStore.state.tasks[0]).toMatchObject({ status: "DONE", observedStockQty: 5000 });
     expect(JSON.stringify(fixture)).toBe(before);

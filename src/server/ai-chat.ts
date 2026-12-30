@@ -22,7 +22,7 @@ import { listTasks } from "./tasks";
 // `/api/chat`: the AI runtime (src/lib/ai, Ilyas) on the session, the data and the storage of this server.
 
 /** These write into memory only, so the chat would report work that no page shows. Offer them once they reach a service. */
-const NOT_STORED_YET = ["complete_staff_task", "prepare_po_draft"];
+const NOT_STORED_YET = ["complete_staff_task", "prepare_po_draft", "prepare_staff_task"];
 
 /** The user's messages before this turn, oldest first. The turn itself is already stored when a run loads its data. */
 async function recentRequests(db: Database, threadId: string): Promise<string[]> {
