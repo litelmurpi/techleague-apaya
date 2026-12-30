@@ -486,7 +486,8 @@ Status: **Proposal pending review**, for the provider adapter of Ilyas ([PR #35]
   - `reserve(micro)` before the request goes out. `null` means no room: do not send it.
   - `settle(reservation, actualMicro)` with the reported usage, or 0 when the provider refused the call (a 4xx or 5xx). Leave it out after a timeout: the reservation then stays counted. Every reservation has its own row, and only its first settlement counts, so a retry never charges or refunds twice. It never throws, so a paid answer is not lost.
   - `hasRoom()`: whether a whole chat turn (`turnCredits`) still fits.
-- **Chat:** `createAiChat` takes the ledger as its fourth argument. Without room a new message to `POST /api/chat` gets 503 `AI_UNAVAILABLE` before a run is reserved, so it costs nothing of the 15 runs per hour, and `ai` of `GET /api/plans/chat` is false, so the page answers with the rules. A retry of a message that already has a run (same `clientMessageId`) still gets its stored answer, because it calls no model.
+- **Models:** `createServerModels()` (`src/server/ai-models.ts`) gives the model resolver with this ledger, and the ledger for the chat only when HQ, Finance, Ops or Staff run on Kie. Kie models refuse to run without it. Cron workers use the same resolver.
+- **Chat:** `createAiChat` takes the ledger as its fourth argument. Without room a new message to `POST /api/chat` gets 503 `AI_BUDGET_EXCEEDED` before a run is reserved, so it costs nothing of the 15 runs per hour, and `ai` of `GET /api/plans/chat` is false, so the page answers with the rules. A retry of a message that already has a run (same `clientMessageId`) still gets its stored answer, because it calls no model.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

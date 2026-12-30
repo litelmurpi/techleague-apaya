@@ -1,5 +1,5 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { budgetedFetch } from "./kie-budget";
+import { budgetedFetch, type KieCredits } from "./kie-budget";
 import { env as processEnv } from "node:process";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -27,6 +27,8 @@ const roles: AgentRole[] = ["HQ", "FINANCE", "OPS", "CREATIVE", "STAFF"];
 export function createModelResolver(
   env: Environment = processEnv,
   additionalProviders: Record<string, ProviderAdapter> = {},
+  /** The budget of the paid Kie models. They refuse to run without it. */
+  kieCredits?: KieCredits,
 ) {
   const providers: Record<string, ProviderAdapter> = {
     google: {
@@ -42,7 +44,7 @@ export function createModelResolver(
       model(modelId, role) {
         const apiKey = env.KIE_API_KEY?.trim();
         if (!apiKey) throw new Error("Kie model credential is missing.");
-        const send = budgetedFetch(modelId, env);
+        const send = budgetedFetch(modelId, kieCredits);
         const effort = role === "HQ" ? env.KIE_HQ_EFFORT ?? "medium" : "low";
         if (effort !== "medium" && effort !== "high" && effort !== "low") throw new Error("Invalid Kie reasoning effort.");
         if (modelId === "claude-haiku-5-5") {

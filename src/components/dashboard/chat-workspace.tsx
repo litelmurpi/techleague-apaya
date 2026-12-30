@@ -306,7 +306,7 @@ export function ChatWorkspace() {
       if (e.code === "STALE_ACTION" || e.code === "PLAN_CHANGED") {
         actions.notifyError(errorText(e));
         void reloadHistory(); // the card that was clicked no longer asks
-      } else if (e.code === "RATE_LIMITED") {
+      } else if (e.code === "RATE_LIMITED" || e.code === "AI_BUDGET_EXCEEDED") {
         setUnanswered({ turn, text: errorText(e) });
       } else {
         actions.notifyError(errorText(e));

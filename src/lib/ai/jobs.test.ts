@@ -8,7 +8,7 @@ import { createPromoArtifactStore } from "./promo-tools";
 import { createReportStore, createReportDeliveryService } from "./reports";
 import { createForecastRunner } from "./forecast";
 import { recordPromoOutcome } from "./learning";
-import type { AgentRole, ResolvedAgentModel } from "./models";
+import { createModelResolver, type AgentRole, type ResolvedAgentModel } from "./models";
 
 const workspace = presetKedaiKopiSenja(0);
 const days = (start: string, count: number) => Array.from({ length: count }, (_, index) => new Date(Date.parse(start) + index * 86_400_000).toISOString().slice(0, 10));
@@ -188,6 +188,19 @@ describe("quota, fallback and failure handling", () => {
     expect(await runner(resolve, { limiter }).runOnce()).toMatchObject({ state: "WAITING_OWNER",
       trace: [{ provider: "primary", status: "cooldown_skipped" }, { provider: "fallback", status: "ok" }] });
     expect(calls).toEqual(["primary", "fallback", "primary", "fallback"]);
+  });
+
+  it("runs a job again later when the Kie credits are used up, and sends nothing", async () => {
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", request);
+    try {
+      const kie = createModelResolver({ KIE_API_KEY: "test-only", AI_OPS_MODEL: "kie:gpt-5-6-luna" }, {}, { reserve: async () => null, settle: async () => {} });
+      await store.enqueueJob(stockJob());
+      expect(await runner(kie).runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "PROVIDER_UNAVAILABLE" });
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("delays with bounded backoff when all providers are unavailable, then fails after the retry budget", async () => {

@@ -1,11 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { agentRuns, catalogOffers, chatMessages, workspaces } from "@/db/schema";
+import { aiCreditReservations, agentRuns, catalogOffers, chatMessages, workspaces } from "@/db/schema";
 import type { Database } from "@/db/types";
 import openapi from "../../docs/api/openapi.json";
 import type { ChatEvent } from "@/lib/ai/chat-service";
@@ -13,6 +10,8 @@ import { createModelResolver } from "@/lib/ai/models";
 import type { ModelResolver } from "@/lib/ai/read-only";
 import type { ChatMessage } from "@/lib/workspace-model";
 import { createAiChat } from "./ai-chat";
+import { MICRO } from "./ai-credits";
+import { createServerModels, TURN_CREDITS } from "./ai-models";
 import { getSalesAnalytics } from "./analytics";
 import { approveDraft, listDrafts } from "./approvals";
 import { createItem, createOffer, updateOffer } from "./business-data";
@@ -108,10 +107,10 @@ describe("POST /api/chat on the session and data of the server", () => {
   it("routes Kie mock calls through HQ, Finance and Ops and stores one draft on replay", async () => {
     const owner = await demo();
     const input = { offerId: await offerId(owner, "Paket Wisuda"), targetQty: 50, priceIdr: 22_000 };
-    const resolve = createModelResolver({
-      KIE_API_KEY: "test-only", KIE_BUDGET_FILE: join(mkdtempSync(join(tmpdir(), "kie-chat-")), "budget.json"),
+    const { resolve } = createServerModels({
+      KIE_API_KEY: "test-only",
       AI_HQ_MODEL: "kie:gpt-6-2-sol", AI_FINANCE_MODEL: "kie:deepseek-v4-1-flash", AI_OPS_MODEL: "kie:gpt-5-6-luna",
-    });
+    }, async () => db);
     const reply = (name: string, model: string) => Response.json({
       id: "response-1", model, created_at: 1, status: "completed",
       output: [{ type: "function_call", id: "fc-1", name, call_id: "call-1", arguments: JSON.stringify(input) }],
@@ -131,6 +130,9 @@ describe("POST /api/chat on the session and data of the server", () => {
       expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model))
         .toEqual(["gpt-6-2-sol", "deepseek-v4-1-flash", "gpt-5-6-luna"]);
       expect(await listDrafts(db, owner.actor)).toHaveLength(1);
+      const calls = await db.select().from(aiCreditReservations);
+      expect(calls.map((c) => c.settledMicro)).toEqual([4_500, 715, 850]); // 10 tokens in and 5 out, once for each agent
+      expect(calls.reduce((sum, c) => sum + c.micro, 0)).toBeLessThan(TURN_CREDITS * MICRO);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -419,7 +421,7 @@ describe("who is let in", () => {
     const chat = createAiChat(async () => db, models.resolve, undefined, { hasRoom: async () => room });
     const body = { clientMessageId: "no-credits", message: "Promo 50 Paket Wisuda harga Rp22.000" };
     const page = async () => ((await (await chat.history(request(owner, "/api/plans/chat"))).json()) as { data: { ai: boolean } }).data.ai;
-    expect(await errorOf(await chat.post(request(owner, "/api/chat", body)))).toEqual([503, "AI_UNAVAILABLE"]);
+    expect(await errorOf(await chat.post(request(owner, "/api/chat", body)))).toEqual([503, "AI_BUDGET_EXCEEDED"]);
     expect(await page()).toBe(false);
     expect([models.seen.length, (await runsOf(owner)).length]).toEqual([0, 0]);
     room = true;
@@ -441,7 +443,7 @@ describe("who is let in", () => {
     expect(again.status).toBe(200);
     expect(await again.text()).toContain("run.finished");
     expect(await errorOf(await chat.post(request(owner, "/api/chat", { ...body, message: "Pesan lain" })))).toEqual([409, "IDEMPOTENCY_CONFLICT"]);
-    expect(await errorOf(await chat.post(request(owner, "/api/chat", { ...body, clientMessageId: "new" })))).toEqual([503, "AI_UNAVAILABLE"]);
+    expect(await errorOf(await chat.post(request(owner, "/api/chat", { ...body, clientMessageId: "new" })))).toEqual([503, "AI_BUDGET_EXCEEDED"]);
     expect([models.seen.length, (await runsOf(owner)).length]).toEqual([calls, 1]);
   });
 

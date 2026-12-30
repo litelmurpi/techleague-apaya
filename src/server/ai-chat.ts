@@ -10,6 +10,7 @@ import { formatRupiah } from "@/lib/umkm-engine";
 import { createRunStore, type BeginRunInput, type RunScope } from "./agent-runs";
 import type { CreditLedger } from "./ai-credits";
 import { listAiChat } from "./ai-history";
+import { createServerModels } from "./ai-models";
 import { listChat } from "./chat-history";
 import { ApiError } from "./errors";
 import { assertSameOrigin, fail, ok, requestId } from "./http";
@@ -108,7 +109,8 @@ export function createAiChat(
       .select({ id: agentRuns.id })
       .from(agentRuns)
       .where(and(eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.clientMessageId, clientMessageId)));
-    if (!known) throw unavailable("Jatah AI untuk saat ini sudah habis.");
+    // Not AI_UNAVAILABLE: the pages answer that one with the rules and say nothing, and this one the owner should see.
+    if (!known) throw new ApiError(503, "AI_BUDGET_EXCEEDED", "Jatah AI untuk saat ini sudah habis.");
   }
 
   /** One set of handlers per request: nothing of a conversation or an outlet stays in this process. */
@@ -166,4 +168,5 @@ export function createAiChat(
   };
 }
 
-export const aiChat = createAiChat();
+const models = createServerModels();
+export const aiChat = createAiChat(getDb, models.resolve, undefined, models.chatCredits);
