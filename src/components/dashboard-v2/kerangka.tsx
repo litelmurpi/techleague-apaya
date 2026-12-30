@@ -12,6 +12,7 @@ import { useTheme, useThemeScope } from "@/components/dashboard/theme-toggle";
 
 import { GantiAkun, daftarUsaha, keluar } from "./akun";
 import { STYLE } from "./gaya";
+import { DaftarStaf } from "./staf-form";
 import { PanduanView } from "./arah-view";
 import { IkonKopilot, SimbolKopilot } from "@/components/kopilot";
 import { KasirView } from "./kasir-view";
@@ -311,7 +312,8 @@ function SettingsView({ theme, palette, onTheme, onPalette, toast }: { theme: Te
           {!sesi.isDemo ? <button type="button" className="cb-btn" onClick={() => void keluar(toast)}><LogOut size={16} aria-hidden="true" />Keluar</button> : <Segmented<Role> items={[{ id: "OWNER", label: "Pemilik" }, { id: "STAFF", label: "Staf" }]} value={role} label="Akun" onChange={(r) => { if (r !== role && !sibuk) void jalankan(() => pintu.gantiAkun(r), `Sekarang sebagai ${r === "OWNER" ? "Pemilik" : "Staf"}`); }} />}
         </Row>
       </SetCard>
-      <SetCard i={2} title="Usaha" sub="Data tiap usaha terpisah.">
+      {!sesi.isDemo && role === "OWNER" ? <SetCard i={2} title="Staf" sub="Staf membuka Kasir, Stok, dan Tugas. Modal, laba, dan supplier tidak terlihat."><DaftarStaf ws={ws} toast={toast} /></SetCard> : null}
+      <SetCard i={3} title="Usaha" sub="Data tiap usaha terpisah.">
         <Row title={ws.name} desc={ws.outletName}>
           {!sesi.isDemo ? null : <label><span className="sr-only">Usaha yang dibuka</span>
             <select className="cb-input h-11! w-auto!" value={ws.presetKey} disabled={sibuk} onChange={(e) => { const w = daftarUsaha(sesi).find((x) => x.key === e.target.value)!; void jalankan(() => pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`); }}>
@@ -361,7 +363,7 @@ const USAHA: View[] = ["data", "stok", "kasir", "audit"];
 /** Dibaca ulang saat halamannya dibuka, supaya yang tampil bukan sisa kunjungan sebelumnya. */
 const SEGAR: Partial<Record<View, Kunci[]>> = {
   dashboard: ["draf", "rencana", "laporan", "audit"], chat: ["chat", "draf", "rencana"], approvals: ["draf", "po", "rencana", "pesanan"], promo: ["rencana", "draf", "po", "jual"], laporan: ["laporan", "jadwal", "email", "jual"],
-  data: ["menu", "stok", "supplier", "batas"], audit: ["audit"], kabar: ["kabar"], kasir: ["menu", "stok", "promo", "jual"], stok: ["stok", "pesanan", "mutasi"], "tugas-staf": ["tugas", "mutasi", "jadwal"],
+  data: ["menu", "stok", "supplier", "batas"], audit: ["audit"], kabar: ["kabar"], kasir: ["menu", "stok", "promo", "jual"], stok: ["stok", "pesanan", "mutasi"], "tugas-staf": ["tugas", "mutasi", "jadwal"], settings: ["staf"],
 };
 /** Hitungan pemilik (modal, batas untung, belanja) baru benar kalau keempatnya terbaca. */
 const HITUNGAN: Kunci[] = ["stok", "menu", "supplier", "batas"];
@@ -372,7 +374,7 @@ const BUTUH: Partial<Record<View, Kunci[]>> = {
 };
 const NAMA_DATA: Record<Kunci, string> = {
   stok: "stok", menu: "menu", mutasi: "catatan stok", pesanan: "pesanan yang ditunggu", jual: "transaksi", promo: "promo kasir", tugas: "tugas", supplier: "supplier", batas: "batas usaha", chat: "percakapan",
-  draf: "belanja", rencana: "rencana promo", po: "PO", kabar: "kabar", laporan: "laporan", jadwal: "jadwal laporan dan pemantau stok", email: "email laporan", audit: "riwayat",
+  draf: "belanja", rencana: "rencana promo", po: "PO", kabar: "kabar", laporan: "laporan", jadwal: "jadwal laporan dan pemantau stok", email: "email laporan", staf: "daftar staf", audit: "riwayat",
 };
 const sebut = (k: Kunci[]) => k.map((x) => NAMA_DATA[x]).join(", ");
 const KUNCI_PALET = "aihq-palette";

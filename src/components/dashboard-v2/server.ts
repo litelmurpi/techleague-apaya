@@ -21,7 +21,7 @@ const ALAMAT: Record<Role, Partial<Record<Kunci, string>>> = {
   STAFF: { ...SEMUA_PERAN, menu: "/api/catalog" },
   OWNER: {
     ...SEMUA_PERAN, menu: "/api/catalog?include=inactive", supplier: "/api/suppliers", batas: "/api/policy", draf: "/api/drafts", rencana: "/api/plans", po: "/api/purchase-orders",
-    kabar: "/api/inbox", laporan: "/api/reports", jadwal: "/api/automations", email: "/api/report-recipients", audit: "/api/audit?limit=200",
+    kabar: "/api/inbox", laporan: "/api/reports", jadwal: "/api/automations", email: "/api/report-recipients", staf: "/api/staff", audit: "/api/audit?limit=200",
   },
 };
 /** Yang bisa berubah tanpa pengunjung ini berbuat apa-apa: kasir lain, tugas selesai, laporan terbit. Percakapan tidak ikut, supaya balasan yang sedang ditampilkan tidak terpotong. */

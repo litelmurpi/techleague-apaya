@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { LogIn, ShieldCheck, ShoppingBasket, UserPlus } from "lucide-react";
 import { Gaya, Karakter } from "@/components/dashboard-v2/bagian";
 import { AGEN } from "@/components/dashboard-v2/bahasa";
@@ -110,6 +110,42 @@ export function DaftarCard() {
         <button type="submit" className="cb-btn cb-btn-ink h-13! w-full text-[15px]!" disabled={sibuk}><UserPlus size={17} aria-hidden="true" />{sibuk ? "Membuat akun" : "Buat akun"}</button>
       </form>
       <p className="cb-muted text-center">Sudah punya akun? <Link href="/login" className={TAUTAN}>Masuk</Link></p>
+    </Bingkai>
+  );
+}
+
+const pantauTanda = (f: () => void) => { window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); };
+
+/** Dibuka dari tautan undangan. Tokennya di belakang tanda #, jadi tidak ikut terkirim ke log server. */
+export function UndanganCard() {
+  const token = useSyncExternalStore(pantauTanda, () => window.location.hash.slice(1), () => null);
+  const [cek, setCek] = useState<{ token: string; info: { name: string; businessName: string } | null; pesan: string } | null>(null), { galat, setGalat, sibuk, masuk } = useMasuk();
+  useEffect(() => {
+    if (token === null) return;
+    let batal = false;
+    api<{ name: string; businessName: string }>("/api/auth/invite", { body: { token } }).then((info) => ({ token, info, pesan: "" }), (e: unknown) => ({ token, info: null, pesan: e instanceof Error ? e.message : "Undangan belum bisa dibuka. Coba lagi." }))
+      .then((hasil) => { if (!batal) setCek(hasil); });
+    return () => { batal = true; };
+  }, [token]);
+  const kini = cek?.token === token ? cek : null, foto = "/images/cafe-evening.webp";
+  if (!kini) return <Bingkai judul="Undangan staf" foto={foto}><p role="status" className="cb-muted">Memeriksa undangan</p></Bingkai>;
+  if (!kini.info) return <Bingkai judul="Undangan tidak bisa dibuka" foto={foto}><p className="text-[15px] leading-relaxed">{kini.pesan}</p><Link href="/login" className="cb-btn h-13! w-full text-[15px]!"><LogIn size={17} aria-hidden="true" />Ke halaman masuk</Link></Bingkai>;
+  function gabung(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), email = String(f.get("email") ?? "").trim(), password = String(f.get("password") ?? "");
+    if (!EMAIL.test(email)) return setGalat("Periksa lagi alamat emailnya.");
+    if (password.length < 8) return setGalat("Password minimal 8 karakter.");
+    void masuk(() => api("/api/auth/invite/accept", { body: { token, email, password } }));
+  }
+  return (
+    <Bingkai judul={`Gabung ke ${kini.info.businessName}`} foto={foto}>
+      <p className="text-[15px] leading-relaxed">Halo {kini.info.name}, buat akun stafmu untuk membuka Kasir, Stok, dan Tugas.</p>
+      <form className="grid gap-4" onSubmit={gabung} onChange={() => setGalat("")} noValidate>
+        <SignInField label="Email" name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="nama@email.com" />
+        <SignInField label="Password, minimal 8 karakter" name="password" type="password" autoComplete="new-password" maxLength={128} />
+        {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+        <button type="submit" className="cb-btn cb-btn-ink h-13! w-full text-[15px]!" disabled={sibuk}><UserPlus size={17} aria-hidden="true" />{sibuk ? "Membuka" : "Gabung"}</button>
+      </form>
     </Bingkai>
   );
 }

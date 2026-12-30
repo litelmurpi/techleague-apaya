@@ -5,7 +5,7 @@ Salinan dashboard yang berjalan sepenuhnya di browser, ditampilkan di dalam land
 **Demo ini tidak boleh tersambung ke server.** Kodenya tidak memanggil API, dan `next.config.ts` menutup jalur `/demo` ke `/api` lewat `connect-src`. Jangan arahkan `DEMO` di `src/components/landing/tautan.ts` ke `/dashboard`.
 
 - Dashboard yang tersambung server ada di `src/components/dashboard-v2`, rutenya `/dashboard`. Perbaikan di sana tidak otomatis ikut ke sini.
-- Demo punya beberapa fitur yang belum ada di server: tugas otomatis dengan jadwal bebas, kartu prakiraan 7 hari, undangan staf, daftar akun, serta sematkan, ganti nama, dan hapus percakapan.
+- Demo punya beberapa fitur yang belum ada di server: tugas otomatis dengan jadwal bebas, kartu prakiraan 7 hari, serta sematkan, ganti nama, dan hapus percakapan.
 - Rute: `/demo/<halaman>`. Tidak diindeks mesin pencari.
 
 ## Landing

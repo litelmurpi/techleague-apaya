@@ -23,6 +23,7 @@ import { register } from "./register";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
+import { acceptInvite, cancelInvite, inviteStaff, listStaff, readInvite, removeStaff } from "./staff";
 import { completeTask, createTask, listTasks } from "./tasks";
 
 type Ctx = { id: string };
@@ -155,6 +156,18 @@ export function createHandlers(
     }),
 
     authRegister: route({ write: true }, async ({ request, db, rid }) => withSession(db, await register(db, request, await readJson(request)), rid)),
+
+    inviteRead: route({ write: true }, async ({ request, db, rid }) => ok(await readInvite(db, await readJson(request)), rid)),
+
+    inviteAccept: route({ write: true }, async ({ request, db, rid }) => withSession(db, await acceptInvite(db, request, await readJson(request)), rid)),
+
+    staffList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listStaff(db, actor), rid)),
+
+    staffInvite: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await inviteStaff(db, actor, await readJson(request)), rid)),
+
+    staffInviteCancel: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await cancelInvite(db, actor, ctx!.id), rid)),
+
+    staffRemove: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await removeStaff(db, actor, ctx!.id), rid)),
 
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
 

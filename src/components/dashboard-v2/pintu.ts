@@ -196,6 +196,9 @@ export const pintu = {
   buatTugas: ({ judul, itemId }: { judul: string; itemId?: string }) => jalan(() => tulis("/api/tasks", { title: judul, ...(itemId ? { itemId } : {}) }), ["tugas", "audit"]),
   selesaikanTugas: (t: { id: string; version: number }, { catatan, hitung }: { catatan: string; hitung?: { jumlah: number; unit: BaseUnit } }) =>
     jalan(() => tulis(`/api/tasks/${t.id}/complete`, { version: t.version, note: catatan, ...(hitung ? { observedQty: hitung.jumlah, unit: hitung.unit } : {}) }), ["tugas", "kabar", "audit"]),
+  undangStaf: (name: string, onHasil: (h: { id: string; token: string }) => void) => jalan(async () => onHasil(await api("/api/staff/invites", { body: { name } })), ["staf", "audit"]),
+  batalUndangan: (id: string) => jalan(() => api(`/api/staff/invites/${id}`, { method: "DELETE", body: {} }), ["staf", "audit"]),
+  cabutStaf: (id: string) => jalan(() => api(`/api/staff/${id}`, { method: "DELETE", body: {} }), ["staf", "audit"]),
   tambahEmail: (email: string) => jalan(() => api("/api/report-recipients", { body: { email } }), ["email"]),
   konfirmasiEmail: (id: string, code: string) => jalan(() => api(`/api/report-recipients/${id}/confirm`, { body: { code } }), ["email"]),
   kirimLaporan: (id: string) => jalan(() => api(`/api/report-recipients/${id}/send`, { body: {} }), ["email"]),

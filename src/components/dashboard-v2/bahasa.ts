@@ -74,6 +74,7 @@ const AKSI: Record<string, string> = {
   OFFER_CREATED: "Menu ditambahkan", OFFER_CREATE_DENIED: "Tambah menu ditolak", OFFER_UPDATED: "Menu diubah", OFFER_UPDATE_DENIED: "Ubah menu ditolak",
   QUOTE_CREATED: "Supplier ditambahkan", QUOTE_CREATE_DENIED: "Tambah supplier ditolak", QUOTE_UPDATED: "Harga supplier diubah", QUOTE_UPDATE_DENIED: "Ubah supplier ditolak",
   POLICY_UPDATED: "Batas usaha diubah", POLICY_UPDATE_DENIED: "Ubah batas ditolak",
+  STAFF_INVITED: "Staf diundang", STAFF_INVITE_CANCELLED: "Undangan staf dibatalkan", STAFF_JOINED: "Staf bergabung", STAFF_REMOVED: "Akses staf dicabut",
   REPORT_EMAIL_ADDED: "Email laporan ditambahkan", REPORT_EMAIL_CONFIRMED: "Email laporan dikonfirmasi", REPORT_EMAIL_REMOVED: "Email laporan dihapus",
   AUTOMATION_UPDATED: "Jadwal laporan diubah", AUTOMATION_UPDATE_DENIED: "Ubah jadwal ditolak", AUTOMATION_RUN_DENIED: "Jalankan jadwal ditolak",
   TASK_CREATED: "Tugas dikirim ke staf", SALE_COMMITTED: "Penjualan kasir", SALE_VOIDED: "Transaksi dibatalkan", STOCK_RECEIVED: "Barang datang",

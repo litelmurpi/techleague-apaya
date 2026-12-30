@@ -639,6 +639,23 @@ export const reports = pgTable(
   (table) => [uniqueIndex("reports_period_revision_unique").on(table.outletId, table.jobType, table.periodStart, table.revision)]
 );
 
+/** A link that lets one person in as staff. Only the hash of its token is kept. */
+export const staffInvites = pgTable(
+  "staff_invites",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("staff_invites_token_unique").on(table.tokenHash), index("staff_invites_outlet_idx").on(table.outletId)]
+);
+
 /** An address the owner wants the reports sent to. Nothing goes there until the code from the first email was typed back. */
 export const reportRecipients = pgTable(
   "report_recipients",

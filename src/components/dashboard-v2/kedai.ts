@@ -7,6 +7,7 @@ import type { Automation, Report, ReportType, StockFinding } from "@/lib/reports
 import type { ServerDraft } from "@/lib/server-drafts";
 import { mergeServerPlans, type ServerPlan } from "@/lib/server-plans";
 import type { ReportRecipients } from "@/lib/report-email-view";
+import type { StaffList } from "@/lib/staff-view";
 import type { StaffTask } from "@/lib/staff-task-view";
 import { calculateOfferHpp, calculateStockAndPoDrafts, type BaseUnit, type Policy } from "@/lib/umkm-engine";
 import type { AuditEvent, BusinessType, ChatMessage, PoDraft, PresetKey, PurchaseOrder as Po, Role, Workspace as Dasar } from "@/lib/workspace-model";
@@ -49,6 +50,7 @@ export type Mentah = {
   laporan: Daftar<Report>;
   jadwal: Daftar<Automation> & { stockFindings: StockFinding[] };
   email: ReportRecipients;
+  staf: StaffList;
   audit: Daftar<AuditEntry>;
 };
 
@@ -91,6 +93,7 @@ export type Workspace = Omit<Dasar, "items" | "offers" | "quotes" | "policy" | "
   jadwal: Jadwal[];
   temuanStok: TemuanStok[];
   emailLaporan: ReportRecipients;
+  staf: StaffList;
 };
 
 const ms = (iso: string) => Date.parse(iso);
@@ -168,6 +171,7 @@ export function susun(sesi: Sesi, m: Partial<Mentah>): Workspace {
       ...keRangkum(r.metrics, r.metrics.products),
     })),
     jadwal: (m.jadwal?.items ?? []).map((j) => ({ id: j.id, version: j.version, jenis: JENIS_LAPORAN[j.jobType], jam: j.runAt, nyala: j.enabled, berikut: j.nextDueAt ? ms(j.nextDueAt) : null })),
+    staf: m.staf ?? { items: [], invites: [] },
     emailLaporan: m.email ?? { items: [], enabled: false },
     temuanStok: (m.jadwal?.stockFindings ?? []).map((t) => ({ id: t.id, nama: t.name, unit: t.unit, stok: t.available, butuh: t.requiredQty, at: ms(t.openedAt), selesaiAt: t.closedAt ? ms(t.closedAt) : null })),
   };
