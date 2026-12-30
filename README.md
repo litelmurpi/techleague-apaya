@@ -150,7 +150,7 @@ Perkembangan terbaru ada di [status proyek](docs/PROJECT-STATUS.md).
 
 | Berkas | Asal | Lisensi |
 |---|---|---|
-| `src/components/dashboard-v2/kerangka.tsx` dan sebagian kelas `cb-*` | [Corbel](https://codeandchill.store/templates/corbel), edisi gratis, Code and Chill. Diubah: isi, navigasi, akun, dan halaman. | [Lisensi Code and Chill](https://codeandchill.store/license): boleh dipakai dan diubah di proyek, tidak boleh dijual atau disebar ulang sebagai pustaka komponen atau template. Repo publik tidak disebut, jadi masih perlu konfirmasi pembuatnya. |
+| `src/components/dashboard-v2/kerangka.tsx` dan sebagian kelas `cb-*` | [Corbel](https://21st.dev/@codeandchill/components/corbel-sales-dashboard) dari 21st.dev, buatan Code and Chill. Diubah: isi, navigasi, akun, dan halaman. | [Lisensi Code and Chill](https://codeandchill.store/license): gratis, boleh dipakai dan diubah siapa pun di proyeknya, tidak boleh dijual atau disebar ulang sebagai pustaka komponen atau template. |
 | `src/components/ui/ai-agent-response.tsx` | [AI Agent Response](https://21st.dev/@jahed/components/ai-agent-response), Hossain Jahed. | MIT menurut halaman komponennya. |
 
 ## Tim

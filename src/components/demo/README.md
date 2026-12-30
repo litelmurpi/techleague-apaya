@@ -20,7 +20,7 @@ Salinan dashboard yang berjalan sepenuhnya di browser, ditampilkan di dalam land
 
 | Berkas | Asal | Lisensi |
 |---|---|---|
-| `kerangka.tsx`, sebagian kelas `cb-*` | [Corbel](https://codeandchill.store/templates/corbel), edisi gratis, Code and Chill. Diubah: isi, navigasi, akun, dan halaman. | [Lisensi Code and Chill](https://codeandchill.store/license): boleh dipakai dan diubah di proyek; tidak boleh dijual atau disebar ulang sebagai pustaka komponen atau template. Tidak menyebut repo publik, jadi perlu konfirmasi pembuatnya. |
+| `kerangka.tsx`, sebagian kelas `cb-*` | [Corbel](https://21st.dev/@codeandchill/components/corbel-sales-dashboard) dari 21st.dev, buatan Code and Chill. Diubah: isi, navigasi, akun, dan halaman. | [Lisensi Code and Chill](https://codeandchill.store/license): gratis, boleh dipakai dan diubah siapa pun di proyeknya; tidak boleh dijual atau disebar ulang sebagai pustaka komponen atau template. |
 | `src/components/ui/ai-agent-response.tsx` | [AI Agent Response](https://21st.dev/@jahed/components/ai-agent-response), Hossain Jahed. | MIT menurut halaman komponennya. Ketentuan 21st.dev meminta tautan ke halaman asal. |
 
 ## Uji
