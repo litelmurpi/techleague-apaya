@@ -58,9 +58,9 @@ async function expectApiError(promise: Promise<unknown>, status: number, code?: 
 const countPos = async (outletId: string) =>
   (await db.select().from(purchaseOrders).where(eq(purchaseOrders.outletId, outletId))).length;
 
-/** The standard AT-04 plan: 50 Paket Wisuda at Rp22.000. */
+/** The standard AT-04 plan: 50 Es Kopi Oat at Rp22.000. */
 async function wisudaPlan(s: Awaited<ReturnType<typeof scenario>>) {
-  return created(await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, NOW));
+  return created(await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 22_000 }, NOW));
 }
 
 describe("plan creation (AT-01..AT-05, AT-15)", () => {
@@ -84,7 +84,7 @@ describe("plan creation (AT-01..AT-05, AT-15)", () => {
   it("AT-01: 10 paket needs 3 L of 5 L, so the plan is READY with zero drafts", async () => {
     const s = await scenario();
     const plan = created(
-      await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 10, priceIdr: 22_000 }, NOW)
+      await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 10, priceIdr: 22_000 }, NOW)
     );
     expect(plan.planStatus).toBe("READY");
     expect(plan.draftIds).toEqual([]);
@@ -96,7 +96,7 @@ describe("plan creation (AT-01..AT-05, AT-15)", () => {
     const outcome = await createPlan(
       db,
       s.owner,
-      { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 18_000 },
+      { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 18_000 },
       NOW
     );
     expect(outcome.status).toBe("MARGIN_FAIL");

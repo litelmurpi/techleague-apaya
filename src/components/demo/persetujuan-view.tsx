@@ -2,7 +2,7 @@
 // Persetujuan: antrean belanja di kiri, rincian dan keputusan di kanan. Di layar kecil rincian dibuka sebagai panel.
 
 import { useState } from "react";
-import { Calculator, CircleCheck, Megaphone, PackageCheck, ReceiptText, Truck } from "lucide-react";
+import { Calculator, CircleCheck, MessageSquare, PackageCheck, ReceiptText, Truck } from "lucide-react";
 import { formatRupiah } from "./mesin/umkm-engine";
 import type { Workspace } from "./mesin/workspace-model";
 import { Bola, Karakter, Kosong, Kotak, PanelKanan, Tab, type Panel, type Tujuan } from "./bagian";
@@ -42,7 +42,7 @@ export function PersetujuanView({ ws, onPanel, onGo, toast }: { toast: (t: strin
               </button></li>
             ); })}
           </ul>
-        ) : tab === "tunggu" ? <Kosong icon={CircleCheck} teks="Semua sudah diputuskan"><button type="button" className="cb-btn" onClick={() => onGo("chat")}><Megaphone size={16} aria-hidden="true" />Rencanakan promo</button></Kosong> : <Kosong icon={ReceiptText} teks="Belum ada belanja yang diputuskan" />}
+        ) : tab === "tunggu" ? <Kosong icon={CircleCheck} teks="Semua sudah diputuskan"><button type="button" className="cb-btn" onClick={() => onGo("chat")}><MessageSquare size={16} aria-hidden="true" />Tanya HQ</button></Kosong> : <Kosong icon={ReceiptText} teks="Belum ada belanja yang diputuskan" />}
       </Kotak>
 
       {d ? (

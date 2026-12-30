@@ -17,7 +17,7 @@ export const waktuTeks = (ms: number, now: number) => `${hariTeks(ms, now)} jam 
 export const kapital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const AGEN: Record<AgentKey, { nama: string; bidang: string }> = {
-  HQ: { nama: "HQ", bidang: "Rencana promo" },
+  HQ: { nama: "HQ", bidang: "Ringkasan dan permintaan" },
   FINANCE: { nama: "Keuangan", bidang: "Modal dan untung" },
   OPS: { nama: "Stok", bidang: "Bahan dan belanja" },
   CREATIVE: { nama: "Promosi", bidang: "Poster dan teks" },

@@ -24,9 +24,9 @@ describe("stored Chat HQ conversations", () => {
   it("gives back exactly what was shown, per agent and in order, with cards that still point to the drafts", async () => {
     const actor = await owner();
     expect(await listChat(db, actor)).toEqual([]);
-    const plan = await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
-    const stock = await say(actor, "2", "Berapa stok untuk 50 Paket Wisuda harga Rp22.000?", "OPS", later(5));
-    const price = await say(actor, "3", "Siapkan 50 Paket Wisuda harga Rp18.000.", "HQ", later(9));
+    const plan = await say(actor, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.");
+    const stock = await say(actor, "2", "Berapa stok untuk 50 Es Kopi Oat harga Rp22.000?", "OPS", later(5));
+    const price = await say(actor, "3", "Siapkan 50 Es Kopi Oat harga Rp18.000.", "HQ", later(9));
 
     const chat = await listChat(db, actor);
     expect(chat).toEqual([...plan.messages, ...stock.messages, ...price.messages]);
@@ -45,8 +45,8 @@ describe("stored Chat HQ conversations", () => {
 
   it("stores a repeated message once and a refused one not at all", async () => {
     const actor = await owner();
-    await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
-    await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    await say(actor, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.");
+    await say(actor, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.");
     await expect(say(actor, "1", "Pesan lain")).rejects.toMatchObject({ status: 409 });
     await expect(say(actor, "2", "")).rejects.toMatchObject({ status: 400 });
     expect(await listChat(db, actor)).toHaveLength(2);
@@ -54,7 +54,7 @@ describe("stored Chat HQ conversations", () => {
 
   it("belongs to one owner: not to staff, another owner of the outlet, or another outlet", async () => {
     const actor = await owner();
-    await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    await say(actor, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.");
     const staff = (await switchDemoRole(db, actor, "STAFF")).actor;
     await expect(listChat(db, staff)).rejects.toMatchObject({ status: 403 });
     expect(await listChat(db, await owner())).toEqual([]);
@@ -63,22 +63,22 @@ describe("stored Chat HQ conversations", () => {
     await db.insert(memberships).values({ userId: partner.id, workspaceId: actor.workspaceId, outletId: actor.outletId, role: "OWNER" });
     const second = { ...actor, userId: partner.id };
     expect(await listChat(db, second)).toEqual([]);
-    await say(second, "2", "Berapa margin Paket Wisuda?", "FINANCE");
+    await say(second, "2", "Berapa margin Es Kopi Oat?", "FINANCE");
     expect((await listChat(db, second)).map((m) => m.route)).toEqual(["FINANCE", "FINANCE"]);
     expect(await listChat(db, actor)).toHaveLength(2);
     // Sending is as private as reading: the same id and text is a message of their own, not a look at the partner's reply.
     const [mine] = await listChat(db, actor);
-    const same = await say(second, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    const same = await say(second, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.");
     expect([same.replayed, same.plan]).toEqual([false, null]); // the shared plan is still open, so it is not replaced either
     expect(same.messages.map((m) => m.id)).not.toContain(mine.id);
     expect(await listChat(db, second)).toHaveLength(4);
     expect(await listChat(db, actor)).toHaveLength(2);
-    expect(await say(actor, "1", "Siapkan 50 Paket Wisuda harga Rp22.000.")).toMatchObject({ replayed: true, messages: [{ id: mine.id }, {}] });
+    expect(await say(actor, "1", "Siapkan 50 Es Kopi Oat harga Rp22.000.")).toMatchObject({ replayed: true, messages: [{ id: mine.id }, {}] });
   });
 
   it("leaves out threads of the AI chat, and a reset removes everything", async () => {
     const actor = await owner();
-    await say(actor, "1", "Berapa margin Paket Wisuda?");
+    await say(actor, "1", "Berapa margin Es Kopi Oat?");
     const [ai] = await db.insert(chatConversations).values({ outletId: actor.outletId, userId: actor.userId, route: "HQ", source: "AI" }).returning();
     await db.insert(chatMessages).values({ conversationId: ai.id, runId: ai.id, text: "halo", contentJson: {} });
     expect(await listChat(db, actor)).toHaveLength(2);

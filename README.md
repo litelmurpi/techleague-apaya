@@ -10,7 +10,7 @@ Pemilik coffee shop biasanya menghitung HPP, stok, belanja bahan, promosi, dan h
 
 Contoh dengan data demo Kedai Kopi Senja:
 
-1. Pemilik menulis: *"Siapkan 50 Paket Wisuda harga Rp18.000."*
+1. Pemilik menulis: *"Siapkan 50 Es Kopi Oat harga Rp18.000."*
 2. Finance menghitung HPP Rp12.500. Margin 30,56% ada di bawah batas 35%, jadi agen berhenti dan menawarkan harga lain.
 3. Pemilik memilih Rp22.000. Ops mengecek stok, membandingkan supplier, lalu menyiapkan draf PO.
 4. Creative menyiapkan poster dengan harga yang sudah lolos.
@@ -79,7 +79,7 @@ Tanpa pengaturan apa pun, data disimpan di memori dan hilang saat server dimatik
 ### Mencoba demo
 
 1. Buka <http://localhost:3000/dashboard>, lalu klik **Mulai demo**.
-2. Buka **Chat HQ** dan klik contoh **Siapkan 50 Paket Wisuda harga Rp18.000**.
+2. Buka **Chat HQ** dan klik contoh **Siapkan 50 Es Kopi Oat harga Rp18.000**.
 3. Pilih harga **Rp22.000**, lalu tinjau draf PO dan setujui.
 4. Buka **Usaha**, lalu **Riwayat** untuk melihat catatannya.
 5. Pilih **Kedai Kopi Pagi** dari foto profil di kanan atas untuk mencoba kedai kedua, lalu tulis **Siapkan 40 Americano Regular harga Rp18.000** di Chat HQ. Menu, resep, dan supplier-nya berbeda, tetapi mesin hitungnya sama.

@@ -16,12 +16,12 @@ const owner = (agentRole: AgentRole, outletId = OUT): ToolScope => ({ workspaceI
 const staff = (actorId = "staff-ani", outletId = OUT): ToolScope => ({ workspaceId: WS, outletId, actorRole: "STAFF", agentRole: "STAFF", actorId });
 
 const plan = { kind: "PROMO_PLAN" as const, planId: "plan-wisuda", planVersion: 1 };
-const poInput = (over: Record<string, unknown> = {}) => ({ sourceRef: plan, offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, idempotencyKey: "po-wisuda-0001", ...over });
+const poInput = (over: Record<string, unknown> = {}) => ({ sourceRef: plan, offerId: "es-kopi-oat", priceIdr: 22000, targetQty: 50, idempotencyKey: "po-wisuda-0001", ...over });
 const posterInput = (over: Partial<PosterInput> = {}): PosterInput => ({
-  offerId: "paket-wisuda", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, promoPeriod: { start: "2026-12-26", end: "2026-12-28" }, ...over,
+  offerId: "es-kopi-oat", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, promoPeriod: { start: "2026-12-26", end: "2026-12-28" }, ...over,
 });
 const evalInput = (over: Record<string, unknown> = {}) => ({
-  offerId: "paket-wisuda", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, targetQty: 50, actualUnits: 40,
+  offerId: "es-kopi-oat", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, targetQty: 50, actualUnits: 40,
   sourceKind: "POS" as const, asOf: "2026-12-29T00:00:00Z", ...over,
 });
 const FINANCIAL = /hpp|unitCost|margin|cogs|profit|supplier|12500|12\.500|freshdairy|kopisupply/i;
@@ -48,7 +48,7 @@ function decodePng(base64: string) {
 }
 
 describe("AT-04 prepareProcurementDraft", () => {
-  it("drafts the oat shortage for 50 Paket Wisuda @ Rp22.000 without approving or mutating stock", () => {
+  it("drafts the oat shortage for 50 Es Kopi Oat @ Rp22.000 without approving or mutating stock", () => {
     const store = createPromoArtifactStore();
     const fx = fixture();
     const before = JSON.stringify(fx);
@@ -115,7 +115,7 @@ describe("AT-14 generatePromoPoster", () => {
     const v1 = generatePromoPoster(store, fixture(), owner("CREATIVE"), posterInput(), { now });
     expect(v1.status).toBe("ok");
     const p1 = v1.data!.poster;
-    expect(p1).toMatchObject({ status: "ACTIVE", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, copy: { priceLabel: "Rp22.000", offerName: "Paket Wisuda" } });
+    expect(p1).toMatchObject({ status: "ACTIVE", planId: "plan-wisuda", planVersion: 1, priceIdr: 22000, copy: { priceLabel: "Rp22.000", offerName: "Es Kopi Oat" } });
     expect(p1.svg).toContain("Rp22.000");
     expect(JSON.stringify({ ...p1, pngBase64: undefined })).not.toMatch(FINANCIAL);
     expect(generatePromoPoster(store, fixture(), owner("CREATIVE"), posterInput()).data!.idempotentReplay).toBe(true);
@@ -170,7 +170,7 @@ describe("AT-14 generatePromoPoster", () => {
 });
 
 describe("AT-16 evaluatePromoCampaign", () => {
-  it("computes exact realization for 40 Paket Wisuda and records the outcome in memory", () => {
+  it("computes exact realization for 40 Es Kopi Oat and records the outcome in memory", () => {
     const store = createPromoArtifactStore();
     const memoryStore = createMemoryStore();
     const trustedScope = createTrustedScope({ workspaceId: WS, outletId: OUT, agentRole: "FINANCE", runId: "run-eval-1" });
@@ -224,7 +224,7 @@ describe("AT-21 staff operational tools", () => {
   it("shows staff active promotions without financial fields", () => {
     const tools = createStaffOperationalTools(seeded(), fixture(), staff(), { now: inPromo });
     const res = tools.getActivePromotions();
-    expect(res.data).toEqual([{ offerId: "paket-wisuda", offerName: "Paket Wisuda", priceIdr: 22000, headline: "Promo Paket Wisuda", promoPeriod: "2026-12-26 s.d. 2026-12-28", posterStatus: "ACTIVE" }]);
+    expect(res.data).toEqual([{ offerId: "es-kopi-oat", offerName: "Es Kopi Oat", priceIdr: 22000, headline: "Promo Es Kopi Oat", promoPeriod: "2026-12-26 s.d. 2026-12-28", posterStatus: "ACTIVE" }]);
     expect(JSON.stringify(res)).not.toMatch(FINANCIAL);
   });
 

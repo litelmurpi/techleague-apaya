@@ -91,7 +91,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     let price = 18000;
     let plan: ToolPlan = {};
     const promoPlan = (): ToolPlan => {
-      const input = { offerId: "paket-wisuda", targetQty: 50, priceIdr: price };
+      const input = { offerId: "es-kopi-oat", targetQty: 50, priceIdr: price };
       return { HQ: ["delegate_finance", input], FINANCE: ["evaluate_margin", input], OPS: ["check_stock", input] };
     };
     const prompts: Partial<Record<AgentRole, string[]>> = {};
@@ -103,7 +103,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
 
     // AT-03: below-margin price stops at SELECT_PRICE; nothing is drafted or rendered yet.
     plan = promoPlan();
-    const first = await sse(await post(h, owner, { message: "Siapkan promo wisuda untuk 50 paket dengan harga Rp18.000.", clientMessageId: "e1-start" }));
+    const first = await sse(await post(h, owner, { message: "Siapkan es kopi oat untuk 50 paket dengan harga Rp18.000.", clientMessageId: "e1-start" }));
     expect(first[0]).toMatchObject({ type: "run.started", status: "RUNNING", seq: 0 });
     expect(finished(first)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
     const pending = (first.find(e => e.type === "run.updated") as Extract<ChatEvent, { type: "run.updated" }>).pendingAction!;
@@ -136,7 +136,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     expect((await h.getRun(get(staff), second[0].runId)).status).toBe(404);
 
     // AT-14: a revised price for the same plan outdates the Rp22.000 poster in one step.
-    plan = { CREATIVE: ["generate_promo_poster", { planId: pending.planId, planVersion: 2, offerId: "paket-wisuda", priceIdr: 23000, promoPeriod: { start: "2026-12-23", end: "2026-12-29" } }] };
+    plan = { CREATIVE: ["generate_promo_poster", { planId: pending.planId, planVersion: 2, offerId: "es-kopi-oat", priceIdr: 23000, promoPeriod: { start: "2026-12-23", end: "2026-12-29" } }] };
     const revised = toolCard(await sse(await post(h, owner, { message: "Revisi poster ke Rp23.000", target: { mode: "PERSONAL", agents: ["CREATIVE"] }, clientMessageId: "e1-poster-v2" })));
     expect(revised).toMatchObject({ tool: "generate_promo_poster", status: "ok", data: { outdatedPosterIds: [posterMeta.posterId] } });
     expect(artifactStore.state.posters.map(p => [p.priceIdr, p.status])).toEqual([[22000, "OUTDATED"], [23000, "ACTIVE"]]);
@@ -145,7 +145,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     // whose draft must reconcile line-for-line with the persisted PO_DRAFT before anything is approved.
     const aiDraft = artifactStore.state.poDrafts[0];
     const at = NOW.getTime();
-    const planned = executePlan(senja().workspace, { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, { role: "OWNER", now: at }).ws;
+    const planned = executePlan(senja().workspace, { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, { role: "OWNER", now: at }).ws;
     const engineDraft = planned.drafts.at(-1)!;
     expect(engineDraft.totalIdr).toBe(aiDraft.totalIdr);
     expect(engineDraft.items.map(i => [i.itemId, i.quoteId, i.packs, i.totalIdr])).toEqual(aiDraft.items.map(i => [i.itemId, i.quoteId, i.packs, i.totalIdr]));
@@ -159,22 +159,22 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     expect(doubleClick.ws.purchaseOrders).toEqual([expect.objectContaining({ draftId: engineDraft.id, totalIdr: 240000, approvedBy: "OWNER" })]);
     expect(doubleClick.ws.audit.filter(a => a.action === "PO_APPROVED")).toHaveLength(1);
     expect(doubleClick.ws.items.find(i => i.id === "oat")!.stock).toBe(5000);
-    const stalePlan = executePlan(senja().workspace, { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, { role: "OWNER", now: at }).ws;
+    const stalePlan = executePlan(senja().workspace, { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, { role: "OWNER", now: at }).ws;
     const expired = approveDraft(stalePlan, stalePlan.drafts.at(-1)!.id, { role: "OWNER", idempotencyKey: "approve-late", now: at + 25 * 3_600_000 });
     expect(expired.result.status).toBe(409);
     expect(expired.ws.purchaseOrders).toHaveLength(0);
     // The persisted AI draft itself also refuses to replay once its 24 h window has passed, and is never flipped to approved.
     const lateReplay = prepareProcurementDraft(artifactStore, fixture, ownerScope("OPS"), { sourceRef: aiDraft.sourceRef as never,
-      offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, idempotencyKey: aiDraft.idempotencyKey }, { now: () => new Date(at + 25 * 3_600_000) });
+      offerId: "es-kopi-oat", priceIdr: 22000, targetQty: 50, idempotencyKey: aiDraft.idempotencyKey }, { now: () => new Date(at + 25 * 3_600_000) });
     expect(lateReplay).toMatchObject({ status: "stale", issues: [{ code: "DRAFT_EXPIRED" }] });
     expect(artifactStore.state.poDrafts[0]).toMatchObject({ poApproved: false, status: "PENDING_OWNER_APPROVAL" });
 
     // AT-16: Finance evaluates 40 realized units and records PROMO_OUTCOME through the trusted run scope.
-    plan = { FINANCE: ["get_campaign_evaluation", { planId: pending.planId, planVersion: 2, offerId: "paket-wisuda", priceIdr: 22000, targetQty: 50, actualUnits: 40, sourceKind: "POS" }] };
-    const evaluation = toolCard(await sse(await post(h, owner, { message: "Evaluasi promo wisuda: terjual 40 paket", target: { mode: "PERSONAL", agents: ["FINANCE"] }, clientMessageId: "e1-eval" })));
+    plan = { FINANCE: ["get_campaign_evaluation", { planId: pending.planId, planVersion: 2, offerId: "es-kopi-oat", priceIdr: 22000, targetQty: 50, actualUnits: 40, sourceKind: "POS" }] };
+    const evaluation = toolCard(await sse(await post(h, owner, { message: "Evaluasi es kopi oat: terjual 40 paket", target: { mode: "PERSONAL", agents: ["FINANCE"] }, clientMessageId: "e1-eval" })));
     expect(evaluation).toMatchObject({ status: "ok", data: { memoryStatus: "ok", evaluation: {
       actualUnitsSold: 40, actualRevenueIdr: 880000, actualCogsIdr: 500000, actualGrossProfitIdr: 380000 } } });
-    const [outcome] = memoryStore.listPromoOutcomes(ownerScope("FINANCE"), { offerId: "paket-wisuda" }).data!;
+    const [outcome] = memoryStore.listPromoOutcomes(ownerScope("FINANCE"), { offerId: "es-kopi-oat" }).data!;
     expect(outcome).toMatchObject({ planId: pending.planId, actualUnitsSold: 40, actualGrossProfitIdr: 380000 });
 
     // Full server restart: only serialized state survives; live plan sessions and trusted-scope handles do not.
@@ -191,7 +191,7 @@ describe("E2E 1: chat promo → PO draft → poster → approval guard → evalu
     price = 18000;
     plan = promoPlan();
     for (const role of ["HQ", "FINANCE"] as const) prompts[role] = [];
-    const again = await sse(await post(h, owner, { message: "Siapkan promo Paket Wisuda 50 paket harga Rp18.000.", clientMessageId: "e1-after-restart" }));
+    const again = await sse(await post(h, owner, { message: "Siapkan promo Es Kopi Oat 50 paket harga Rp18.000.", clientMessageId: "e1-after-restart" }));
     expect(finished(again).status).toBe("AWAITING_INPUT");
     expect(prompts.HQ![0]).toContain(outcome.id);
     expect(prompts.FINANCE![0]).toMatch(/priorPromoOutcomes/);
@@ -233,7 +233,7 @@ describe("E2E 2: STOCK_CRITICAL job → episode + draft + staff task → staff c
     expect(JSON.stringify(artifactStore.state.poDrafts[0].sourceRef)).not.toMatch(/plan/i);
     expect(artifactStore.state.tasks).toEqual([expect.objectContaining({ id: job.jobId, assigneeId: "staff-1", itemId: "oat", status: "OPEN" })]);
 
-    generatePromoPoster(artifactStore, fixture, ownerScope("CREATIVE"), { offerId: "paket-wisuda", planId: "plan-live", planVersion: 1, priceIdr: 22000,
+    generatePromoPoster(artifactStore, fixture, ownerScope("CREATIVE"), { offerId: "es-kopi-oat", planId: "plan-live", planVersion: 1, priceIdr: 22000,
       promoPeriod: { start: "2026-12-20", end: "2026-12-31" } });
     let staffCall: [string, unknown] = ["get_active_promotions", {}];
     const h = handlersFor({ readFixture: () => fixture, resolve: toolResolver(() => ({ STAFF: staffCall })), chatStore: createChatStore(),
@@ -249,7 +249,7 @@ describe("E2E 2: STOCK_CRITICAL job → episode + draft + staff task → staff c
       return toolCard(events);
     };
 
-    expect(await ask(["get_active_promotions", {}], "e2-promos")).toMatchObject({ status: "ok", data: [{ offerId: "paket-wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
+    expect(await ask(["get_active_promotions", {}], "e2-promos")).toMatchObject({ status: "ok", data: [{ offerId: "es-kopi-oat", priceIdr: 22000, posterStatus: "ACTIVE" }] });
     expect(await ask(["get_my_tasks", {}], "e2-tasks")).toMatchObject({ status: "ok", data: [{ id: job.jobId, status: "OPEN", title: "Periksa stok Susu Oat" }] });
     const done = await ask(["complete_staff_task", { taskId: job.jobId, observedNote: "Sisa 5 botol oat di chiller", observedStockQty: 5000 }], "e2-done");
     expect(done).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
@@ -266,12 +266,12 @@ describe("E2E 3: DAILY_REPORT job → AI_SUMMARY_PENDING → restart → READY r
   it("AT-20/AT-23 keeps reportId, upgrades the summary and dedupes opt-in delivery across a restart", async () => {
     const NOW = Date.parse("2026-12-20T00:00:00.000Z"); // 07:00 WIB; 2026-12-19 is closed
     const workspace = presetKedaiKopiSenja(0);
-    // 32 synthetic days, Paket Wisuda only: weekend 62 (one 67), weekday 57 (one 74) → weekend lift +8.3417%.
+    // 32 synthetic days, Es Kopi Oat only: weekend 62 (one 67), weekday 57 (one 74) → weekend lift +8.3417%.
     let weekend = 0;
     let weekday = 0;
     const rows = Array.from({ length: 32 }, (_, i) => new Date(Date.parse("2026-11-18") + i * 86_400_000).toISOString().slice(0, 10)).flatMap(date => {
       const total = [0, 6].includes(new Date(date).getUTCDay()) ? (++weekend === 9 ? 67 : 62) : (++weekday === 23 ? 74 : 57);
-      return workspace.offers.map(offer => ({ date, offerId: offer.id, qtySold: offer.id === "paket-wisuda" ? total : 0, revenueIdr: 20000, cogsIdr: 10000, source: "synthetic" as const }));
+      return workspace.offers.map(offer => ({ date, offerId: offer.id, qtySold: offer.id === "es-kopi-oat" ? total : 0, revenueIdr: 20000, cogsIdr: 10000, source: "synthetic" as const }));
     });
     const fixture = { synthetic: true as const, workspace, history: { workspaceId: WS, rows } };
     const transport = { send: vi.fn(async () => ({ providerMessageId: "mail-1" })) };
@@ -326,8 +326,8 @@ describe("E2E 4: FORECAST_RISK with TimesFM fallback and Kedai Kopi Pagi smoke c
     };
     const jobStore = createFakeJobStore(() => NOW);
     const series = Array.from({ length: 14 }, (_, i) => ({ date: new Date(Date.parse("2026-12-06") + i * 86_400_000).toISOString().slice(0, 10), qty: 40 }));
-    await jobStore.enqueueJob({ jobType: "FORECAST_RISK", workspaceId: WS, outletId: WS, dedupeKey: "FORECAST_RISK:paket-wisuda:2026-12-19", policyVersion: "policy-v1",
-      allowedActions: ["persist_finding"], payload: { forecastRequest: { workspaceId: WS, outletId: WS, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
+    await jobStore.enqueueJob({ jobType: "FORECAST_RISK", workspaceId: WS, outletId: WS, dedupeKey: "FORECAST_RISK:es-kopi-oat:2026-12-19", policyVersion: "policy-v1",
+      allowedActions: ["persist_finding"], payload: { forecastRequest: { workspaceId: WS, outletId: WS, entityType: "offer", entityId: "es-kopi-oat", unit: "pcs",
         actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", preferredModel: "timesfm_2_5", series } } });
     const result = await createJobRunner({ store: jobStore, resolve: textResolver("ok"), clock: () => NOW, artifactStore, forecastRunner,
       loadScope: () => ({ fixture, policyVersion: "policy-v1" }) }).runOnce() as JobResult;
@@ -358,7 +358,7 @@ describe("E2E 4: FORECAST_RISK with TimesFM fallback and Kedai Kopi Pagi smoke c
     expect(card(events, "pricing")).toMatchObject({ hppIdr: 4630, passes: true });
     expect(card(events, "PO_DRAFT")).toMatchObject({ totalIdr: 160000, poApproved: false, draftStatus: "PENDING_OWNER_APPROVAL" });
     expect(pagiArtifacts.state.poDrafts).toEqual([expect.objectContaining({ workspaceId: "ws-kopi-pagi", totalIdr: 160000, poApproved: false })]);
-    expect((await post(h, owner, { message: "Promo Paket Wisuda", clientMessageId: "pagi-cross" })).status).toBe(403);
+    expect((await post(h, owner, { message: "Promo Es Kopi Oat", clientMessageId: "pagi-cross" })).status).toBe(403);
   });
 });
 

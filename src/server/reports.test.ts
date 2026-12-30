@@ -36,7 +36,7 @@ async function scenario() {
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
   await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, owner.workspaceId)); // these tests run for days
   const { items } = await listAutomations(db, owner);
-  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
+  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Es Kopi Oat")));
   const run = (now: Date) => runSchedules(db, { outletId: owner.outletId, now });
   const sell = async (now: Date) => (await createSale(db, staff, { cart: [{ offerId: paket.id, qty: 1 }], idempotencyKey: `s${++key}` }, now)).receipt.saleId;
   const undo = async (saleId: string, now: Date) => {

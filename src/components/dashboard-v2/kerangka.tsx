@@ -6,11 +6,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
-import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
+import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
 
 import { useTheme, useThemeScope } from "@/components/dashboard/theme-toggle";
 
-import { GantiAkun, daftarUsaha } from "./akun";
+import { GantiAkun, daftarUsaha, keluar } from "./akun";
 import { STYLE } from "./gaya";
 import { PanduanView } from "./arah-view";
 import { IkonKopilot, SimbolKopilot } from "@/components/kopilot";
@@ -202,7 +202,7 @@ const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
 ];
 const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-function SetCard({ i, title, sub, children }: { i: number; title: string; sub: string; children: ReactNode }) {
+function SetCard({ i, title, sub, children }: { i: number; title: string; sub?: string; children: ReactNode }) {
   return (
     <motion.section
       aria-label={title}
@@ -214,7 +214,7 @@ function SetCard({ i, title, sub, children }: { i: number; title: string; sub: s
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
-          <p className="cb-faint mt-0.5 text-[13px]">{sub}</p>
+          {sub ? <p className="cb-faint mt-0.5 text-[13px]">{sub}</p> : null}
         </div>
       </header>
       {children}
@@ -306,19 +306,19 @@ function SettingsView({ theme, palette, onTheme, onPalette, toast }: { theme: Te
           </Row>
         </div>
       </SetCard>
-      <SetCard i={1} title="Akun" sub="Sesi demo ini bisa dibuka sebagai Pemilik atau Staf.">
+      <SetCard i={1} title="Akun" sub={sesi.isDemo ? "Sesi demo ini bisa dibuka sebagai Pemilik atau Staf." : undefined}>
         <Row title={role === "OWNER" ? "Pemilik" : "Staf"} desc={role === "OWNER" ? "Melihat uang, supplier, dan memutuskan belanja." : "Kasir, stok, dan tugas. Tidak melihat modal dan laba."}>
-          <Segmented<Role> items={[{ id: "OWNER", label: "Pemilik" }, { id: "STAFF", label: "Staf" }]} value={role} label="Akun" onChange={(r) => { if (r !== role && !sibuk) void jalankan(() => pintu.gantiAkun(r), `Sekarang sebagai ${r === "OWNER" ? "Pemilik" : "Staf"}`); }} />
+          {!sesi.isDemo ? <button type="button" className="cb-btn" onClick={() => void keluar(toast)}><LogOut size={16} aria-hidden="true" />Keluar</button> : <Segmented<Role> items={[{ id: "OWNER", label: "Pemilik" }, { id: "STAFF", label: "Staf" }]} value={role} label="Akun" onChange={(r) => { if (r !== role && !sibuk) void jalankan(() => pintu.gantiAkun(r), `Sekarang sebagai ${r === "OWNER" ? "Pemilik" : "Staf"}`); }} />}
         </Row>
       </SetCard>
       <SetCard i={2} title="Usaha" sub="Data tiap usaha terpisah.">
         <Row title={ws.name} desc={ws.outletName}>
-          <label><span className="sr-only">Usaha yang dibuka</span>
+          {!sesi.isDemo ? null : <label><span className="sr-only">Usaha yang dibuka</span>
             <select className="cb-input h-11! w-auto!" value={ws.presetKey} disabled={sibuk} onChange={(e) => { const w = daftarUsaha(sesi).find((x) => x.key === e.target.value)!; void jalankan(() => pintu.pindahUsaha(w.key), `Pindah ke ${w.nama}`); }}>
               {daftarUsaha(sesi).map((w) => <option key={w.key} value={w.key}>{w.nama}</option>)}
-            </select></label>
+            </select></label>}
         </Row>
-        {role === "OWNER" ? <div className="border-t border-[var(--cb-line)] pt-4">
+        {sesi.isDemo && role === "OWNER" ? <div className="border-t border-[var(--cb-line)] pt-4">
           <Row title="Reset demo" desc={milik ? "Usaha ini dihapus dan kamu kembali ke Kedai Kopi Senja." : "Usaha ini kembali ke data contoh awal."}>
             <button type="button" className="cb-btn" disabled={sibuk} onClick={() => setReset(true)}><RotateCcw size={16} aria-hidden="true" />Reset demo</button>
           </Row>

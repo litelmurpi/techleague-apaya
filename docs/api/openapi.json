@@ -4130,7 +4130,7 @@
               "example": {
                 "clientMessageId": "synthetic-msg-001",
                 "route": "HQ",
-                "message": "Siapkan 50 Paket Wisuda harga Rp22.000."
+                "message": "Siapkan 50 Es Kopi Oat harga Rp22.000."
               }
             }
           }
@@ -6423,6 +6423,97 @@
             }
           }
         ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "operationId": "register",
+        "summary": "Create a real account",
+        "tags": [
+          "Session"
+        ],
+        "description": "Makes a person, an empty coffee shop that does not expire, and a session. 409 EMAIL_TAKEN, 429 after 20 new accounts per hour from one network address. The email address is not confirmed.",
+        "x-owner": "Ilyas",
+        "x-roles": [],
+        "x-priority": "P0",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 60
+                  },
+                  "businessName": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 60
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "name",
+                  "businessName",
+                  "email",
+                  "password"
+                ]
+              }
+            }
+          }
+        }
       }
     }
   },

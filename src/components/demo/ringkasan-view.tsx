@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, Megaphone, MessageSquare, PackagePlus, Search, ShoppingBasket, Truck, Wallet } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, MessageSquare, PackagePlus, Search, ShoppingBasket, Truck, Wallet } from "lucide-react";
 import { formatRupiah } from "./mesin/umkm-engine";
 import type { PoDraft, Workspace } from "./mesin/workspace-model";
 import { pintu, useKirim } from "./pintu";
@@ -77,7 +77,7 @@ export function RingkasanView({ ws, onPanel, onGo, toast }: {
           </AnimatePresence>
           <div className="mt-auto flex flex-wrap gap-2">
             <button type="button" className="cb-btn" onClick={rincian}><Wallet size={16} aria-hidden="true" />Rincian laba</button>
-            <button type="button" className="cb-btn" onClick={() => onGo("chat")}><Megaphone size={16} aria-hidden="true" />Rencanakan promo</button>
+            <button type="button" className="cb-btn" onClick={() => onGo("chat")}><MessageSquare size={16} aria-hidden="true" />Tanya HQ</button>
           </div>
         </Kotak>
 

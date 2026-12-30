@@ -11,8 +11,8 @@ describe("Chat HQ view mapping", () => {
   });
 
   it("splits the workspace chat into routing threads and flags owner actions", () => {
-    let ws = runHq(presetKedaiKopiSenja(owner.now), "Siapkan 50 Paket Wisuda harga Rp18.000.", "HQ", owner);
-    ws = runHq(ws, "Berapa HPP Paket Wisuda?", "FINANCE", owner);
+    let ws = runHq(presetKedaiKopiSenja(owner.now), "Siapkan 50 Es Kopi Oat harga Rp18.000.", "HQ", owner);
+    ws = runHq(ws, "Berapa HPP Es Kopi Oat?", "FINANCE", owner);
     expect(threadMessages(ws, "HQ").map((m) => m.role)).toEqual(["user", "agent"]);
     expect(threadMessages(ws, "FINANCE")).toHaveLength(2);
     expect(threadNeedsAction(ws, "HQ")).toBe(true); // price options waiting
@@ -28,7 +28,7 @@ describe("Chat HQ view mapping", () => {
   });
 
   it("shows a revision made from a chat card under that card, without repeating drafts other messages show", () => {
-    let ws = runHq(presetKedaiKopiSenja(owner.now), "Siapkan 50 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    let ws = runHq(presetKedaiKopiSenja(owner.now), "Siapkan 50 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     const card = ws.chat.at(-1)!.cards!.find((c): c is Extract<Card, { type: "approval" }> => c.type === "approval")!;
     const first = ws.drafts[0];
     const alt = first.items[0].alternatives[0];
@@ -37,7 +37,7 @@ describe("Chat HQ view mapping", () => {
     expect(ids[0]).toBe(first.id);
     expect(ids.slice(1).map((id) => ws.drafts.find((d) => d.id === id)!.supplierName)).toEqual([alt.supplierName]);
     // a later plan from a new chat message keeps its own card
-    ws = runHq(ws, "Siapkan 40 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    ws = runHq(ws, "Siapkan 40 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     expect(draftsForCard(ws, card.draftIds)).toEqual(ids);
   });
 });

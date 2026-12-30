@@ -8,13 +8,13 @@ import { cariPercakapan, daftarPercakapan } from "./percakapan";
 const TEKNIS = /\b(HPP|PENDING|BLOCKED|STALE|EXECUTED|SUPERSEDED|CURRENT|guardrail|HITL|draf|PO|Orchestrator|margin|Diblokir)\b/i;
 const now = Date.parse("2026-12-28T10:00:00+07:00");
 const O = { role: "OWNER", now } as const;
-const rencana = (harga: number) => runPlanFromChat(presetKedaiKopiSenja(now), { offerId: "paket-wisuda", targetQty: 50, priceIdr: harga, budgetIdr: null }, "a", O);
+const rencana = (harga: number) => runPlanFromChat(presetKedaiKopiSenja(now), { offerId: "es-kopi-oat", targetQty: 50, priceIdr: harga, budgetIdr: null }, "a", O);
 const uraian = (w: Mesin, m = w.chat.at(-1)!) => buatAlur(w as unknown as Workspace, m);
 
 describe("bahasa di layar", () => {
   it("balasan aturan dan uraian hitungannya tidak membawa istilah teknis", () => {
     const w = presetKedaiKopiSenja(now);
-    const semua = [rencana(22000), rencana(18000), runHq(w, "Hitung 20 cup Matcha Latte harga Rp25.000.", "HQ", O), ...(["OPS", "FINANCE", "CREATIVE"] as const).map((r) => runHq(w, "Cek 50 Paket Wisuda harga Rp22.000", r, O))];
+    const semua = [rencana(22000), rencana(18000), runHq(w, "Hitung 20 cup Matcha Latte harga Rp25.000.", "HQ", O), ...(["OPS", "FINANCE", "CREATIVE"] as const).map((r) => runHq(w, "Cek 50 Es Kopi Oat harga Rp22.000", r, O))];
     for (const x of semua) for (const m of x.chat.filter((c) => c.role === "agent")) {
       for (const s of [m.text, ...(m.steps ?? []).map((l) => l.summary)]) expect(ramah(s)).not.toMatch(TEKNIS);
       expect(JSON.stringify(uraian(x, m))).not.toMatch(TEKNIS);

@@ -26,14 +26,14 @@ async function main() {
     const session = createPromoSession(() => fixture, "ws-kopi-senja", role => {
       const toolName = role === "HQ" ? "delegate_finance" : role === "FINANCE" ? "evaluate_margin" : "check_stock";
       const model = new MockLanguageModelV4({ modelId: `mock-${role.toLowerCase()}`, doGenerate: async () => ({
-        content: [{ type: "tool-call", toolCallId: `tool-${role}`, toolName, input: JSON.stringify({ offerId: "paket-wisuda", targetQty: 50, priceIdr }) }],
+        content: [{ type: "tool-call", toolCallId: `tool-${role}`, toolName, input: JSON.stringify({ offerId: "es-kopi-oat", targetQty: 50, priceIdr }) }],
         finishReason: { unified: "tool-calls", raw: undefined },
         usage: { inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 0, text: 0, reasoning: undefined } },
         warnings: [],
       }) });
       return { role, provider: `mock-${role.toLowerCase()}`, modelId: model.modelId, quotaDomain: `mock-${role.toLowerCase()}`, model };
     });
-    const first = await session.start("Siapkan 50 Paket Wisuda dengan harga Rp18.000.");
+    const first = await session.start("Siapkan 50 Es Kopi Oat dengan harga Rp18.000.");
     assert.equal(first.status, "AWAITING_INPUT");
     assert("pendingAction" in first && first.pendingAction);
     const { planId, version } = first.pendingAction;
@@ -49,7 +49,7 @@ async function main() {
   if (process.argv[2] === "--hq-live") {
     config({ path: ".env.local", quiet: true });
     const session = createPromoSession(() => fixture, "ws-kopi-senja", createModelResolver());
-    const result = await session.start(process.argv.slice(3).join(" ") || "Siapkan 50 Paket Wisuda dengan harga Rp18.000.");
+    const result = await session.start(process.argv.slice(3).join(" ") || "Siapkan 50 Es Kopi Oat dengan harga Rp18.000.");
     console.log(JSON.stringify(result, null, 2));
     if (result.status === "FAILED") process.exitCode = 1;
     return;
@@ -58,7 +58,7 @@ async function main() {
   if (process.argv[2] === "--live") {
     config({ path: ".env.local", quiet: true });
     const model = createModelResolver()("FINANCE");
-    const prompt = process.argv.slice(3).join(" ") || "Cek margin 50 Paket Wisuda dengan harga Rp18.000.";
+    const prompt = process.argv.slice(3).join(" ") || "Cek margin 50 Es Kopi Oat dengan harga Rp18.000.";
     const result = await runFinanceCheck(model, context, prompt);
     console.log(JSON.stringify(result, null, 2));
     if (result.status === "FAILED") process.exitCode = 1;
@@ -66,13 +66,13 @@ async function main() {
   }
 
   for (const priceIdr of [18000, 22000]) {
-    const result = context.evaluateMargin({ offerId: "paket-wisuda", targetQty: 50, priceIdr });
+    const result = context.evaluateMargin({ offerId: "es-kopi-oat", targetQty: 50, priceIdr });
     console.log(JSON.stringify(result, null, 2));
     if (result.status !== "ok") process.exitCode = 1;
   }
   const ops = createFixtureContext(fixture, { workspaceId: "ws-kopi-senja", actorRole: "OWNER", agent: "OPS" });
-  const blocked = ops.checkStock({ offerId: "paket-wisuda", targetQty: 50, priceIdr: 18000 });
-  const stock = ops.checkStock({ offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 });
+  const blocked = ops.checkStock({ offerId: "es-kopi-oat", targetQty: 50, priceIdr: 18000 });
+  const stock = ops.checkStock({ offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 });
   console.log(JSON.stringify({ blocked, stock }, null, 2));
   if (blocked.status !== "blocked" || stock.status !== "ok") process.exitCode = 1;
   const summary = context.getSalesSummary("2026-11-18", "2026-12-20");

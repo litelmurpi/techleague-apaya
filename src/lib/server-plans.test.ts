@@ -5,7 +5,7 @@ import { evaluablePlans, perishableNamesFor, presetKedaiKopiSenja, runHq } from 
 
 const base = presetKedaiKopiSenja(0);
 const plan = (id: string, version: number, over: Partial<ServerPlan> = {}): ServerPlan => ({
-  id, version, offerName: "Paket Wisuda", targetQty: 50, priceIdr: 22_000, hppIdr: 12_500, budgetIdr: null, status: "DRAFT",
+  id, version, offerName: "Es Kopi Oat", targetQty: 50, priceIdr: 22_000, hppIdr: 12_500, budgetIdr: null, status: "DRAFT",
   supersedesPlanId: null, draftIds: [`d-${id}`], posSales: { units: 0, cogsIdr: 0, transactions: 0, ref: "r" }, evaluations: [], createdAt: new Date(version * 1000).toISOString(), ...over,
 });
 const posters = (ws: typeof base) => Object.fromEntries(ws.posters.map((p) => [p.planId, p.status]));
@@ -33,7 +33,7 @@ describe("server plans in the browser workspace", () => {
   });
 
   it("drops plans of a demo that no longer exists and keeps browser-only ones", () => {
-    const simulated = runHq(base, "Siapkan 10 Paket Wisuda harga Rp22.000.", "HQ", { role: "OWNER", now: 0 });
+    const simulated = runHq(base, "Siapkan 10 Es Kopi Oat harga Rp22.000.", "HQ", { role: "OWNER", now: 0 });
     const ws = mergeServerPlans(simulated, [plan("a", 1)], []);
     const fresh = mergeServerPlans(ws, [], []);
     expect(fresh.plans.map((p) => p.id)).toEqual(simulated.plans.map((p) => p.id));
@@ -48,7 +48,7 @@ describe("server plans in the browser workspace", () => {
     const listed = [plan("a", 1, { status: "EXECUTED", posSales: { units: 9, cogsIdr: 112_500, transactions: 4, ref: "r" }, evaluations: [stored("new", 3000, 9), stored("old", 2000, 5)] })];
     const ws = mergeServerPlans(mergeServerPlans(local, listed, []), listed, []);
     expect(ws.evaluations.map((e) => e.id)).toEqual(["local", "old", "new"]);
-    expect(ws.evaluations.at(-1)).toMatchObject({ offerName: "Paket Wisuda", createdAt: 3000, actualUnitsSold: 9 });
+    expect(ws.evaluations.at(-1)).toMatchObject({ offerName: "Es Kopi Oat", createdAt: 3000, actualUnitsSold: 9 });
     expect(ws.plans[0].posSales).toMatchObject({ units: 9 });
     expect(mergeServerPlans(ws, [], []).evaluations.map((e) => e.id)).toEqual(["local"]);
   });

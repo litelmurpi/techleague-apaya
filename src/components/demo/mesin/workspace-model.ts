@@ -364,7 +364,7 @@ export function presetKedaiKopiSenja(now: number): Workspace {
       {
         id: "es-kopi-oat",
         name: "Es Kopi Oat",
-        isBundle: true,
+        isBundle: false,
         components: [
           { itemId: "oat", qty: 0.3, unit: "L" },
           { itemId: "espresso", qty: 1 },

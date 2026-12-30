@@ -213,6 +213,7 @@ export const pintu = {
   pulihkanDemo: () => ganti("/api/demo/reset", {}),
   mulaiDemo: () => ganti("/api/demo", {}),
   muatUlang: () => mulai(),
+  keluar: (): Promise<Hasil> => api("/api/auth/logout", { body: {} }).then(() => OK, (e: unknown) => { if (e instanceof ApiFailure) return { ok: false, status: e.status, message: e.message }; throw e; }),
 };
 
 async function ganti(path: string, body: unknown): Promise<Hasil> {

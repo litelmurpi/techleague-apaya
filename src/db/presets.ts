@@ -52,7 +52,7 @@ type Preset = {
   offers: PresetOffer[];
 };
 
-// Synthetic fixtures from PRD §8. Paket Wisuda HPP = 300 ml x 24 + 3.800 + 1.500 = Rp12.500.
+// Synthetic fixtures from PRD §8. Es Kopi Oat HPP = 300 ml x 24 + 3.800 + 1.500 = Rp12.500.
 export const PRESETS: Record<PresetKey, Preset> = {
   "kedai-kopi-senja": {
     workspaceName: "Kedai Kopi Senja (Demo)",
@@ -82,8 +82,8 @@ export const PRESETS: Record<PresetKey, Preset> = {
     ],
     offers: [
       {
-        name: "Paket Wisuda",
-        isBundle: true,
+        name: "Es Kopi Oat",
+        isBundle: false,
         price: 22_000,
         components: [
           { item: "Susu Oat", qty: "300" },

@@ -19,6 +19,7 @@ import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } fro
 import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
 import { addRecipient, confirmRecipient, deliverScheduledReports, listRecipients, removeRecipient, sendLatestReport } from "./report-email";
+import { register } from "./register";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
@@ -152,6 +153,8 @@ export function createHandlers(
       const outletId = typeof body.outletId === "string" ? body.outletId : undefined;
       return withSession(db, await login(db, { email: body.email, password: body.password, outletId }), rid);
     }),
+
+    authRegister: route({ write: true }, async ({ request, db, rid }) => withSession(db, await register(db, request, await readJson(request)), rid)),
 
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
 

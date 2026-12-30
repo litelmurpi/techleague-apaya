@@ -46,7 +46,7 @@ beforeAll(async () => {
 
 describe("Pemilik: dari chat sampai hasil promo", () => {
   it("menolak harga di bawah batas, lalu menyiapkan belanja setelah harga dipilih", async () => {
-    const tanya = await pintu.chat("HQ", null, { teks: "Siapkan 50 Paket Wisuda harga Rp18.000" });
+    const tanya = await pintu.chat("HQ", null, { teks: "Siapkan 50 Es Kopi Oat harga Rp18.000" });
     const kartu = tanya.ok ? tanya.pesan.at(-1)!.cards!.find((c) => c.type === "pricing") : undefined;
     if (kartu?.type !== "pricing") throw new Error("tidak ada pilihan harga");
     expect(kedaiKini().drafts).toEqual([]);
@@ -93,7 +93,7 @@ describe("Pemilik: dari chat sampai hasil promo", () => {
   });
 
   it("menolak belanja dengan alasan", async () => {
-    expect(await pintu.buatRencana(menu("Paket Wisuda").id, 100, 22000)).toMatchObject(OK);
+    expect(await pintu.buatRencana(menu("Es Kopi Oat").id, 100, 22000)).toMatchObject(OK);
     const d = kedaiKini().drafts.find((x) => x.status === "PENDING" || x.status === "BLOCKED")!;
     const r = await pintu.tolak(d.id, "Tunda dulu");
     expect(r).toMatchObject(OK);

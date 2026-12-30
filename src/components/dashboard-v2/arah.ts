@@ -40,7 +40,7 @@ export function jejakPromo(ws: Workspace, p: PromoPlan): { langkah: Langkah[]; l
 }
 
 /* ── usaha baru ── */
-export type Siap = { id: "bahan" | "menu" | "supplier" | "jual" | "promo"; judul: string; isi: string; tombol: string; ke: "data" | "kasir" | "chat"; beres: boolean };
+export type Siap = { id: "bahan" | "menu" | "supplier" | "jual" | "tanya"; judul: string; isi: string; tombol: string; ke: "data" | "kasir" | "chat"; beres: boolean };
 /** Urutannya mengikuti ketergantungan data: menu butuh bahan, belanja butuh supplier, promo butuh semuanya. */
 export function kesiapan(ws: Workspace): Siap[] {
   const jadi = ws.offers.filter((o) => o.active !== false && o.priceIdr && calculateOfferHpp(o, ws.items).ok);
@@ -49,7 +49,7 @@ export function kesiapan(ws: Workspace): Siap[] {
     { id: "menu", judul: "Susun menu", isi: "Resep dan harga jual", tombol: "Susun menu", ke: "data", beres: jadi.length > 0 },
     { id: "supplier", judul: "Tambah supplier", isi: "Supaya belanja bisa disiapkan", tombol: "Tambah supplier", ke: "data", beres: ws.quotes.some((q) => q.isActive) },
     { id: "jual", judul: "Catat penjualan pertama", isi: "Omzet dan stok mulai terhitung", tombol: "Buka kasir", ke: "kasir", beres: !!ws.sales?.length },
-    { id: "promo", judul: "Minta promo ke HQ", isi: "Sebut menu, jumlah, dan harganya", tombol: "Tanya HQ", ke: "chat", beres: ws.plans.length > 0 },
+    { id: "tanya", judul: "Tanya HQ", isi: "Laba, stok, atau permintaan lain", tombol: "Tanya HQ", ke: "chat", beres: (ws.chat ?? []).some((m) => m.role === "user") },
   ];
 }
 

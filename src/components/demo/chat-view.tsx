@@ -38,7 +38,7 @@ function contoh(ws: Workspace, agen: AgentKey): { teks: string; kirim: string }[
   if (!menu) return [];
   const harga = formatRupiah(ws.plans.findLast((p) => p.offerId === ws.offers[0].id)?.priceIdr ?? 22000);
   const m = {
-    HQ: [`Siapkan 50 ${menu} harga ${harga}`, `Siapkan 50 ${menu} harga Rp18.000`, ws.plans.some((p) => p.offerId === ws.offers[0].id) ? `Bagaimana hasil ${menu} kalau terjual 40 paket?` : `Siapkan 10 ${menu} harga ${harga}`],
+    HQ: ["Bagaimana laba 7 hari terakhir?", "Menu apa yang paling laris?", "Stok apa yang mau habis?", "Belanja apa yang menunggu keputusanku?"],
     FINANCE: [`Berapa untung ${menu} di harga ${harga}?`, `Berapa modal ${menu}?`],
     OPS: [`Cukup nggak bahan untuk 50 ${menu}?`, `Cek stok untuk 10 ${menu}`],
     CREATIVE: [`Buat teks promo 50 ${menu} harga ${harga}`],
@@ -146,7 +146,7 @@ export function ChatView({ ws, isOwner, onPanel, onGo }: { ws: Workspace; isOwne
 
   const composer = (
     <>{gagal?.route === agen ? <div role="alert" className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[16px] bg-[var(--cb-warn-soft)] px-4 py-3"><p className="flex min-w-0 flex-1 basis-[220px] items-center gap-2 font-semibold"><CircleAlert size={18} className="flex-none text-[var(--cb-warn)]" aria-hidden="true" />{gagal.pesan}</p>{gagal.tanpaAi ? <button type="button" className="cb-btn cb-btn-sm max-sm:w-full" onClick={gagal.tanpaAi}><Calculator size={15} aria-hidden="true" />Jawab tanpa AI</button> : null}</div> : null}<form className="rk-tulis" onSubmit={(e: FormEvent) => { e.preventDefault(); kirim(teks); }}>
-      <textarea ref={input} rows={1} maxLength={500} value={teks} aria-label={`Pesan untuk ${isOwner ? namaAgen(agen) : "Asisten"}`} placeholder={agen === "HQ" ? "Mau bikin promo apa?" : (isOwner ? `Tanya soal ${AGEN[agen].bidang.toLowerCase()}` : "Tanya stok, promo, atau tugas")} onChange={(e) => setTulis((m) => ({ ...m, [agen]: e.target.value }))} onKeyDown={tombol} />
+      <textarea ref={input} rows={1} maxLength={500} value={teks} aria-label={`Pesan untuk ${isOwner ? namaAgen(agen) : "Asisten"}`} placeholder={agen === "HQ" ? "Tanya laba, stok, atau minta sesuatu" : (isOwner ? `Tanya soal ${AGEN[agen].bidang.toLowerCase()}` : "Tanya stok, promo, atau tugas")} onChange={(e) => setTulis((m) => ({ ...m, [agen]: e.target.value }))} onKeyDown={tombol} />
       {disini ? <button key="henti" type="button" className="rk-kirim" aria-label="Hentikan" onClick={henti}><Square size={15} fill="currentColor" aria-hidden="true" /></button>
         : <button key="kirim" type="submit" className="rk-kirim" aria-label="Kirim" disabled={!teks.trim() || !!jalan || menunggu}><ArrowUp size={19} aria-hidden="true" /></button>}
     </form></>

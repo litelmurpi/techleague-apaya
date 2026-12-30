@@ -3,7 +3,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, Check, LogIn, Minus, Plus } from "lucide-react";
+import { ArrowDown, Check, LogIn, Minus, Plus, UserPlus } from "lucide-react";
 import { Gaya, Karakter } from "@/components/demo/bagian";
 import { STYLE } from "@/components/demo/gaya";
 import { LogoKopilot } from "@/components/kopilot";
@@ -17,7 +17,7 @@ import { Kendali } from "./Kendali";
 import { MenuHp } from "./MenuHp";
 import { Penutup } from "./Penutup";
 import { Peran } from "./Peran";
-import { MASUK } from "./tautan";
+import { DAFTAR, MASUK } from "./tautan";
 
 const NAVIGASI: [string, string][] = [["Cara kerja", "#cara-kerja"], ["Fitur", "#fitur"], ["Di HP", "#di-hp"], ["Pemilik dan staf", "#peran"], ["Tanya jawab", "#tanya-jawab"]];
 const ke = (i: number) => ({ "--i": i }) as CSSProperties;
@@ -29,8 +29,9 @@ const Atas = () => (
       <a href="#atas" aria-label="Kopilot, ke atas" className="flex min-h-11 items-center"><LogoKopilot className="h-7 w-auto text-[var(--espresso)] sm:h-8" /></a>
       <nav aria-label="Bagian halaman" className="hidden lg:flex">{NAVIGASI.map(([t, h]) => <a key={h} href={h} className="ld-tautan">{t}</a>)}</nav>
       <div className="flex items-center gap-2">
-        <Link href={MASUK} className="cb-btn cb-btn-ink h-11!"><LogIn size={16} aria-hidden="true" />Masuk</Link>
-        <MenuHp tautan={NAVIGASI} />
+        <Link href={MASUK} className="cb-btn h-11! max-sm:hidden"><LogIn size={16} aria-hidden="true" />Masuk</Link>
+        <Link href={DAFTAR} className="cb-btn cb-btn-ink h-11! max-sm:px-3.5!"><UserPlus size={16} className="max-sm:hidden" aria-hidden="true" />Buat akun</Link>
+        <MenuHp tautan={[...NAVIGASI, ["Masuk", MASUK]]} />
       </div>
     </div>
     <i className="ld-baca" aria-hidden="true" />
@@ -49,7 +50,7 @@ export function Landing() {
           <h1 id="ld-judul">Kerjaan rutin kedai kopimu jalan otomatis</h1>
           <div>
             <p className="ld-isi">Begitu penjualan dicatat di kasir, Kopilot mengurangi stok, menghitung laba, memberi tugas ke staf, dan mengirim laporannya ke emailmu. Belanja tetap menunggu persetujuanmu.</p>
-            <div className="mt-7 flex flex-wrap gap-3"><Link href={MASUK} className="cb-btn cb-btn-ink ld-btn"><LogIn size={17} aria-hidden="true" />Masuk</Link><a href="#cara-kerja" className="cb-btn ld-btn"><ArrowDown size={17} aria-hidden="true" />Cara kerjanya</a></div>
+            <div className="mt-7 flex flex-wrap gap-3"><Link href={DAFTAR} className="cb-btn cb-btn-ink ld-btn"><UserPlus size={17} aria-hidden="true" />Buat akun</Link><a href="#cara-kerja" className="cb-btn ld-btn"><ArrowDown size={17} aria-hidden="true" />Cara kerjanya</a></div>
           </div>
         </section>
 
@@ -120,7 +121,7 @@ export function Landing() {
 
         <Pentas label="ld-mulai" layar={1.9} className="bg-[#e6e5e1]">
           <div className="ld-lebar">
-            <div className="flex flex-wrap items-end justify-between gap-6"><h2 id="ld-mulai">Mulai dalam lima langkah</h2><Link href={MASUK} className="cb-btn cb-btn-ink ld-btn max-sm:w-full"><LogIn size={17} aria-hidden="true" />Masuk</Link></div>
+            <div className="flex flex-wrap items-end justify-between gap-6"><h2 id="ld-mulai">Mulai dalam lima langkah</h2><Link href={DAFTAR} className="cb-btn cb-btn-ink ld-btn max-sm:w-full"><UserPlus size={17} aria-hidden="true" />Buat akun</Link></div>
             <ol className="ld-langkah" tabIndex={0} aria-label="Lima langkah">{MULAI.map((m, i) => <li key={m.judul} style={ke(i)}><span className="ld-nomor"><m.icon size={24} aria-hidden="true" /></span><h3>{i + 1}. {m.judul}</h3><p className="ld-isi">{m.isi}</p></li>)}</ol>
           </div>
         </Pentas>
@@ -138,7 +139,7 @@ export function Landing() {
       <footer className="bg-[#1a1310] text-[var(--cream)]">
         <div className="ld-lebar grid grid-cols-2 gap-10 py-14 lg:grid-cols-[minmax(0,5fr)_repeat(3,minmax(0,2fr))]">
           <div className="max-lg:col-span-2"><LogoKopilot className="h-9 w-auto" /><p className="mt-5 max-w-[34ch] text-[15.5px] opacity-75">Asisten AI untuk pemilik kedai kopi. Dibuat untuk Tech League 2026.</p></div>
-          {([["Fitur", FITUR.slice(0, 4).map((f) => [f.nama, `#fitur-${f.id}`])], ["Fitur lainnya", FITUR.slice(4).map((f) => [f.nama, `#fitur-${f.id}`])], ["Kopilot", [["Cara kerja", "#cara-kerja"], ["Tanya jawab", "#tanya-jawab"], ["Masuk", MASUK]]]] as [string, [string, string][]][]).map(([j, t]) => <nav key={j} aria-label={j}><h3 className="text-[15px]">{j}</h3><ul className="mt-2">{t.map(([n, h]) => <li key={h}><a href={h} className="flex min-h-10 items-center text-[15.5px] opacity-75 transition-opacity hover:opacity-100">{n}</a></li>)}</ul></nav>)}
+          {([["Fitur", FITUR.slice(0, 4).map((f) => [f.nama, `#fitur-${f.id}`])], ["Fitur lainnya", FITUR.slice(4).map((f) => [f.nama, `#fitur-${f.id}`])], ["Kopilot", [["Cara kerja", "#cara-kerja"], ["Tanya jawab", "#tanya-jawab"], ["Masuk", MASUK], ["Buat akun", DAFTAR]]]] as [string, [string, string][]][]).map(([j, t]) => <nav key={j} aria-label={j}><h3 className="text-[15px]">{j}</h3><ul className="mt-2">{t.map(([n, h]) => <li key={h}><a href={h} className="flex min-h-10 items-center text-[15.5px] opacity-75 transition-opacity hover:opacity-100">{n}</a></li>)}</ul></nav>)}
         </div>
       </footer>
       <GulirHalus />

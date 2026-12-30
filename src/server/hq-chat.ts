@@ -18,6 +18,7 @@ import {
   type Workspace,
 } from "@/lib/workspace-model";
 import { writeAudit } from "./audit";
+import { answerDataQuestion } from "./data-answers";
 import { saveTurn } from "./chat-history";
 import { promoSales } from "./evaluations";
 import { ApiError, forbidden } from "./errors";
@@ -146,11 +147,25 @@ export async function runHqChat(
   const turn = parseTurn(input);
   const request = { scope: `hq.chat:${actor.userId}`, key, requestHash: hashRequest(turn) };
 
+  // Figures about sales and stock are read, not planned: they need no lock and never touch a plan.
+  const answer = "message" in turn ? await answerDataQuestion(db, actor, turn.message, now) : null;
+
   return db.transaction(async (tx) => {
     // Same lock as approvals and stock changes: what the reply reads cannot change before the draft is stored.
     await tx.select({ id: outlets.id }).from(outlets).where(eq(outlets.id, actor.outletId)).for("update");
     const replay = await findReplay<HqChatReply>(tx, actor.outletId, request);
     if (replay) return { ...replay, replayed: true };
+    if (answer !== null && "message" in turn) {
+      const at = now.getTime();
+      const messages: ChatMessage[] = [
+        { id: randomUUID(), role: "user", route: turn.route, text: turn.message, at },
+        { id: randomUUID(), role: "agent", route: turn.route, text: answer, at, status: "COMPLETED" },
+      ];
+      const reply: HqChatReply = { messages, plan: null };
+      await saveTurn(tx, actor, messages, now);
+      await saveReplay(tx, actor.outletId, request, reply, now);
+      return { ...reply, replayed: false };
+    }
     const data = await loadOutletData(tx, actor.outletId);
     const before = await loadWorkspace(tx, actor, data, now);
     if (!("message" in turn)) {

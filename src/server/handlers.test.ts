@@ -39,7 +39,7 @@ async function startDemo() {
   const cookie = cookieOf(res);
   const actor = await resolveActor(db, req("/api/session", { cookie }));
   const offers = await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId));
-  const offerId = offers.find((o) => o.name === "Paket Wisuda")!.id;
+  const offerId = offers.find((o) => o.name === "Es Kopi Oat")!.id;
   const outcome = await createPlan(db, actor, { offerId, targetQty: 50, priceIdr: 22_000 }, new Date());
   if (outcome.status !== "CREATED") throw new Error("plan failed");
   const drafts = await json(await h.draftsList(req("/api/drafts", { cookie })));
@@ -200,7 +200,7 @@ describe("HTTP layer", () => {
     const demo = await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } }));
     const cookie = cookieOf(demo);
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
-    const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
+    const offerId = menu.find((m) => m.name === "Es Kopi Oat")!.id;
     const create = (body: unknown, as = cookie, key: string = crypto.randomUUID()) =>
       h.planCreate(req("/api/plans", { method: "POST", cookie: as, headers: { "idempotency-key": key }, body }));
 
@@ -210,7 +210,7 @@ describe("HTTP layer", () => {
     const list = async (query = "") => (await json(await h.draftsList(req(`/api/drafts${query}`, { cookie })))).data.items;
     expect((await list())[0]).toMatchObject({
       status: "PENDING",
-      offerName: "Paket Wisuda",
+      offerName: "Es Kopi Oat",
       targetQty: 50,
       priceIdr: 22_000,
       totalIdr: 240_000,
@@ -237,7 +237,7 @@ describe("HTTP layer", () => {
   });
 
   it("Chat HQ over HTTP: the plan it stores is the draft in GET /api/drafts and GET /api/plans, for the owner only", async () => {
-    const body = { clientMessageId: "m-1", route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const body = { clientMessageId: "m-1", route: "HQ", message: "Siapkan 50 Es Kopi Oat harga Rp22.000." };
     const chat = (init: { cookie?: string; headers?: Record<string, string>; body?: unknown }) => h.hqChat(req("/api/plans/chat", { method: "POST", body, ...init }));
     expect((await chat({})).status).toBe(401);
     expect((await h.plansList(req("/api/plans"))).status).toBe(401);
@@ -255,7 +255,7 @@ describe("HTTP layer", () => {
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ id: plan.draftIds[0], status: "PENDING", planTotalIdr: 240_000 });
     expect((await json(await chat({ cookie }))).data).toMatchObject({ replayed: true, plan: { id: plan.id } });
-    expect((await chat({ cookie, body: { ...body, message: "Siapkan 40 Paket Wisuda harga Rp22.000." } })).status).toBe(409);
+    expect((await chat({ cookie, body: { ...body, message: "Siapkan 40 Es Kopi Oat harga Rp22.000." } })).status).toBe(409);
     expect((await json(await h.plansList(req("/api/plans", { cookie })))).data.items).toMatchObject([{ id: plan.id, version: 1, targetQty: 50, priceIdr: 22_000, draftIds: plan.draftIds }]);
     expect((await json(await h.purchaseOrdersList(req("/api/purchase-orders", { cookie })))).data.items).toHaveLength(0);
 
@@ -297,7 +297,7 @@ describe("HTTP layer", () => {
   it("retrying POST /api/plans with the same key returns the first plan, also when stock was enough or the draft has moved on", async () => {
     const cookie = cookieOf(await h.demoCreate(req("/api/demo", { method: "POST", body: { presetKey: "kedai-kopi-senja" } })));
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string }[];
-    const offerId = menu.find((m) => m.name === "Paket Wisuda")!.id;
+    const offerId = menu.find((m) => m.name === "Es Kopi Oat")!.id;
     const create = (targetQty: number, key: string) =>
       h.planCreate(req("/api/plans", { method: "POST", cookie, headers: { "idempotency-key": key }, body: { offerId, targetQty, priceIdr: 22_000 } }));
     const stored = async () => (await db.select({ id: promoPlans.id }).from(promoPlans).where(eq(promoPlans.offerId, offerId))).length;
@@ -329,7 +329,7 @@ describe("HTTP layer", () => {
   it("AT-08: a viewed draft shows STALE after a sale changes stock, without the GET writing anything", async () => {
     const { cookie, draftId } = await startDemo();
     const menu = (await json(await h.catalogList(req("/api/catalog", { cookie })))).data.items as { id: string; name: string; priceIdr: number }[];
-    const wisuda = menu.find((m) => m.name === "Paket Wisuda")!;
+    const wisuda = menu.find((m) => m.name === "Es Kopi Oat")!;
     const sale = await h.saleCreate(
       req("/api/pos/sales", {
         method: "POST",

@@ -118,7 +118,7 @@ describe("demo sessions (AT-12)", () => {
   it("reset also works when the workspace already holds an approved PO (drafts and POs cascade together)", async () => {
     const s = await createDemoSession(db, "kedai-kopi-senja", NOW);
     const wisuda = (await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, s.actor.outletId))).find(
-      (o) => o.name === "Paket Wisuda"
+      (o) => o.name === "Es Kopi Oat"
     )!;
     await createPlan(db, s.actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000 }, NOW);
     const [draft] = await listDrafts(db, s.actor);
@@ -280,7 +280,7 @@ describe("post-promo evaluation (AT-16)", () => {
     const outcome = await createPlan(
       db,
       s.actor,
-      { offerId: offers.find((o) => o.name === "Paket Wisuda")!.id, targetQty: 50, priceIdr: 22_000 },
+      { offerId: offers.find((o) => o.name === "Es Kopi Oat")!.id, targetQty: 50, priceIdr: 22_000 },
       NOW
     );
     if (outcome.status !== "CREATED") throw new Error("plan failed");

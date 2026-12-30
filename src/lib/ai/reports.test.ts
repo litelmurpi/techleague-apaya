@@ -10,11 +10,11 @@ import { createReportDeliveryService, createReportStore, DeliveryRejectedError, 
 
 const workspace = presetKedaiKopiSenja(0);
 const WS = workspace.id;
-const prices: Record<string, [number, number]> = { "paket-wisuda": [22000, 12500], "matcha-latte": [25000, 9000], "kopi-karamel": [20000, 8000] };
+const prices: Record<string, [number, number]> = { "es-kopi-oat": [22000, 12500], "matcha-latte": [25000, 9000], "kopi-karamel": [20000, 8000] };
 // Synthetic Senja history 2026-11-18..2026-12-19 (32 days): paket qty cycles 2,3,4; matcha 3; karamel 1.
 const dates = Array.from({ length: 32 }, (_, i) => new Date(Date.parse("2026-11-18") + i * 86_400_000).toISOString().slice(0, 10));
 const rows = dates.flatMap((date, i) => workspace.offers.map(offer => {
-  const qtySold = offer.id === "paket-wisuda" ? 2 + (i % 3) : offer.id === "matcha-latte" ? 3 : 1;
+  const qtySold = offer.id === "es-kopi-oat" ? 2 + (i % 3) : offer.id === "matcha-latte" ? 3 : 1;
   const [price, hpp] = prices[offer.id];
   return { date, offerId: offer.id, qtySold, revenueIdr: qtySold * price, cogsIdr: qtySold * hpp, source: "synthetic" as const };
 }));
@@ -129,8 +129,8 @@ describe("periodic finance report", () => {
     const insight = memoryStore.upsertInsight(createTrustedScope({ workspaceId: WS, outletId: WS, agentRole: "FINANCE", runId: "run-1" }),
       demandInsightInput(demand, { subjectRef: ref("workspace"), sourceRefs: [ref("sales_history")], asOf: "2026-12-20T00:00:00Z" }));
     expect(insight.status).toBe("ok");
-    const forecast = await createForecastRunner()({ workspaceId: WS, outletId: WS, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
-      actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: rows.filter(r => r.offerId === "paket-wisuda").map(r => ({ date: r.date, qty: r.qtySold })) });
+    const forecast = await createForecastRunner()({ workspaceId: WS, outletId: WS, entityType: "offer", entityId: "es-kopi-oat", unit: "pcs",
+      actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: rows.filter(r => r.offerId === "es-kopi-oat").map(r => ({ date: r.date, qty: r.qtySold })) });
 
     const result = await generatePeriodReport(daily, { readFixture: () => fixture, reportStore: createReportStore(), clock, memoryStore, forecast });
     const report = result.data!.report;

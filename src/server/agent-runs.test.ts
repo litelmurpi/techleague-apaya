@@ -220,11 +220,11 @@ describe("picking a price", () => {
 
 describe("storing the plan of a run", () => {
   const wisuda = async (actor: ActorScope) =>
-    (await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.name, "Paket Wisuda"))))[0].id;
+    (await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.name, "Es Kopi Oat"))))[0].id;
   const plansOf = (actor: ActorScope) => db.select().from(promoPlans).where(eq(promoPlans.outletId, actor.outletId)).orderBy(promoPlans.version);
   /** A finished promo run as the runtime gives it: figures of an older snapshot, and ids that exist only in memory. */
   async function result(actor: ActorScope, id: string) {
-    const { run } = await begin(actor, id, "Promo 50 Paket Wisuda harga 22000");
+    const { run } = await begin(actor, id, "Promo 50 Es Kopi Oat harga 22000");
     const stamp = { runId: run.runId, createdAt: NOW.toISOString() };
     const old = [{ entityType: "po_draft", id: "po_memory" }, { entityType: "promo_plan", id: "plan-memory" }];
     const cards: StoredRun["cards"] = [
@@ -263,11 +263,11 @@ describe("storing the plan of a run", () => {
       { draftId: draft.id, version: 1, totalIdr: 240_000, poApproved: false, sourceRef: { planId: stored.id, planVersion: 1 } },
       { posterId: "p", planId: stored.id, planVersion: 1 },
     ]);
-    expect(r.reply.text).toBe("Rencana v1 tersimpan: 50 Paket Wisuda seharga Rp22.000, lolos margin. 1 draf PO senilai Rp240.000 menunggu persetujuan owner di halaman Persetujuan. Poster promo siap ditinjau.");
+    expect(r.reply.text).toBe("Rencana v1 tersimpan: 50 Es Kopi Oat seharga Rp22.000, lolos margin. 1 draf PO senilai Rp240.000 menunggu persetujuan owner di halaman Persetujuan. Poster promo siap ditinjau.");
     expect(r.run.events.map((e) => e.seq)).toEqual(r.run.events.map((_, i) => i));
     expect(JSON.stringify(r)).not.toMatch(/memory|Rp1"/);
     // What the client gets now is what a replay, a reload and the thread give later.
-    expect((await begin(actor, "1", "Promo 50 Paket Wisuda harga 22000")).run).toEqual(r.run);
+    expect((await begin(actor, "1", "Promo 50 Es Kopi Oat harga 22000")).run).toEqual(r.run);
     expect((await store.getConversation(scopeOf(actor), r.run.conversationId))!.messages.at(-1)).toEqual(r.reply);
 
     const audit = await db.select().from(auditEvents).where(and(eq(auditEvents.outletId, actor.outletId), eq(auditEvents.action, "PLAN_CREATED")));
@@ -352,13 +352,13 @@ describe("storing the plan of a run", () => {
     const offerId = await wisuda(actor);
     const foreign = await wisuda(await owner());
     await expect(finish(actor, await result(actor, "1"), plan(foreign))).rejects.toMatchObject({ status: 404 });
-    await expect(finish(actor, await result(actor, "2"), plan("paket-wisuda"))).rejects.toMatchObject({ status: 409 });
+    await expect(finish(actor, await result(actor, "2"), plan("es-kopi-oat"))).rejects.toMatchObject({ status: 409 });
     await finish(actor, await result(actor, "3"), plan(offerId));
     const staff = (await switchDemoRole(db, actor, "STAFF")).actor;
     await expect(finish(staff, await result(staff, "4"), plan(offerId))).rejects.toThrow();
     expect(await store.getOpenPlan(staff, offerId)).toBeNull();
     expect(await store.getOpenPlan(await owner(), offerId)).toBeNull();
-    expect(await store.getOpenPlan(actor, "paket-wisuda")).toBeNull();
+    expect(await store.getOpenPlan(actor, "es-kopi-oat")).toBeNull();
     expect(await plansOf(actor)).toHaveLength(1);
   });
 });

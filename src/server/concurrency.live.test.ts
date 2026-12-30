@@ -55,7 +55,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const { actor } = await createDemoSession(db, "kedai-kopi-senja");
     actors.push(actor);
     const offers = await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId));
-    return { actor, offerId: offers.find((o) => o.name === "Paket Wisuda")!.id };
+    return { actor, offerId: offers.find((o) => o.name === "Es Kopi Oat")!.id };
   }
 
   it("AT-10: eight approvals of one draft at once give exactly one PO", async () => {
@@ -91,7 +91,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
 
   it("eight copies of one chat message store one plan with one open draft", async () => {
     const { actor } = await demo();
-    const message = { clientMessageId: "m", message: "Siapkan 50 Paket Wisuda harga Rp22.000." };
+    const message = { clientMessageId: "m", message: "Siapkan 50 Es Kopi Oat harga Rp22.000." };
     const results = await Promise.all(Array.from({ length: 8 }, () => runHqChat(db, actor, message)));
     expect(new Set(results.map((r) => r.plan!.id)).size).toBe(1);
     expect((await listDrafts(db, actor)).map((d) => d.status)).toEqual(["PENDING"]);

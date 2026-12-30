@@ -38,7 +38,7 @@ async function scenario(preset: "kedai-kopi-senja" | "toko-ritel-karya-lokal" = 
   await db.update(workspaces).set({ expiresAt: null }).where(eq(workspaces.id, owner.workspaceId)); // these tests run for days
   const offers = await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, owner.outletId));
   const items = await db.select().from(inventoryItems).where(eq(inventoryItems.outletId, owner.outletId));
-  const paket = offers.find((o) => o.name === "Paket Wisuda") ?? offers.find((o) => o.priceIdr !== null)!;
+  const paket = offers.find((o) => o.name === "Es Kopi Oat") ?? offers.find((o) => o.priceIdr !== null)!;
   const sell = async (now: Date, qty = 1, promoRef?: string) =>
     (await createSale(db, owner, { cart: [{ offerId: paket.id, qty }], promoRef, idempotencyKey: `s${++key}` }, now)).receipt.saleId;
   const undo = async (saleId: string, now: Date) => {
@@ -286,7 +286,7 @@ describe("memory of a new run (AT-22, AT-24)", () => {
 
   it("holds one conversation, and only for the user who had it", async () => {
     const s = await scenario();
-    await runHqChat(db, s.owner, { clientMessageId: "m1", message: "Siapkan 50 Paket Wisuda harga Rp22.000." });
+    await runHqChat(db, s.owner, { clientMessageId: "m1", message: "Siapkan 50 Es Kopi Oat harga Rp22.000." });
     const said = (await listChat(db, s.owner)).map((m) => m.text);
     const [{ id: threadId }] = await db.select().from(chatConversations).where(eq(chatConversations.outletId, s.owner.outletId));
     const threadOf = async (actor: ActorScope, from = s.owner) => {

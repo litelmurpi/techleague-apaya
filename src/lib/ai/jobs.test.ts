@@ -299,7 +299,7 @@ describe("domain job integration", () => {
       const total = [0, 6].includes(new Date(date).getUTCDay())
         ? (++weekend === 9 ? 67 : 62) : (++weekday === 23 ? 74 : 57);
       return workspace.offers.map(offer => ({
-        date, offerId: offer.id, qtySold: offer.id === "paket-wisuda" ? total : 0,
+        date, offerId: offer.id, qtySold: offer.id === "es-kopi-oat" ? total : 0,
         revenueIdr: 20000, cogsIdr: 10000, source: "synthetic" as const,
       }));
     });
@@ -331,7 +331,7 @@ describe("domain job integration", () => {
   it("delays a FORECAST_RISK job when the forecast runner throws, without a draft", async () => {
     const forecastRunner = vi.fn(async () => { throw new Error("runner down"); });
     await store.enqueueJob(job({ jobType: "FORECAST_RISK", dedupeKey: "forecast-throw", payload: {
-      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
+      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "es-kopi-oat", unit: "pcs",
         actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: days("2026-12-06", 14).map(date => ({ date, qty: 30 })) },
     } }));
     expect(await runner(noModel, { forecastRunner }).runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "FORECAST_RUNNER_FAILED", retryAt: expect.any(Number) });
@@ -340,7 +340,7 @@ describe("domain job integration", () => {
   it("projects forecast shortage into an advisory Ops finding", async () => {
     const forecastRunner = vi.fn(createForecastRunner());
     await store.enqueueJob(job({ jobType: "FORECAST_RISK", dedupeKey: "forecast-1", payload: {
-      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "paket-wisuda", unit: "pcs",
+      forecastRequest: { workspaceId: workspace.id, outletId: OUTLET, entityType: "offer", entityId: "es-kopi-oat", unit: "pcs",
         actualCutoff: "2026-12-19", horizon: 3, sourceKind: "synthetic", series: days("2026-12-06", 14).map(date => ({ date, qty: 30 })) },
     } }));
     expect(await runner(resolve, { forecastRunner }).runOnce()).toMatchObject({ state: "WAITING_OWNER", artifact: { content: {
@@ -354,23 +354,23 @@ describe("domain job integration", () => {
   it("reuses an authorized prior promo outcome in the HQ brief", async () => {
     const memoryStore = createMemoryStore();
     const outcome = recordPromoOutcome(memoryStore, createTrustedScope({ ...actor, agentRole: "FINANCE", jobId: "evaluation-1" }), {
-      planId: "plan-1", planVersion: 1, offerId: "paket-wisuda", targetQty: 50, actualUnitsSold: 40,
+      planId: "plan-1", planVersion: 1, offerId: "es-kopi-oat", targetQty: 50, actualUnitsSold: 40,
       priceIdr: 22000, hppIdr: 12500,
       asOf: "2026-12-02T00:00:00Z", sourceKind: "synthetic",
       sourceRefs: [{ entityType: "campaign_evaluation", id: "evaluation-1", sourceKind: "synthetic" }],
     });
     expect(outcome.status).toBe("ok");
     const insight = memoryStore.upsertInsight(createTrustedScope({ ...actor, agentRole: "FINANCE", jobId: "evaluation-1" }), {
-      kind: "PROMO_OUTCOME", subjectRef: { entityType: "offer", id: "paket-wisuda", sourceKind: "synthetic" },
+      kind: "PROMO_OUTCOME", subjectRef: { entityType: "offer", id: "es-kopi-oat", sourceKind: "synthetic" },
       periodStart: "2026-12-01", periodEndExclusive: "2026-12-02", asOf: "2026-12-02T00:00:00Z",
       metricVersion: "v1", method: "campaign_eval", value: outcome.data!.outcome, unit: "idr", sampleCount: 1,
       coverage: 1, sourceKind: "synthetic", sourceRefs: [{ entityType: "campaign_evaluation", id: "evaluation-1", sourceKind: "synthetic" }],
       sourceHash: "evaluation-hash",
     });
     expect(insight.status).toBe("ok");
-    await store.enqueueJob(job({ jobType: "PROMO_PLAN", dedupeKey: "promo-2", payload: { message: "Promo berikutnya", offerId: "paket-wisuda" } }));
+    await store.enqueueJob(job({ jobType: "PROMO_PLAN", dedupeKey: "promo-2", payload: { message: "Promo berikutnya", offerId: "es-kopi-oat" } }));
     expect(await runner(resolve, { memoryStore }).runOnce()).toMatchObject({ state: "WAITING_OWNER", artifact: { content: { facts: {
-      priorOutcomes: [expect.objectContaining({ offerId: "paket-wisuda", actualUnits: 40 })],
+      priorOutcomes: [expect.objectContaining({ offerId: "es-kopi-oat", actualUnits: 40 })],
       insightRefs: [{ id: insight.data!.insight.id, kind: "PROMO_OUTCOME", revision: 1 }],
     } } } });
   });
