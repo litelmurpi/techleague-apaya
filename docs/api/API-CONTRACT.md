@@ -435,7 +435,7 @@ Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/p
 - **Off:** without a configured model for the role, or for an outlet that is not a demo, `POST` answers 503 `AI_UNAVAILABLE` before a run is reserved, so it costs no quota. The rule-based `/api/plans/chat` is unchanged and still serves the Chat HQ page.
 - **Sales:** in a demo, `readFixture` carries the sales of the last 56 closed days, so `get_sales_summary` and the forecast work on the figures of Ringkasan. Today is not closed and gives `missing_data`.
 - **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
-- **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` as a separate tool of Ops. They write into memory only, so the chat would report work that no page shows. A task is completed in Tugas; drafts come from a promo goal to HQ.
+- **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` and `prepare_staff_task` as tools of Ops. They write into memory only, so the chat would report work that no page shows. A task is made and completed in Tugas; drafts come from a promo goal to HQ.
 - **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
 - **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
 
