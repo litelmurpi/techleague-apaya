@@ -237,7 +237,7 @@ type Plan =
   | { kind: "done"; state: FinalState; reason: string }
   | { kind: "artifact"; artifactKey: string; artifactType: string; facts: unknown; sourceRefs: unknown[]; state: FinalState };
 
-function planJob(claim: ClaimedJob, context: FixtureContext, now: number, allowPartialReports = false): Plan {
+function planJob(claim: ClaimedJob, context: FixtureContext, now: number, allowPartialReports = false, sourceKind: JobScope["sourceKind"] = "synthetic"): Plan {
   const invalid = { kind: "done", state: "FAILED", reason: "INVALID_PAYLOAD" } as const;
   if (claim.jobType === "STOCK_CRITICAL" || claim.jobType === "FORECAST_RISK") {
     const payload = stockPayload.safeParse(claim.payload);
@@ -254,7 +254,7 @@ function planJob(claim: ClaimedJob, context: FixtureContext, now: number, allowP
       facts: { itemId, name: stock.data.name, unit: stock.data.unit, available: stock.data.available, requiredQty, shortage,
         forecastRef: entityRef ?? null, quotes: quotes.status === "ok" ? quotes.data.slice(0, 3) : [],
         pendingOwnerAction: "REVIEW_PROCUREMENT", poApproved: false },
-      sourceRefs: stock.sourceRefs, state: "WAITING_OWNER",
+      sourceRefs: stock.sourceRefs.map(ref => ({ ...ref, sourceKind })), state: "WAITING_OWNER",
     };
   }
   if (claim.jobType === "DAILY_REPORT" || claim.jobType === "MONTHLY_REPORT") {
@@ -290,7 +290,7 @@ export type JobResult = {
   artifact?: Artifact;
   trace: JobTrace[];
 };
-export type JobScope = { fixture: unknown; policyVersion: string };
+export type JobScope = { fixture: unknown; policyVersion: string; sourceKind?: "actual" | "synthetic" };
 type ModelOutcome = { summary: string; provider: string; modelId: string } | { state: FinalState; reason: string; retryAt?: number };
 
 const instructions: Partial<Record<AgentRole, string>> = {
@@ -302,7 +302,11 @@ const instructions: Partial<Record<AgentRole, string>> = {
 export function createJobRunner(options: {
   store: JobStore;
   resolve: ModelResolver;
-  loadScope: (workspaceId: string, outletId: string) => JobScope | null;
+  loadScope?: (workspaceId: string, outletId: string) => JobScope | null | Promise<JobScope | null>;
+  loadReport?: (claim: ClaimedJob, period: z.output<typeof periodPayload>) => Promise<{
+    reportId: string;
+    metrics: import("../reports-view").ReportMetrics;
+  } | null>;
   clock?: () => number;
   limiter?: QuotaLimiter;
   timeoutMs?: number;
@@ -347,7 +351,7 @@ export function createJobRunner(options: {
       const started = Date.now();
       try {
         const result = await generateText({ model: model.model, instructions: instructions[role],
-          prompt: `Fakta sintetis terverifikasi: ${JSON.stringify(facts)}`, maxRetries: 0, abortSignal: signal });
+          prompt: `Fakta terverifikasi: ${JSON.stringify(facts)}`, maxRetries: 0, abortSignal: signal });
         trace.push({ ...entry, durationMs: Date.now() - started, status: "ok" });
         const summary = result.text.trim().slice(0, 2000);
         return summary ? { summary, provider: model.provider, modelId: model.modelId }
@@ -384,12 +388,40 @@ export function createJobRunner(options: {
     const trace: JobTrace[] = [];
     const route = jobRoute[claim.jobType];
     if (!route) return finish(claim, trace, "FAILED", "UNSUPPORTED_JOB");
-    const scope = loadScope(claim.workspaceId, claim.outletId);
-    if (!scope) return finish(claim, trace, "BLOCKED", "FORBIDDEN_SCOPE");
-    if (scope.policyVersion !== claim.policyVersion) return finish(claim, trace, "BLOCKED", "POLICY_CHANGED");
     if (!claim.allowedActions.includes(route.action) || claim.allowedActions.some(action => !serviceActions.has(action))) {
       return finish(claim, trace, "BLOCKED", "FORBIDDEN_ACTION_SCOPE");
     }
+    if (options.loadReport && (claim.jobType === "DAILY_REPORT" || claim.jobType === "MONTHLY_REPORT")) {
+      const period = periodPayload.safeParse(claim.payload);
+      if (!period.success) return finish(claim, trace, "FAILED", "INVALID_PAYLOAD");
+      let report;
+      try {
+        report = await options.loadReport(claim, period.data);
+      } catch {
+        return finish(claim, trace, "RETRY_DELAYED", "REPORT_LOAD_FAILED", clock() + backoff(claim.attempt));
+      }
+      if (!report) return finish(claim, trace, "BLOCKED", "REPORT_SCOPE_DENIED");
+      const facts = { jobType: claim.jobType, ...period.data, ...report.metrics };
+      const model = await summarize(claim, "FINANCE", facts, trace);
+      if ("state" in model) return finish(claim, trace, model.state, model.reason, model.retryAt);
+      if ((await store.renewLease(claim)).status !== "ok") return { state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace };
+      const saved = await store.persistArtifact(claim, {
+        artifactKey: claim.dedupeKey, artifactType: "finance_report",
+        sourceRefs: [{ reportId: report.reportId, revision: period.data.revision }],
+        content: { facts, aiSummary: model.summary, aiSummaryStatus: "READY", sourceKind: report.metrics.sourceKind,
+          model: { provider: model.provider, modelId: model.modelId } },
+      });
+      if (saved.status === "stale") return { state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace };
+      return finish(claim, trace, "COMPLETED", undefined, undefined, saved.artifact);
+    }
+    let scope;
+    try {
+      scope = await loadScope?.(claim.workspaceId, claim.outletId);
+    } catch {
+      return finish(claim, trace, "RETRY_DELAYED", "SCOPE_LOAD_FAILED", clock() + backoff(claim.attempt));
+    }
+    if (!scope) return finish(claim, trace, "BLOCKED", "FORBIDDEN_SCOPE");
+    if (scope.policyVersion !== claim.policyVersion) return finish(claim, trace, "BLOCKED", "POLICY_CHANGED");
     let context: FixtureContext;
     try {
       // ponytail: fixture adapter only knows OWNER/STAFF; the job principal stays limited by route + allowedActions above.
@@ -440,7 +472,7 @@ export function createJobRunner(options: {
         // Model provenance stays on the finding so the owner can see when TimesFM fell back to a baseline.
         facts: { ...projection, forecastId, modelUsed: forecast.modelUsed, fallbackReason: forecast.fallbackReason ?? null, poApproved: false }, sourceRefs: [{ entityType: "forecast", id: forecastId, sourceKind: "forecast" }], state: "WAITING_OWNER" };
     } else {
-      plan = planJob(claim, context, clock(), !!reportStore);
+      plan = planJob(claim, context, clock(), !!reportStore, scope.sourceKind);
     }
 
     if (claim.jobType === "STOCK_CRITICAL" && memoryStore && (plan.kind === "artifact" || plan.reason === "NO_TRIGGER")) {
@@ -542,7 +574,7 @@ export function createJobRunner(options: {
       artifactKey: plan.artifactKey, artifactType: plan.artifactType, sourceRefs: plan.sourceRefs,
       content: { facts, ...("state" in model ? { aiSummary: null, aiSummaryStatus: "AI_SUMMARY_PENDING" }
         : { aiSummary: model.summary, ...(integrated ? { aiSummaryStatus: "READY" } : {}), model: { provider: model.provider, modelId: model.modelId } }),
-        sourceKind: claim.jobType === "FORECAST_RISK" && forecastRunner && claim.payload.forecastRequest ? "forecast" : "synthetic" },
+        sourceKind: claim.jobType === "FORECAST_RISK" && forecastRunner && claim.payload.forecastRequest ? "forecast" : scope.sourceKind ?? "synthetic" },
     });
     if (saved.status === "stale") return { state: "STALE", jobId: claim.jobId, reason: "LEASE_LOST", trace };
     return finish(claim, trace, plan.state, undefined, undefined, saved.artifact);
