@@ -190,13 +190,13 @@ describe("quota, fallback and failure handling", () => {
     expect(calls).toEqual(["primary", "fallback", "primary", "fallback"]);
   });
 
-  it("runs a job again later when the Kie credits are used up, and sends nothing", async () => {
+  it("runs a job again later when the Adaption credits are used up, and sends nothing", async () => {
     const request = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", request);
     try {
-      const kie = createModelResolver({ KIE_API_KEY: "test-only", AI_OPS_MODEL: "kie:gpt-5-6-luna" }, {}, { reserve: async () => null, settle: async () => {} });
+      const adaption = createModelResolver({ ADAPTION_API_KEY: "test-only", AI_OPS_MODEL: "adaption:glm-5.3-flash" }, {}, { reserve: async () => null, settle: async () => {} });
       await store.enqueueJob(stockJob());
-      expect(await runner(kie).runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "PROVIDER_UNAVAILABLE" });
+      expect(await runner(adaption).runOnce()).toMatchObject({ state: "RETRY_DELAYED", reason: "PROVIDER_UNAVAILABLE" });
       expect(request).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

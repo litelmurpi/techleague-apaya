@@ -104,34 +104,34 @@ function expectSchema(data: unknown, path: keyof typeof openapi.paths) {
 }
 
 describe("POST /api/chat on the session and data of the server", () => {
-  it("routes Kie mock calls through HQ, Finance and Ops and stores one draft on replay", async () => {
+  it("routes Adaption mock calls through HQ, Finance and Ops and stores one draft on replay", async () => {
     const owner = await demo();
     const input = { offerId: await offerId(owner, "Paket Wisuda"), targetQty: 50, priceIdr: 22_000 };
     const { resolve } = createServerModels({
-      KIE_API_KEY: "test-only",
-      AI_HQ_MODEL: "kie:gpt-6-2-sol", AI_FINANCE_MODEL: "kie:deepseek-v4-1-flash", AI_OPS_MODEL: "kie:gpt-5-6-luna",
+      ADAPTION_API_KEY: "test-only",
+      AI_HQ_MODEL: "adaption:glm-5.2", AI_FINANCE_MODEL: "adaption:deepseek-v4.1-flash-1017", AI_OPS_MODEL: "adaption:glm-5.3-flash",
     }, async () => db);
     const reply = (name: string, model: string) => Response.json({
-      id: "response-1", model, created_at: 1, status: "completed",
-      output: [{ type: "function_call", id: "fc-1", name, call_id: "call-1", arguments: JSON.stringify(input) }],
-      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+      id: "c1", object: "chat.completion", created: 1, model,
+      choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "call-1", type: "function", function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: "tool_calls" }],
+      usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
     });
     const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(reply("delegate_finance", "gpt-6-2-sol"))
-      .mockResolvedValueOnce(reply("evaluate_margin", "deepseek-v4-1-flash"))
-      .mockResolvedValueOnce(reply("check_stock", "gpt-5-6-luna"))
+      .mockResolvedValueOnce(reply("delegate_finance", "glm-5.2"))
+      .mockResolvedValueOnce(reply("evaluate_margin", "deepseek-v4.1-flash-1017"))
+      .mockResolvedValueOnce(reply("check_stock", "glm-5.3-flash"))
       .mockRejectedValue(new Error("Unexpected request"));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const body = { clientMessageId: "kie-promo", message: "Promo 50 Paket Wisuda harga Rp22.000" };
+      const body = { clientMessageId: "adaption-promo", message: "Promo 50 Paket Wisuda harga Rp22.000" };
       const result = await send(resolve, owner, body);
       expect(result.status).toBe("COMPLETED");
       expect((await send(resolve, owner, body)).events).toEqual(result.events);
       expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model))
-        .toEqual(["gpt-6-2-sol", "deepseek-v4-1-flash", "gpt-5-6-luna"]);
+        .toEqual(["glm-5.2", "deepseek-v4.1-flash-1017", "glm-5.3-flash"]);
       expect(await listDrafts(db, owner.actor)).toHaveLength(1);
       const calls = await db.select().from(aiCreditReservations);
-      expect(calls.map((c) => c.settledMicro)).toEqual([4_500, 715, 850]); // 10 tokens in and 5 out, once for each agent
+      expect(calls.map((c) => c.settledMicro)).toEqual([3_600, 900, 400]); // 1000 tokens in and 500 out, once for each agent
       expect(calls.reduce((sum, c) => sum + c.micro, 0)).toBeLessThan(TURN_CREDITS * MICRO);
     } finally {
       vi.unstubAllGlobals();

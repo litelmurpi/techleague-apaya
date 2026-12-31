@@ -1,5 +1,4 @@
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { budgetedFetch, type KieCredits } from "./kie-budget";
+import { budgetedFetch, type AdaptionCredits } from "./adaption-budget";
 import { env as processEnv } from "node:process";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -22,13 +21,16 @@ export type ResolvedAgentModel = {
   model: Model;
 };
 
+/** The models that reason. "low" and "high" are the levels DeepSeek and Qwen4 share; other models may refuse the field. */
+const REASONING = /^(glm|deepseek|qwen4)-/;
+
 const roles: AgentRole[] = ["HQ", "FINANCE", "OPS", "CREATIVE", "STAFF"];
 
 export function createModelResolver(
   env: Environment = processEnv,
   additionalProviders: Record<string, ProviderAdapter> = {},
-  /** The budget of the paid Kie models. They refuse to run without it. */
-  kieCredits?: KieCredits,
+  /** The budget of the paid Adaption models. They refuse to run without it. */
+  adaptionCredits?: AdaptionCredits,
 ) {
   const providers: Record<string, ProviderAdapter> = {
     google: {
@@ -39,53 +41,28 @@ export function createModelResolver(
         return createGoogleGenerativeAI({ apiKey }).languageModel(modelId);
       },
     },
-    kie: {
-      quotaDomain: "kie:default",
+    adaption: {
+      quotaDomain: "adaption:default",
       model(modelId, role) {
-        const apiKey = env.KIE_API_KEY?.trim();
-        if (!apiKey) throw new Error("Kie model credential is missing.");
-        const send = budgetedFetch(modelId, kieCredits);
-        const effort = role === "HQ" ? env.KIE_HQ_EFFORT ?? "medium" : "low";
-        if (effort !== "medium" && effort !== "high" && effort !== "low") throw new Error("Invalid Kie reasoning effort.");
-        if (modelId === "claude-haiku-5-5") {
-          return createAnthropic({
-            authToken: apiKey,
-            baseURL: "https://api.kie.ai/claude/v1",
-            fetch: (url, init) => {
-              const { system, messages, tools, model, stream } = JSON.parse(String(init?.body));
-              // Kie Messages accepts user and assistant roles, so keep the trusted instructions first.
-              const prompt = system?.map((block: { text: string }) => block.text).join("\n");
-              return send(url, {
-                ...init,
-                body: JSON.stringify({
-                  model, messages: prompt ? [{ role: "user", content: prompt }, ...messages] : messages,
-                  tools, stream: stream ?? false, thinkingFlag: false, max_tokens: 1024,
-                }),
-              });
-            },
-          }).messages(modelId);
-        }
-        const path = modelId === "deepseek-v4-1-flash" ? "openai" : "codex";
+        const apiKey = env.ADAPTION_API_KEY?.trim();
+        if (!apiKey) throw new Error("Adaption model credential is missing.");
+        const send = budgetedFetch(modelId, adaptionCredits);
+        const effort = role === "HQ" ? env.ADAPTION_HQ_EFFORT?.trim() || "low" : "low";
+        if (effort !== "low" && effort !== "high") throw new Error("Invalid Adaption reasoning effort.");
+        // Every agent takes one step, so no earlier reasoning has to be sent back to GLM or DeepSeek.
         return createOpenAI({
           apiKey,
-          baseURL: `https://api.kie.ai/${path}/v1`,
-          fetch: (url, init) => {
-            // Kie accepts a subset of Responses fields. Keep instructions in the input and use native function calls.
-            const { input, tools, model, stream } = JSON.parse(String(init?.body));
-            return send(url, {
+          baseURL: "https://api.prod.adaptionlabs.ai/api/v1",
+          fetch: (url, init) =>
+            send(url, {
               ...init,
-
               body: JSON.stringify({
-                model, input, stream: stream ?? false, reasoning: { effort },
-                ...(tools?.length ? {
-                  tool_choice: "auto",
-                  tools: tools.map(({ name, description, parameters }: { name: string; description: string; parameters: unknown }) =>
-                    ({ type: "function", name, description, parameters })),
-                } : {}),
+                ...JSON.parse(String(init?.body)),
+                max_completion_tokens: 8192, // reasoning included; the budget counts on this limit
+                ...(REASONING.test(modelId) ? { reasoning_effort: effort } : {}),
               }),
-            });
-          },
-        }).responses(modelId);
+            }),
+        }).chat(modelId);
       },
     },
     ...additionalProviders,
