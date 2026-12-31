@@ -315,7 +315,7 @@ describe("HTTP layer", () => {
 
     const draft = (await json(await create(50, "draft"))).data;
     const id = draft.draftIds[0];
-    expect((await h.draftReject(req(`/api/drafts/${id}/reject`, { method: "POST", cookie, body: { reason: "Tunda dulu", version: 1 } }), { id })).status).toBe(200);
+    expect((await h.draftReject(req(`/api/drafts/${id}/reject`, { method: "POST", cookie, body: { reason: "Tunda dulu", version: draft.version } }), { id })).status).toBe(200);
     expect((await json(await create(50, "draft"))).data).toMatchObject({ planId: draft.planId, draftIds: draft.draftIds, replayed: true });
     expect(await stored()).toBe(2);
     expect((await h.planCreate(req("/api/plans", { method: "POST", cookie, body: { offerId, targetQty: 5, priceIdr: 22_000 } }))).status).toBe(400);

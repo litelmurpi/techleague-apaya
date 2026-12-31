@@ -187,7 +187,7 @@ describe("sell (AT-17)", () => {
 
     // The till offers exactly the plans it may charge, and shows STAFF no cost.
     const promos = (await listPromos(db, s.staff)).items;
-    expect(promos).toEqual([{ planId: ready.planId, version: 1, offerId: cart[0].offerId, offerName: "Paket Wisuda", priceIdr: 20_000, targetQty: 5, maxQty: expect.any(Number) }]);
+    expect(promos).toEqual([{ planId: ready.planId, version: ready.version, offerId: cart[0].offerId, offerName: "Paket Wisuda", priceIdr: 20_000, targetQty: 5, maxQty: expect.any(Number) }]);
     expect(receipt.promoRef).toBe(ready.planId);
     expect((await listPromos(db, (await scenario()).staff)).items).toEqual([]);
   });
@@ -293,7 +293,7 @@ describe("receipts and adjustments (AT-18)", () => {
     const order = async (targetQty: number, key: string, at: Date) => {
       const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty, priceIdr: 22_000 }, at);
       if (plan.status !== "CREATED") throw new Error(plan.status);
-      return (await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: key, version: 1 }, at)).po;
+      return (await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: key, version: plan.version }, at)).po;
     };
     const receive = (poRef: string | undefined, key: string, qty: number) =>
       receiveStock(db, s.staff, { items: [{ itemId: s.itemId("Susu Oat"), qty, unit: "ml" }], reason: "Terima", poRef, idempotencyKey: key }, NOW);
