@@ -18,6 +18,13 @@ describe("pertanyaan data dari Pemilik", () => {
     expect(tanya("omzet bulan lalu")).toContain("(1 Nov sampai 30 Nov)");
     expect(tanya("Menu apa yang paling laris?")).toMatch(/Paling laris:\n- Kopi Susu Senja/);
   });
+  it("memakai periode dan menu yang ditanya, atau bilang belum bisa", () => {
+    expect(tanya("omzet minggu lalu")).toContain("Minggu lalu (21 Des sampai 27 Des)");
+    expect(tanya("omzet 90 hari terakhir")).toContain("90 hari terakhir (30 Sep sampai 28 Des)");
+    for (const t of ["omzet 2 minggu terakhir", "omzet tahun 2025", "omzet hari senin"]) expect(tanya(t), t).toMatch(/^Periode itu belum bisa dihitung/);
+    const m = ringkas(ws, "2026-12-21/2026-12-27", now).menu.find((x) => x.nama === "Es Kopi Oat"), t = tanya("penjualan es kopi oat minggu lalu");
+    expect(t).toContain(m ? `Es Kopi Oat terjual ${m.cup} porsi, omzet ${formatRupiah(m.omzet)}` : "Es Kopi Oat belum terjual"); expect(t).not.toContain("seluruh kedai");
+  });
   it("menjawab stok dan supplier dalam satu pertanyaan, dan menyebut yang belum ada", () => {
     const t = tanya("Stok susu oat berapa dan suppliernya siapa?");
     expect(t).toMatch(/Susu Oat sisa 5 L/); expect(t).toMatch(/FreshDairy Rp24\.000/); expect(t).toMatch(/KopiSupply/);

@@ -1,34 +1,31 @@
 // Pertanyaan data dari Pemilik: penjualan, stok, supplier, dan untung beberapa menu. Hanya membaca; rencana promo tetap ke mesin HQ.
 // Bentuk jawabannya mengikuti catatan review PR 33: semua yang ditanya dijawab, yang tidak ada disebut, menu diberi nama, dan tanggal ditulis biasa.
 // Saat tersambung, jawabannya datang dari agen lewat POST /api/chat.
+import { UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { calculateOfferHpp, evaluateMargin, formatRupiah } from "./mesin/umkm-engine";
 import { parsePrompt, type AgentKey, type Workspace } from "./mesin/workspace-model";
 import { cocokBahan, jawabStaf, keAlur, type Jawab } from "./asisten-staf";
-import { kapital, untungTeks } from "./bahasa";
+import { untungTeks } from "./bahasa";
 import { pantauan } from "./operasional";
-import { HARI, ringkas, tgl, type Periode } from "./penjualan";
+import { ringkas, tgl } from "./penjualan";
 
 const F_TGL = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
 const tanggal = (t: string) => F_TGL.format(Date.parse(t));
 
-function periode(t: string, now: number): { p: Periode; nama: string } {
-  const ini = tgl(now), awalBulan = `${ini.slice(0, 7)}-01`;
-  if (/\bhari ini\b/.test(t)) return { p: "hari", nama: "hari ini" };
-  if (/\bkemarin\b/.test(t)) return { p: "kemarin", nama: "kemarin" };
-  if (/\bbulan (?:lalu|kemarin)\b/.test(t)) { const akhir = tgl(Date.parse(`${awalBulan}T00:00:00Z`) - HARI); return { p: `${akhir.slice(0, 7)}-01/${akhir}`, nama: "bulan lalu" }; }
-  if (/\bbulan\b/.test(t)) return { p: `${awalBulan}/${ini}`, nama: "bulan ini" };
-  if (/\b30 hari\b/.test(t)) return { p: "30", nama: "30 hari terakhir" };
-  return { p: "7", nama: "7 hari terakhir" };
-}
-
 function jualan(ws: Workspace, t: string, now: number): Jawab {
-  const { p, nama } = periode(t, now), u = ringkas(ws, p, now), rentang = u.dari === u.sampai ? tanggal(u.dari) : `${tanggal(u.dari)} sampai ${tanggal(u.sampai)}`;
+  const { period, menu } = readDataQuestion(t, tgl(now), ws.offers, []);
+  if (!period) return { teks: UNKNOWN_PERIOD, pikir: ["Periode yang disebut belum bisa kuhitung, jadi tidak kuganti dengan periode lain."], langkah: [] };
+  const nama = period.label, u = ringkas(ws, `${period.from}/${period.to}`, now), rentang = u.dari === u.sampai ? tanggal(u.dari) : `${tanggal(u.dari)} sampai ${tanggal(u.sampai)}`;
   const langkah = [{ id: "get_outlet_context", judul: "Baca penjualan", ringkas: rentang, baris: u.transaksi ? [`Omzet ${formatRupiah(u.omzet)}`, `Modal bahan ${formatRupiah(u.modal)}`, `Laba kotor ${formatRupiah(u.laba)}`] : ["Belum ada transaksi"] }];
-  if (!u.transaksi) return { teks: `Belum ada penjualan ${nama} (${rentang}).`, pikir: [`Kubaca transaksi **${rentang}**. Tidak ada yang tercatat.`], langkah };
+  if (!u.transaksi) return { teks: `${nama} (${rentang}) belum ada penjualan yang tercatat.`, pikir: [`Kubaca transaksi **${rentang}**. Tidak ada yang tercatat.`], langkah };
+  if (menu.length) {
+    const baris = menu.map((o) => { const m = u.menu.find((x) => x.nama === o.name); return m ? `${o.name} terjual ${m.cup} porsi, omzet ${formatRupiah(m.omzet)} dan laba kotor ${formatRupiah(m.laba)}` : `${o.name} belum terjual`; });
+    return { teks: baris.length === 1 ? `${nama} (${rentang}) ${baris[0]}.` : `${nama} (${rentang}):\n${baris.map((b) => `- ${b}`).join("\n")}`, pikir: [`Kujumlahkan penjualan **${menu.map((o) => o.name).join(", ")}** untuk **${rentang}**.`], langkah: [{ ...langkah[0], baris }] };
+  }
   const laris = [...u.menu].sort((a, b) => b.cup - a.cup).slice(0, 3);
   const naik = u.naikOmzet === null || Math.abs(u.naikOmzet) < 0.005 ? "" : ` Omzetnya ${u.naikOmzet > 0 ? "naik" : "turun"} ${Math.round(Math.abs(u.naikOmzet) * 100)}% dari periode sebelumnya.`;
   return {
-    teks: `${kapital(nama)} (${rentang}) omzet ${formatRupiah(u.omzet)} dan laba kotor ${formatRupiah(u.laba)}, dari ${u.porsi.toLocaleString("id-ID")} porsi dan ${u.transaksi.toLocaleString("id-ID")} transaksi.${naik}${/\b(?:menu|laris|laku|favorit)\b/.test(t) ? `\n\nPaling laris:\n${laris.map((m) => `- ${m.nama}, ${m.cup} porsi`).join("\n")}` : ""}`,
+    teks: `${nama} (${rentang}) seluruh kedai: omzet ${formatRupiah(u.omzet)} dan laba kotor ${formatRupiah(u.laba)}, dari ${u.porsi.toLocaleString("id-ID")} porsi dan ${u.transaksi.toLocaleString("id-ID")} transaksi.${naik}${/\b(?:menu|laris|laku|favorit)\b/.test(t) ? `\n\nPaling laris:\n${laris.map((m) => `- ${m.nama}, ${m.cup} porsi`).join("\n")}` : ""}`,
     pikir: [`Kujumlahkan transaksi **${rentang}** yang tidak dibatalkan.`, `Omzet **${formatRupiah(u.omzet)}** dikurangi modal bahan **${formatRupiah(u.modal)}**, sisa laba kotor **${formatRupiah(u.laba)}**.`],
     langkah,
   };
@@ -60,9 +57,11 @@ export function jawabPemilik(ws: Workspace, teks: string, now: number): Jawab | 
   const disebut = aktif.filter((o) => t.includes(o.name.toLowerCase()));
   const soalUntung = /\b(?:untung|margin|modal|hpp)(?:nya)?\b/.test(t);
   if (soalUntung && disebut.length > 1) return untungMenu(ws, disebut);
-  const berkala = /\b(?:hari ini|kemarin|minggu|pekan|bulan|\d+ hari)\b/.test(t);
+  const berkala = /\b(?:hari ini|kemarin|minggu|pekan|bulan|tahun|\d+ hari)\b/.test(t);
   const bagian: Jawab[] = [];
-  if (!disebut.length && (/\b(?:omzet|omset|laba|penjualan|pendapatan|transaksi|laris|laku|favorit|terjual)(?:nya)?\b/.test(t) || (soalUntung && berkala))) bagian.push(jualan(ws, t, now));
+  const soalJual = /\b(?:omzet|omset|laba|penjualan|pendapatan|transaksi|laris|laku|favorit|terjual)(?:nya)?\b/.test(t);
+  // "Laba Es Kopi Oat" tanpa periode menanyakan untung per porsi, jadi tetap dihitung dari resepnya.
+  if (disebut.length ? soalJual && (berkala || !/\blaba/.test(t)) : soalJual || (soalUntung && berkala)) bagian.push(jualan(ws, t, now));
   const soalSupplier = /\b(?:supplier|pemasok)(?:nya)?\b/.test(t), sisa = t.replace(/\b(?:supplier|pemasok)(?:nya)?\b|\b(?:omzet|omset|laba|untung|modal|margin|hpp)(?:nya)?\b/g, " ");
   if (/\b(?:stok|stock|bahan|menipis|habis|kurang)(?:nya)?\b/.test(sisa)) bagian.push(jawabStaf(ws, sisa, now));
   if (soalSupplier) bagian.push(supplierBahan(ws, t, now));

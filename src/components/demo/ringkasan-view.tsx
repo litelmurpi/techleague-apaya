@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, MessageSquare, PackagePlus, Search, ShoppingBasket, Truck, Wallet } from "lucide-react";
+import { DEFAULT_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatRupiah } from "./mesin/umkm-engine";
 import type { PoDraft, Workspace } from "./mesin/workspace-model";
 import { pintu, useKirim } from "./pintu";
@@ -188,8 +189,11 @@ export function TanyaHQ({ ws, onPanel, onGo }: { ws: Workspace; onPanel: (p: Pan
       ? { teks: `${antre.length} belanja menunggu: ${antre.map(bahan).join(" dan ")}.`, aksi: { label: "Tinjau", jalan: () => onPanel({ type: "po", id: antre[0].id }) } }
       : { teks: "Tidak ada belanja yang menunggu keputusanmu." };
     if (/stok|bahan|kurang/.test(t)) return { teks: antre.length ? `Yang kurang untuk promo: ${antre.map(bahan).join(" dan ")}.` : "Tidak ada kekurangan bahan yang menunggu keputusan.", aksi: antre.length ? { label: "Lihat belanja", jalan: () => onGo("approvals") } : undefined };
+    const soal = readDataQuestion(teks, "2000-01-01", ws.offers, []), rinci = soal.period?.label !== DEFAULT_PERIOD || soal.menu.length > 0;
+    const j = rinci && /omzet|laba|penjualan|laku|laris/.test(t) ? jawabPemilik(ws, teks, now) : null;
+    if (j) return { teks: j.teks, aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
+    if (rinci && /menu|laku|untung|laba|omzet|uang/.test(t)) return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
     if (/menu|laku|untung/.test(t)) return { teks: u.menu[0] ? `${u.menu[0].nama} memberi laba terbesar 7 hari terakhir, ${formatRupiah(u.menu[0].laba)}.` : "Belum ada penjualan 7 hari terakhir.", aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
-    if (/omzet|laba|penjualan/.test(t) && /kemarin|hari ini|bulan/.test(t)) return { teks: jawabPemilik(ws, teks, now)?.teks ?? "", aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
     if (/laba|omzet|uang/.test(t)) return { teks: `7 hari terakhir omzet ${formatRupiah(u.omzet)} dan laba kotor ${formatRupiah(u.laba)}${u.naikLaba === null ? "" : `, ${u.naikLaba >= 0 ? "naik" : "turun"} ${persen(u.naikLaba)} dari 7 hari sebelumnya`}.`, aksi: { label: "Rincian laba", jalan: () => onPanel({ type: "uang" }) } };
     return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
   }

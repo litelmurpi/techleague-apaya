@@ -1,11 +1,12 @@
 import { beforeAll, expect, it } from "vitest";
 import { createPgliteDb } from "@/db/pglite";
 import type { Database } from "@/db/types";
+import { UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { getSalesAnalytics } from "./analytics";
 import { listDrafts, listPlans } from "./approvals";
 import { answerDataQuestion, dataTopics } from "./data-answers";
-import { createDemoSession, switchDemoRole } from "./demo";
+import { createDemoSession, switchDemoPreset, switchDemoRole } from "./demo";
 import { runHqChat } from "./hq-chat";
 
 let db: Database;
@@ -35,4 +36,46 @@ it("answers with the figures of the dashboard and stores no plan", async () => {
 it("gives staff no figures", async () => {
   const { actor } = await createDemoSession(db, "kedai-kopi-senja", NOW), staff = (await switchDemoRole(db, actor, "STAFF")).actor;
   expect(await answerDataQuestion(db, staff, "Bagaimana laba kemarin?", NOW)).toBeNull();
+});
+
+it("reads the period of the question and never swaps it for another one", () => {
+  const period = (text: string) => { const p = readDataQuestion(text, "2026-12-24", [{ name: "Kopi Pagi" }], []).period; return p && [p.from, p.to]; };
+  const cases: [string, [string, string] | null][] = [
+    ["omzet", ["2026-12-18", "2026-12-24"]], ["selamat pagi, omzet hari ini?", ["2026-12-24", "2026-12-24"]], ["laba kemarin", ["2026-12-23", "2026-12-23"]],
+    ["omzet minggu ini", ["2026-12-21", "2026-12-24"]], ["omzet minggu lalu", ["2026-12-14", "2026-12-20"]], ["omzet minggu kemarin", ["2026-12-14", "2026-12-20"]],
+    ["laba bulan ini", ["2026-12-01", "2026-12-24"]], ["laba bulan lalu", ["2026-11-01", "2026-11-30"]], ["omzet tahun ini", ["2026-01-01", "2026-12-24"]], ["laba tahun lalu", ["2025-01-01", "2025-12-31"]],
+    ["omzet 90 hari terakhir", ["2026-09-26", "2026-12-24"]], ["penjualan kopi pagi kemarin", ["2026-12-23", "2026-12-23"]],
+    ["omzet 2 minggu terakhir", null], ["omzet tahun 2025", null], ["omzet 5 mei", null], ["omzet november", null], ["omzet hari senin", null], ["omzet hari minggu", null],
+    ["omzet hari ini dan kemarin", null], ["omzet 3 hari lalu", null], ["omzet 400 hari terakhir", null], ["omzet 0 hari terakhir", null], ["omzet kuartal ini", null], ["omzet tadi malam", null],
+  ];
+  for (const [text, expected] of cases) expect([text, period(text)]).toEqual([text, expected]);
+});
+
+it("answers the period, the menu and the ingredient that were asked", async () => {
+  const { actor } = await createDemoSession(db, "kedai-kopi-senja", NOW), ask = async (text: string) => (await answerDataQuestion(db, actor, text, NOW))!;
+  const week = await getSalesAnalytics(db, actor, { from: "2026-12-14", to: "2026-12-20" }, NOW);
+  expect(await ask("omzet minggu lalu")).toContain(`Minggu lalu (14 Des sampai 20 Des) seluruh kedai: omzet ${formatRupiah(week.actual.revenueIdr)}`);
+
+  const quarter = await getSalesAnalytics(db, actor, { from: "2026-09-26", to: "2026-12-24" }, NOW), long = await ask("omzet 90 hari terakhir");
+  expect(long).toContain(`90 hari terakhir (26 Sep sampai 24 Des) seluruh kedai: omzet ${formatRupiah(quarter.actual.revenueIdr)}`);
+  expect(quarter.actual.observedDays).toBeLessThan(90);
+  expect(long).toContain(`Catatan penjualan baru ada untuk ${quarter.actual.observedDays} dari 90 hari itu.`);
+  expect(await ask("laba tahun lalu")).toBe("Tahun lalu (1 Jan sampai 31 Des) belum ada penjualan yang tercatat.");
+  for (const text of ["omzet 2 minggu terakhir", "omzet tahun 2025", "penjualan hari senin"]) expect(await ask(text)).toBe(UNKNOWN_PERIOD);
+
+  const now = await getSalesAnalytics(db, actor, { from: "2026-12-21", to: "2026-12-24" }, NOW), oat = now.products.find((p) => p.name === "Es Kopi Oat");
+  const product = await ask("penjualan es kopi oat minggu ini");
+  expect(product).toContain(oat ? `Es Kopi Oat terjual ${oat.units} porsi, omzet ${formatRupiah(oat.revenueIdr)}` : "Es Kopi Oat belum terjual");
+  expect(product).not.toContain("seluruh kedai");
+
+  const beans = await ask("stok biji kopi sisa berapa");
+  expect(beans).toMatch(/^Biji Kopi[^\n]* sisa /);
+  expect(beans).not.toMatch(/Sirup|Susu/);
+  expect((await ask("stok susu berapa")).split("\n").slice(1).every((line) => line.includes("Susu"))).toBe(true);
+  expect(await ask("stok keju sisa berapa")).toMatch(/^Stok bahan:\n(- .+\n?){3,}$/);
+});
+
+it("tells an owner with an account to leave it before opening a demo", async () => {
+  const { actor } = await createDemoSession(db, "kedai-kopi-senja", NOW);
+  await expect(switchDemoPreset(db, { ...actor, isDemo: false }, "kedai-kopi-senja", NOW)).rejects.toThrow("Keluar dulu dari dashboard");
 });

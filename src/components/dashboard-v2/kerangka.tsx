@@ -4,9 +4,10 @@
 /* eslint-disable react-hooks/refs -- daftar tombol memuat fungsi klik yang membaca ref; ref-nya sendiri tidak dibaca saat render */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
-import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
+import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, LogIn, LogOut, MessageSquare, Moon, MoreHorizontal, Package, Play, RefreshCw, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Tag, X, type LucideIcon } from "lucide-react";
 
 import { useTheme, useThemeScope } from "@/components/dashboard/theme-toggle";
 
@@ -478,10 +479,10 @@ export function Kerangka() {
   if (k.tahap === "GALAT") return <Layar><h1 className="text-[22px] font-semibold">Data usaha belum terbaca</h1><p role="alert" className="text-[var(--d-mute)]">{k.pesan}</p><button type="button" className={TOMBOL} onClick={() => void pintu.muatUlang()}><RefreshCw size={17} aria-hidden="true" />Coba lagi</button></Layar>;
   return (
     <Layar>
-      <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Coba kedai contoh</h1>
-      <p className="text-[var(--d-mute)]">Kamu mendapat satu kedai sendiri dengan data contoh. Isinya boleh diubah dan akan terhapus otomatis.</p>
+      <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Masuk dulu untuk melanjutkan</h1>
       {galat ? <p role="alert" className="font-semibold text-[var(--d-danger)]">{galat}</p> : null}
-      <button type="button" className={TOMBOL} disabled={sibuk} onClick={() => void kirim(() => pintu.mulaiDemo())}><Play size={17} aria-hidden="true" />{sibuk ? "Menyiapkan" : "Mulai demo"}</button>
+      <Link href="/login" className={TOMBOL}><LogIn size={17} aria-hidden="true" />Masuk</Link>
+      <button type="button" className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-semibold text-[var(--d-mute)] hover:text-[var(--d-ink)] disabled:opacity-50" disabled={sibuk} onClick={() => void kirim(() => pintu.mulaiDemo())}><Play size={16} aria-hidden="true" />{sibuk ? "Menyiapkan" : "Coba demo"}</button>
     </Layar>
   );
 }

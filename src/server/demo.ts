@@ -88,7 +88,7 @@ async function demoUsersOf(ex: Executor, workspaceId: string): Promise<DemoUsers
  * the same two users; after that it is found again, so the business they leave keeps its plans, sales and orders.
  */
 export async function switchDemoPreset(db: Database, actor: ActorScope, presetKey: PresetKey | typeof OWN_BUSINESS, now = new Date()): Promise<IssuedSession & { created: boolean }> {
-  if (!actor.isDemo) throw forbidden("Ganti usaha contoh hanya tersedia di sesi demo.");
+  if (!actor.isDemo) throw forbidden("Kamu masih masuk dengan akun usahamu. Keluar dulu dari dashboard untuk mencoba demo.");
   const { demo, created } = await db.transaction(async (tx) => {
     const people = await lockVisitor(tx, actor);
     const found = await findDemo(tx, people.ownerId, presetKey, now);

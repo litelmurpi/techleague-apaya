@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, CircleAlert, CircleCheck, ClipboardCheck, CornerDownLeft, Download, ListTree, MessageSquare, PackagePlus, RefreshCw, Search, Truck, Wallet } from "lucide-react";
+import { DEFAULT_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatRupiah } from "@/lib/umkm-engine";
 import type { PoDraft, Ringkas, Workspace } from "./kedai";
 import { pintu, useAngka, useKirim } from "./pintu";
@@ -175,9 +176,12 @@ function jawab(ws: Workspace, teks: string, u: Ringkas | null, galat: string, { 
   if (/putus|setuju|po\b|belanja/.test(t)) return antre.length
     ? { teks: `${antre.length} belanja menunggu: ${antre.map(bahan).join(" dan ")}.`, aksi: { label: "Tinjau", jalan: () => onPanel({ type: "po", id: antre[0].id }) } }
     : { teks: "Tidak ada belanja yang menunggu keputusanmu." };
-  if (!/stok|bahan|kurang|menu|laku|untung|laba|omzet|uang/.test(t)) return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
+  // Kotak ini hanya punya angka seluruh kedai 7 hari terakhir. Periode, menu, atau bahan tertentu dijawab Chat HQ.
+  const soal = readDataQuestion(teks, "2000-01-01", ws.offers, ws.items), soalStok = /stok|bahan|kurang/.test(t);
+  const khusus = soalStok ? soal.items.length > 0 : soal.period?.label !== DEFAULT_PERIOD || soal.menu.length > 0;
+  if (khusus || !/stok|bahan|kurang|menu|laku|untung|laba|omzet|uang/.test(t)) return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
   if (!u) return { teks: galat || "Membaca angka penjualan." };
-  if (/stok|bahan|kurang/.test(t)) {
+  if (soalStok) {
     const tipis = u.stok.filter((s) => s.status === "HABIS" || s.status === "MENIPIS").map((s) => s.nama);
     return { teks: tipis.length ? `Yang habis atau menipis: ${tipis.slice(0, 5).join(", ")}${tipis.length > 5 ? `, dan ${tipis.length - 5} lagi` : ""}.` : "Tidak ada bahan yang menipis.", aksi: { label: "Lihat stok", jalan: () => onGo("stok") } };
   }
