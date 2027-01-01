@@ -15,6 +15,8 @@ import { listOpenOrders, round4 } from "./stock";
 const HORIZONS: Record<ForecastHorizonKey, ForecastHorizon> = { "1d": 1, "3d": 3, "7d": 7 };
 /** The engine needs this many recorded days before it says anything. */
 const MIN_DAYS = 7;
+/** Without a sale on any of the last closed days, older ones say nothing about today: closed, or the till is not used. */
+const RECENT_DAYS = 7;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const add = (map: Map<string, number>, key: string, qty: number) => map.set(key, (map.get(key) ?? 0) + qty);
@@ -55,7 +57,8 @@ export async function getForecast(db: Database, actor: ActorScope, input: { hori
         coverage: recorded.length ? recorded.length / (daysBetween(recorded[0], cutoff) + 1) : 0,
         nextCursor: null,
       };
-      if (recorded.length < MIN_DAYS) return { ...base, status: "UNAVAILABLE" as const, totals: { units: 0, revenueIdr: 0 }, daily: [], items: [], ingredients: [] };
+      const unavailableReason = recorded.length < MIN_DAYS ? ("TOO_FEW_DAYS" as const) : recorded.at(-1)! < addDays(today, -RECENT_DAYS) ? ("NO_RECENT_SALES" as const) : null;
+      if (unavailableReason) return { ...base, status: "UNAVAILABLE" as const, unavailableReason, totals: { units: 0, revenueIdr: 0 }, daily: [], items: [], ingredients: [] };
 
       const data = await loadOutletData(tx, outletId);
       const prices = new Map((await tx.select({ id: catalogOffers.id, priceIdr: catalogOffers.priceIdr }).from(catalogOffers).where(eq(catalogOffers.outletId, outletId))).map((o) => [o.id, o.priceIdr ?? 0]));
@@ -105,6 +108,7 @@ export async function getForecast(db: Database, actor: ActorScope, input: { hori
       return {
         ...base,
         status: "BASELINE" as const,
+        unavailableReason: null,
         // Added up before rounding, so the parts may differ from the total by one.
         totals: { units: Math.round(sum(menus.flatMap((m) => m.values))), revenueIdr: Math.round(sum(menus.map((m) => sum(m.values) * prices.get(m.offer.id)!))) },
         daily: Array.from({ length: days }, (_, i) => ({ date: addDays(today, i), units: Math.round(sum(menus.map((m) => m.values[i]))) })),

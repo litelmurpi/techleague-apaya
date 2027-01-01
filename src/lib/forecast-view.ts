@@ -3,7 +3,7 @@ import type { BaseUnit } from "./umkm-engine";
 // What GET /api/forecasts returns (API-CONTRACT §2.26). Expected sales, never recorded ones.
 
 export type ForecastHorizonKey = "1d" | "3d" | "7d";
-/** BASELINE = calculated from the outlet's own recent days. UNAVAILABLE = fewer than `minDays` recorded days. */
+/** BASELINE = calculated from the outlet's own recent days. UNAVAILABLE = see `unavailableReason`; the lists are empty. */
 export type ForecastStatus = "BASELINE" | "UNAVAILABLE";
 export type MenuForecast = {
   id: string;
@@ -36,6 +36,8 @@ export type Forecast = {
   sourceKind: "forecast";
   inputSourceKind: "actual" | "synthetic" | null;
   status: ForecastStatus;
+  /** TOO_FEW_DAYS = fewer than `minDays` recorded days. NO_RECENT_SALES = enough days, but none of the last seven closed ones. */
+  unavailableReason: "TOO_FEW_DAYS" | "NO_RECENT_SALES" | null;
   horizon: ForecastHorizonKey;
   /** Last closed day that was used; the forecast starts the day after. */
   cutoff: string;

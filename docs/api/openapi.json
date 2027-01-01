@@ -5225,7 +5225,7 @@
         "tags": [
           "Reports & forecast"
         ],
-        "description": "Expected sales per menu item from today on, and the ingredients that run short because of them. Read only: a forecast is never a sale, a stock movement or a purchase. Learned from the closed days with a recorded sale, at most 56 days back; fewer than seven gives status UNAVAILABLE with empty lists.",
+        "description": "Expected sales per menu item from today on, and the ingredients that run short because of them. Read only: a forecast is never a sale, a stock movement or a purchase. Learned from the closed days with a recorded sale, at most 56 days back; fewer than seven, or none in the last seven closed days, gives status UNAVAILABLE with empty lists.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"
@@ -7346,6 +7346,21 @@
             ],
             "description": "BASELINE: calculated from the outlet's own recent days."
           },
+          "unavailableReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "TOO_FEW_DAYS",
+                  "NO_RECENT_SALES"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "TOO_FEW_DAYS: fewer than minDays recorded days. NO_RECENT_SALES: no sale in the last seven closed days. Null when status is BASELINE."
+          },
           "horizon": {
             "type": "string",
             "enum": [
@@ -7587,6 +7602,7 @@
           "period",
           "observedDays",
           "minDays",
+          "unavailableReason",
           "coverage",
           "totals",
           "daily",

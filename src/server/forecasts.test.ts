@@ -81,7 +81,18 @@ describe("sales forecast", () => {
     await forget(s.owner.outletId, "2026-11-01", "2026-12-17"); // 17 to 23 December stay
     expect(await s.forecast()).toMatchObject({ status: "BASELINE", observedDays: 7, coverage: 1 });
     await forget(s.owner.outletId, "2026-12-20", "2026-12-21");
-    expect(await s.forecast()).toMatchObject({ status: "UNAVAILABLE", observedDays: 6, coverage: 6 / 7, items: [], daily: [], ingredients: [], totals: { units: 0 } });
+    expect(await s.forecast()).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "TOO_FEW_DAYS", observedDays: 6, coverage: 6 / 7, items: [], daily: [], ingredients: [], totals: { units: 0 } });
+  });
+
+  it("says nothing when the last seven closed days have no sale, also when the till opens again today", async () => {
+    const s = await scenario();
+    await forget(s.owner.outletId, "2026-12-18", "2026-12-24"); // 17 December is the seventh day back
+    expect(await s.forecast()).toMatchObject({ status: "BASELINE", unavailableReason: null, observedDays: 29 });
+    await forget(s.owner.outletId, "2026-12-17", "2026-12-18");
+    const stale = { status: "UNAVAILABLE", unavailableReason: "NO_RECENT_SALES", observedDays: 28, totals: { units: 0, revenueIdr: 0 }, daily: [], items: [], ingredients: [] };
+    expect(await s.forecast()).toMatchObject(stale);
+    await createSale(db, s.staff, { cart: [{ offerId: s.menu.id, qty: 1 }], idempotencyKey: "open-again" }, NOW);
+    expect(await s.forecast()).toMatchObject(stale); // today is not closed yet
   });
 
   it("leaves out inactive menus and other outlets, and writes nothing", async () => {

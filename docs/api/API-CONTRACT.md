@@ -483,7 +483,7 @@ Status: **In review** on branch `feat/sales-forecast` from `dev`. No migration. 
 
 - **`GET /api/forecasts?horizon=1d|3d|7d`** (default `7d`): OWNER, STAFF gets 403. Expected sales per active menu item from today on, totals, units per day, and per ingredient `need`, `incoming`, `stock`, `shortage`, `hasSupplier` and `openDraftId`. It only reads; nothing is stored, sold, moved or ordered.
 - **Same engine as the agents:** `createForecastRunner`, with its default baseline and without TimesFM. Its default from 14 days on is `seasonal_naive_7d`, which repeats last week, so `units` often equals `previousUnits`.
-- **Days that count:** closed days with a recorded sale, at most 56 days back (rule of Azfa, PR #9). With fewer than seven the status is `UNAVAILABLE` and the lists are empty; `coverage` shows how many days are missing.
+- **Days that count:** closed days with a recorded sale, at most 56 days back (rule of Azfa, PR #9). The status is `UNAVAILABLE`, with empty lists, when there are fewer than seven (`unavailableReason: "TOO_FEW_DAYS"`) or when none of the last seven closed days has a sale (`"NO_RECENT_SALES"`, 1 Jan 2027, review of Ilyas). Otherwise the reason is null; `coverage` shows how many days are missing.
 - **Shortage** = need - goods of approved POs not received yet - stock, never below zero. What was sold today is taken out of the need, because it left the stock already. Stock that was never counted gives `null`, not zero.
 - **Changed from the plan:** one object instead of a list of forecasts, and no `entityId`, `cutoff` or `cursor` yet.
 - **Not built:** making purchase drafts from the shortages (the UI proposal `POST /api/forecast/purchase`). A draft belongs to a promo plan today, so this needs a decision first.
