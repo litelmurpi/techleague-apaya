@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, max, ne, sql } from "drizzle-o
 import { agentRuns, chatConversations, chatMessages, idempotencyRecords } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import type { Conversation, ConversationDetail } from "@/lib/conversation-view";
+import { keepDeletedRuns } from "./agent-runs";
 import { listAiChat } from "./ai-history";
 import { listChat } from "./chat-history";
 import { ApiError, notFound } from "./errors";
@@ -87,7 +88,7 @@ export async function updateConversation(db: Database, actor: ActorScope, id: st
 }
 
 /**
- * Deletes what was said, with the runs behind it. Plans, drafts, purchases, stock, the audit log and the used quota
+ * Deletes what was said, with the runs behind it; only the id and hash of each request stay, against a late retry. Plans, drafts, purchases, stock, the audit log and the used quota
  * stay. Refused while the agents are still answering, because that run could not store its result any more.
  */
 export async function deleteConversation(db: Database, actor: ActorScope, id: string, now = new Date()): Promise<void> {
@@ -111,6 +112,7 @@ export async function deleteConversation(db: Database, actor: ActorScope, id: st
           )
         );
     }
+    await keepDeletedRuns(tx, id, now);
     await tx.delete(chatConversations).where(eq(chatConversations.id, id));
   });
 }

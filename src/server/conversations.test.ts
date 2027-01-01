@@ -105,6 +105,28 @@ describe("chat conversations", () => {
     await expect(deleteConversation(db, actor, id, later(11))).rejects.toMatchObject({ status: 404 });
   });
 
+  it("starts no new run for a late retry of a deleted conversation", async () => {
+    const actor = await owner(), other = await owner(), store = createRunStore(db);
+    const id = await ask(actor, "rahasia");
+    await ask(actor, "lanjutan", later(5), { conversationId: id });
+    await deleteConversation(db, actor, id, later(10));
+    const retry = (who: ActorScope, clientMessageId: string, text: string, conversationId: string | null = null) =>
+      store.beginRun(scopeOf(who), { clientMessageId, conversationId, text, payload: { text, conversationId }, now: later(20) });
+
+    expect(await retry(actor, "rahasia", "rahasia")).toEqual({ status: "NOT_FOUND" });
+    expect(await retry(actor, "lanjutan", "lanjutan", id)).toEqual({ status: "NOT_FOUND" });
+    expect(await retry(actor, "rahasia", "isi lain")).toEqual({ status: "IDEMPOTENCY_CONFLICT" });
+    expect(await listConversations(db, actor)).toEqual([]);
+    expect(await db.$count(agentRuns, eq(agentRuns.outletId, actor.outletId))).toBe(0);
+    const [quota] = await db.select().from(rateLimits).where(eq(rateLimits.bucket, userBucket(actor.userId)));
+    expect(quota.hitsJson).toHaveLength(2); // the two first attempts only
+
+    const kept = await db.select().from(idempotencyRecords).where(and(eq(idempotencyRecords.outletId, actor.outletId), eq(idempotencyRecords.scope, `ai.chat.deleted:${actor.userId}`)));
+    expect(kept.map((r) => r.responseJson)).toEqual([{}, {}]); // nothing that was said
+    expect(await retry(actor, "baru", "rahasia")).toMatchObject({ isNew: true }); // asking it again on purpose works
+    expect(await retry(other, "rahasia", "rahasia")).toMatchObject({ isNew: true });
+  });
+
   it("waits for a run that is still answering, but not for one whose server is gone", async () => {
     const actor = await owner();
     const id = await ask(actor, "Masih jalan", NOW, { running: true });

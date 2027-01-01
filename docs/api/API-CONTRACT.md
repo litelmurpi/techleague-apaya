@@ -487,7 +487,7 @@ Status: **In review** on branch `feat/chat-conversations` from `dev`. Migration 
 - **`DELETE /api/chat/conversations/{id}`:** removes the messages and the AI runs behind them, for good. Plans, drafts, purchases, stock, the audit log and the used quota stay. 409 `RUN_ACTIVE` while the agents are still answering.
 - **Private:** OWNER and STAFF, each only their own and only in that role. Anything else is 404, like one that does not exist.
 - **Two sources:** `AI` threads match `ai.conversationId` of the messages in `GET /api/plans/chat`. The chat without a model (`RULES`) has one thread per agent, so deleting it clears everything said to that agent there.
-- **Retry after a delete:** the kept answers of the rule-based chat lose their text but stay on record, so a repeated message stores no second plan. For the AI chat the run is gone: a repeated first message starts a new run.
+- **Retry after a delete:** the kept answers of the rule-based chat lose their text but stay on record, so a repeated message stores no second plan. For the AI chat only the `clientMessageId` and a hash of the request stay (1 Jan 2027, review of Azfa): repeating a message of a deleted conversation is 404 `NOT_FOUND`, calls no model and uses no quota. The same message with a new `clientMessageId` starts a new conversation.
 
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 

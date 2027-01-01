@@ -6036,7 +6036,7 @@
           "STAFF"
         ],
         "x-priority": "P1",
-        "description": "Deletes the messages and the runs behind them, for good. Plans, drafts, purchases, stock and the used quota stay. 409 RUN_ACTIVE while the agents are still answering.",
+        "description": "Deletes the messages and the runs behind them, for good. Plans, drafts, purchases, stock and the used quota stay, and so do the id and a hash of each AI request: repeating one on POST /api/chat is 404 NOT_FOUND. 409 RUN_ACTIVE while the agents are still answering.",
         "responses": {
           "200": {
             "description": "Success",

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
-import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
+import { agentRuns, chatConversations, chatMessages, idempotencyRecords, outlets } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
 import { formatRupiah } from "@/lib/umkm-engine";
@@ -57,6 +57,17 @@ export type BeginRunResult =
   | { status: "RATE_LIMITED"; retryAt: string };
 
 type Content = Pick<StoredMessage, "cards" | "resultRefs">;
+
+const deletedScope = (userId: string) => `ai.chat.deleted:${userId}`;
+
+/**
+ * Call it before the runs of a conversation are deleted, under the outlet lock. It keeps the id and the hash of each
+ * request and nothing that was said, so a late retry cannot call a model and use the quota again.
+ */
+export async function keepDeletedRuns(tx: Tx, conversationId: string, now: Date): Promise<void> {
+  const runs = await tx.select({ outletId: agentRuns.outletId, userId: agentRuns.userId, key: agentRuns.clientMessageId, requestHash: agentRuns.requestHash }).from(agentRuns).where(eq(agentRuns.conversationId, conversationId));
+  if (runs.length) await tx.insert(idempotencyRecords).values(runs.map(({ userId, ...run }) => ({ ...run, scope: deletedScope(userId), responseJson: {}, createdAt: now })));
+}
 
 const pendingAction = (plan: PendingPlan | null): StoredRun["pendingAction"] =>
   plan && { type: "SELECT_PRICE", planId: plan.id, version: plan.version, options: plan.options };
@@ -249,6 +260,11 @@ export function createRunStore(db: Database) {
           if (known.requestHash !== requestHash) return { status: "IDEMPOTENCY_CONFLICT" };
           return { isNew: false, run: await toRun(tx, await settle(tx, known, now)) };
         }
+        const [deleted] = await tx
+          .select({ requestHash: idempotencyRecords.requestHash })
+          .from(idempotencyRecords)
+          .where(and(eq(idempotencyRecords.outletId, scope.outletId), eq(idempotencyRecords.scope, deletedScope(scope.actorId)), eq(idempotencyRecords.key, clientMessageId)));
+        if (deleted) return { status: deleted.requestHash === requestHash ? "NOT_FOUND" : "IDEMPOTENCY_CONFLICT" };
         if (conversationId !== null && !(await hasThread(tx, scope, conversationId))) return { status: "NOT_FOUND" };
         let resumePlan: PendingPlan | undefined;
         if (selection) {
