@@ -8,6 +8,8 @@ const wordsOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 
 export type AskedPeriod = { from: string; to: string; label: string };
 export const DEFAULT_PERIOD = "7 hari terakhir";
+/** Only the stock of this moment is known, so a question about another time is told so. */
+export const STOCK_IS_NOW = "Stok untuk waktu lain belum bisa ditampilkan. Ini stok sekarang.";
 export const UNKNOWN_PERIOD = "Periode itu belum bisa dihitung. Coba hari ini, kemarin, minggu lalu, bulan lalu, tahun lalu, atau 90 hari terakhir.";
 
 const MONTHS = "januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|jan|feb|mar|apr|jun|jul|agu|ags|sep|sept|okt|nov|des";
@@ -34,15 +36,17 @@ const PERIODS: [RegExp, (today: string, days: number) => AskedPeriod][] = [
 ];
 
 /** The period a text names, the last 7 days when it names none, or null when it names one that cannot be answered. */
-function readPeriod(text: string, today: string): { period: AskedPeriod | null; rest: string } {
+function readPeriod(text: string, today: string): { period: AskedPeriod | null; timed: boolean; rest: string } {
   for (const [pattern, make] of PERIODS) {
     const found = pattern.exec(text);
     if (!found) continue;
     const rest = text.replace(found[0], " "), days = Number(found[1] ?? 1);
     // A second period ("hari ini dan kemarin", "3 hari lalu") would be answered by half, so it is not answered at all.
-    return { period: OTHER_TIME.test(rest) || days < 1 || days > MAX_DAYS ? null : make(today, days), rest };
+    const period = OTHER_TIME.test(rest) || days < 1 || days > MAX_DAYS ? null : make(today, days);
+    return { period, timed: period?.from !== today, rest };
   }
-  return { period: OTHER_TIME.test(text) ? null : lastDays(today, 7), rest: text };
+  const timed = OTHER_TIME.test(text);
+  return { period: timed ? null : lastDays(today, 7), timed, rest: text };
 }
 
 /** Names written in full, the longest first, so "Es Americano" is not also "Americano". */
@@ -72,12 +76,14 @@ function likeNames<T extends { name: string }>(text: string, list: T[], common: 
   return top ? scored.filter((s) => s.score === top).map((s) => s.x) : [];
 }
 
-export function readDataQuestion<M extends { name: string }, I extends { name: string }>(message: string, today: string, menu: M[], items: I[]): { period: AskedPeriod | null; menu: M[]; items: I[] } {
+/** `timed` is true when the text names a time other than today, which the stock cannot answer. */
+export function readDataQuestion<M extends { name: string }, I extends { name: string }>(message: string, today: string, menu: M[], items: I[]): { period: AskedPeriod | null; timed: boolean; menu: M[]; items: I[] } {
   const text = wordsOf(message.toLowerCase().replace(/\bselamat (?:pagi|siang|sore|malam)\b/g, " "));
   const offers = takeNames(text, menu), stock = takeNames(text, items);
-  const { period, rest } = readPeriod(offers.rest, today);
+  const { period, timed, rest } = readPeriod(offers.rest, today);
   return {
     period,
+    timed,
     menu: offers.found.length ? offers.found : likeNames(rest, menu, COMMON_IN_MENU),
     items: stock.found.length ? stock.found : likeNames(rest, items, new Set()),
   };

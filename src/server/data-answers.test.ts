@@ -1,7 +1,9 @@
+import { and, eq } from "drizzle-orm";
 import { beforeAll, expect, it } from "vitest";
 import { createPgliteDb } from "@/db/pglite";
+import { catalogOffers } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
+import { STOCK_IS_NOW, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { getSalesAnalytics } from "./analytics";
 import { listDrafts, listPlans } from "./approvals";
@@ -73,6 +75,24 @@ it("answers the period, the menu and the ingredient that were asked", async () =
   expect(beans).not.toMatch(/Sirup|Susu/);
   expect((await ask("stok susu berapa")).split("\n").slice(1).every((line) => line.includes("Susu"))).toBe(true);
   expect(await ask("stok keju sisa berapa")).toMatch(/^Stok bahan:\n(- .+\n?){3,}$/);
+});
+
+it("keeps an inactive menu that was asked, and never gives the stock of now as that of another time", async () => {
+  const { actor } = await createDemoSession(db, "kedai-kopi-senja", NOW), ask = async (text: string) => (await answerDataQuestion(db, actor, text, NOW))!;
+  await db.insert(catalogOffers).values({ outletId: actor.outletId, name: "Kopi Tubruk", isActive: false });
+  expect(await ask("penjualan kopi tubruk minggu lalu")).toBe("Minggu lalu (14 Des sampai 20 Des) Kopi Tubruk belum terjual, dan menu ini sedang nonaktif.");
+  const [sold] = (await getSalesAnalytics(db, actor, { from: "2026-12-14", to: "2026-12-20" }, NOW)).products;
+  await db.update(catalogOffers).set({ isActive: false }).where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.name, sold.name)));
+  expect(await ask(`penjualan ${sold.name} minggu lalu`)).toContain(`${sold.name} terjual ${sold.units} porsi`);
+
+  const now = await ask("stok biji kopi sisa berapa");
+  expect(now).not.toContain(STOCK_IS_NOW);
+  expect(await ask("stok biji kopi hari ini berapa")).toBe(now);
+  for (const text of ["stok biji kopi kemarin berapa", "sisa stok biji kopi minggu lalu", "stok biji kopi berapa 3 hari lalu", "sisa stok biji kopi 7 hari terakhir"]) expect([text, await ask(text)]).toEqual([text, `${STOCK_IS_NOW}\n\n${now}`]);
+  expect(await ask("stok apa yang habis kemarin")).toContain(STOCK_IS_NOW);
+  const both = await ask("omzet kemarin dan stok biji kopi berapa");
+  expect(both).toContain("Kemarin (23 Des)");
+  expect(both).not.toContain(STOCK_IS_NOW); // the time belongs to the sales
 });
 
 it("tells an owner with an account to leave it before opening a demo", async () => {

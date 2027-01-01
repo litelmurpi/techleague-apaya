@@ -25,6 +25,9 @@ describe("pertanyaan data dari Pemilik", () => {
     const m = ringkas(ws, "2026-12-21/2026-12-27", now).menu.find((x) => x.nama === "Es Kopi Oat"), t = tanya("penjualan es kopi oat minggu lalu");
     expect(t).toContain(m ? `Es Kopi Oat terjual ${m.cup} porsi, omzet ${formatRupiah(m.omzet)}` : "Es Kopi Oat belum terjual"); expect(t).not.toContain("seluruh kedai");
   });
+  it("bilang kalau stok waktu lain belum bisa ditampilkan", () => {
+    expect(tanya("stok susu oat kemarin berapa")).toBe(`Stok untuk waktu lain belum bisa ditampilkan. Ini stok sekarang.\n\n${tanya("stok susu oat berapa")}`);
+  });
   it("menjawab stok dan supplier dalam satu pertanyaan, dan menyebut yang belum ada", () => {
     const t = tanya("Stok susu oat berapa dan suppliernya siapa?");
     expect(t).toMatch(/Susu Oat sisa 5 L/); expect(t).toMatch(/FreshDairy Rp24\.000/); expect(t).toMatch(/KopiSupply/);
