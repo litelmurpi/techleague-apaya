@@ -99,6 +99,13 @@
       "when": 1798228001987,
       "tag": "0013_demo_cleanup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798637235088,
+      "tag": "0014_chat_conversation_settings",
+      "breakpoints": true
     }
   ]
 }

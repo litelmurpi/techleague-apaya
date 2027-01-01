@@ -13,6 +13,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
+import { deleteConversation, getConversation, listConversations, updateConversation } from "./conversations";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
@@ -171,6 +172,20 @@ export function createHandlers(
     hqChat: authed({ write: true }, async ({ request, db, rid, actor }) => {
       const { clientMessageId, route, message, action } = await readJson(request);
       return ok(await runHqChat(db, actor, { clientMessageId, route, message, action }), rid);
+    }),
+
+    conversationsList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listConversations(db, actor)), rid)),
+
+    conversationRead: authed({ write: false }, async ({ db, rid, actor, ctx }) => ok(await getConversation(db, actor, ctx!.id), rid)),
+
+    conversationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
+      const { title, pinned } = await readJson(request);
+      return ok(await updateConversation(db, actor, ctx!.id, { title, pinned }), rid);
+    }),
+
+    conversationDelete: authed({ write: true }, async ({ db, rid, actor, ctx }) => {
+      await deleteConversation(db, actor, ctx!.id);
+      return ok({ id: ctx!.id, deleted: true }, rid);
     }),
 
     draftsList: authed({ write: false }, async ({ request, db, rid, actor }) => {
