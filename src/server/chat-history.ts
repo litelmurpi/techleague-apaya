@@ -40,14 +40,14 @@ export async function saveTurn(tx: Tx, actor: ActorScope, turn: ChatMessage[], n
   );
 }
 
-/** What this owner and the agents said, oldest first. Nobody else reads it, not even another owner of the outlet. */
-export async function listChat(db: Database, actor: ActorScope): Promise<ChatMessage[]> {
+/** What this owner and the agents said, oldest first. Nobody else reads it, not even another owner of the outlet. `conversationId` keeps to one thread. */
+export async function listChat(db: Database, actor: ActorScope, conversationId?: string): Promise<ChatMessage[]> {
   if (actor.role !== "OWNER") throw forbidden();
   const rows = await db
     .select({ message: chatMessages, route: chatConversations.route })
     .from(chatMessages)
     .innerJoin(chatConversations, eq(chatMessages.conversationId, chatConversations.id))
-    .where(and(eq(chatConversations.outletId, actor.outletId), eq(chatConversations.userId, actor.userId), eq(chatConversations.source, "RULES")))
+    .where(and(eq(chatConversations.outletId, actor.outletId), eq(chatConversations.userId, actor.userId), eq(chatConversations.source, "RULES"), conversationId ? eq(chatConversations.id, conversationId) : undefined))
     .orderBy(desc(chatMessages.seq))
     .limit(MAX_MESSAGES);
   return rows.reverse().map(({ message: m, route }) => ({

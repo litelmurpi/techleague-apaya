@@ -5,8 +5,9 @@ import { agentRuns, chatConversations, chatMessages, idempotencyRecords, rateLim
 import type { Database } from "@/db/types";
 import { createRunStore, RUN_LEASE_MS } from "./agent-runs";
 import { listDrafts } from "./approvals";
+import { listAiChat } from "./ai-history";
 import { listChat } from "./chat-history";
-import { deleteConversation, listConversations, updateConversation } from "./conversations";
+import { deleteConversation, getConversation, listConversations, updateConversation } from "./conversations";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { createHandlers } from "./handlers";
 import { runHqChat } from "./hq-chat";
@@ -51,6 +52,31 @@ describe("chat conversations", () => {
     ]);
     await ask(actor, "Lalu susu oat?", later(20), { conversationId: first });
     expect(await titles(actor)).toEqual(["Cek stok susu", "Berapa stok untuk 50 Paket Wisuda harga Rp22.000?"]);
+  });
+
+  it("opens an old conversation that the page no longer loads, AI or not", async () => {
+    const actor = await owner();
+    const ai = await ask(actor, "Percakapan lama");
+    await ask(actor, "Lanjutannya", later(5), { conversationId: ai });
+    await say(actor, "1", "Berapa stok untuk 50 Paket Wisuda harga Rp22.000?", "OPS", later(10));
+    const rules = (await listConversations(db, actor)).find((c) => c.source === "RULES")!;
+    // 200 newer messages of each kind push both out of what the page loads.
+    const newer = async (source: string, route: string, runId: string) => {
+      const [thread] = await db.insert(chatConversations).values({ outletId: actor.outletId, userId: actor.userId, route, source }).returning();
+      await db.insert(chatMessages).values(Array.from({ length: 200 }, (_, i) => ({ conversationId: thread.id, runId, agent: null, text: `Baru ${i}`, contentJson: {}, createdAt: later(60) })));
+    };
+    const [run] = await db.select().from(agentRuns).where(eq(agentRuns.conversationId, ai));
+    await newer("AI", "HQ", run.id);
+    await newer("RULES", "FINANCE", crypto.randomUUID());
+    expect((await listAiChat(db, actor, later(61))).some((m) => m.ai?.conversationId === ai)).toBe(false);
+    expect((await listChat(db, actor)).some((m) => m.route === "OPS")).toBe(false);
+
+    const opened = await getConversation(db, actor, ai, later(61));
+    expect(opened).toMatchObject({ id: ai, source: "AI", title: "Percakapan lama" });
+    expect(opened.messages.map((m) => m.text)).toEqual(["Percakapan lama", "Jawaban", "Lanjutannya", "Jawaban"]);
+    expect(opened.messages.every((m) => m.ai?.conversationId === ai)).toBe(true);
+    const ops = await getConversation(db, actor, rules.id, later(61));
+    expect(ops.messages.map((m) => [m.role, m.route])).toEqual([["user", "OPS"], ["agent", "OPS"]]);
   });
 
   it("pins and renames separately, and an empty name brings the first message back", async () => {
@@ -118,6 +144,7 @@ describe("chat conversations", () => {
     expect(await titles(staff)).toEqual(["Tugasku apa?"]);
     for (const other of [staff, colleague, await owner()]) {
       if (other !== staff) expect(await listConversations(db, other)).toEqual([]);
+      await expect(getConversation(db, other, id, later(5))).rejects.toMatchObject({ status: 404 });
       await expect(updateConversation(db, other, id, { pinned: true })).rejects.toMatchObject({ status: 404 });
       await expect(deleteConversation(db, other, id, later(5))).rejects.toMatchObject({ status: 404 });
     }
@@ -133,6 +160,9 @@ describe("chat conversations", () => {
     const call = (method: string, body?: unknown, headers: Record<string, string> = { cookie }) =>
       new Request("http://localhost/api/chat/conversations", { method, headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
     expect((await h.conversationsList(call("GET", undefined, {}))).status).toBe(401);
+    expect((await h.conversationRead(call("GET", undefined, {}), { id })).status).toBe(401);
+    expect((await h.conversationRead(call("GET"), { id: "bukan-uuid" })).status).toBe(404);
+    expect((await (await h.conversationRead(call("GET"), { id })).json()).data).toMatchObject({ id, messages: [{ role: "user", text: "Lewat HTTP" }, { role: "agent" }] });
     expect((await h.conversationUpdate(call("PATCH", { pinned: true }), { id: "bukan-uuid" })).status).toBe(404);
     expect((await h.conversationDelete(call("DELETE", undefined, { cookie, origin: "https://jahat.test" }), { id })).status).toBe(403);
     expect((await (await h.conversationUpdate(call("PATCH", { title: "Baru" }), { id })).json()).data).toMatchObject({ id, title: "Baru" });

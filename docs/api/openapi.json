@@ -5858,6 +5858,82 @@
       }
     },
     "/api/chat/conversations/{id}": {
+      "get": {
+        "operationId": "get_conversation",
+        "summary": "Open one conversation",
+        "tags": [
+          "Chat"
+        ],
+        "x-owner": "Revaldy (Sandy)",
+        "x-roles": [
+          "OWNER",
+          "STAFF"
+        ],
+        "x-priority": "P1",
+        "description": "One own conversation with its newest 200 messages, oldest first, for AI and rule-based threads. Messages have the shape of GET /api/plans/chat.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Conversation"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "messages": {
+                              "type": "array",
+                              "items": {
+                                "type": "object"
+                              },
+                              "description": "ChatMessage in src/lib/workspace-model.ts, oldest first. AI turns carry ai: {conversationId, runId}."
+                            }
+                          },
+                          "required": [
+                            "messages"
+                          ]
+                        }
+                      ]
+                    },
+                    "requestId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "requestId"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ]
+      },
       "patch": {
         "operationId": "update_conversation",
         "summary": "Pin or rename a conversation",

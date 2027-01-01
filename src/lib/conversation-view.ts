@@ -1,4 +1,4 @@
-import type { Route } from "./workspace-model";
+import type { ChatMessage, Route } from "./workspace-model";
 
 /** One row of the chat history list (API-CONTRACT §2.27). */
 export type Conversation = {
@@ -13,3 +13,6 @@ export type Conversation = {
   isPinned: boolean;
   lastMessageAt: string;
 };
+
+/** `GET /api/chat/conversations/{id}`: its newest 200 messages, oldest first. */
+export type ConversationDetail = Conversation & { messages: ChatMessage[] };

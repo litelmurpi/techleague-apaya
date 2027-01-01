@@ -1,7 +1,9 @@
-import { and, asc, desc, eq, gt, isNull, max, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, max, ne, sql } from "drizzle-orm";
 import { agentRuns, chatConversations, chatMessages, idempotencyRecords } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
-import type { Conversation } from "@/lib/conversation-view";
+import type { Conversation, ConversationDetail } from "@/lib/conversation-view";
+import { listAiChat } from "./ai-history";
+import { listChat } from "./chat-history";
 import { ApiError, notFound } from "./errors";
 import type { ActorScope } from "./session";
 import { lockOutlet } from "./stock";
@@ -24,11 +26,13 @@ const one = (actor: ActorScope, id: string) => {
 };
 
 async function read(ex: Executor, where: ReturnType<typeof and>): Promise<Conversation[]> {
-  const last = ex.select({ id: chatMessages.conversationId, at: max(chatMessages.createdAt).as("last_at") }).from(chatMessages).groupBy(chatMessages.conversationId).as("last");
+  // Both look only at the messages of these conversations, never at those of other outlets.
+  const ofThese = inArray(chatMessages.conversationId, ex.select({ id: chatConversations.id }).from(chatConversations).where(where));
+  const last = ex.select({ id: chatMessages.conversationId, at: max(chatMessages.createdAt).as("last_at") }).from(chatMessages).where(ofThese).groupBy(chatMessages.conversationId).as("last");
   const first = ex
     .selectDistinctOn([chatMessages.conversationId], { id: chatMessages.conversationId, text: chatMessages.text })
     .from(chatMessages)
-    .where(isNull(chatMessages.agent))
+    .where(and(ofThese, isNull(chatMessages.agent)))
     .orderBy(chatMessages.conversationId, asc(chatMessages.seq))
     .as("first");
   const rows = await ex
@@ -52,6 +56,13 @@ async function read(ex: Executor, where: ReturnType<typeof and>): Promise<Conver
 
 /** The conversations of this person in this role: pinned first, then by their last message. */
 export const listConversations = (db: Database, actor: ActorScope) => read(db, mine(actor));
+
+/** One conversation with its newest messages, in the shape of `GET /api/plans/chat`, however old it is. */
+export async function getConversation(db: Database, actor: ActorScope, id: string, now = new Date()): Promise<ConversationDetail> {
+  const [conversation] = await read(db, one(actor, id));
+  if (!conversation) throw notFound("Percakapan");
+  return { ...conversation, messages: conversation.source === "AI" ? await listAiChat(db, actor, now, id) : await listChat(db, actor, id) };
+}
 
 /** Pins or renames. Only the fields that were sent change; an empty title brings the first message back. */
 export async function updateConversation(db: Database, actor: ActorScope, id: string, input: { title?: unknown; pinned?: unknown }, now = new Date()): Promise<Conversation> {

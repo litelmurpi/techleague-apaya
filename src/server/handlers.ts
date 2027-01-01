@@ -9,7 +9,7 @@ import { getSalesAnalytics } from "./analytics";
 import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
-import { deleteConversation, listConversations, updateConversation } from "./conversations";
+import { deleteConversation, getConversation, listConversations, updateConversation } from "./conversations";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
 import { ApiError, unauthenticated } from "./errors";
@@ -167,6 +167,8 @@ export function createHandlers(
     }),
 
     conversationsList: authed({ write: false }, async ({ db, rid, actor }) => ok(page(await listConversations(db, actor)), rid)),
+
+    conversationRead: authed({ write: false }, async ({ db, rid, actor, ctx }) => ok(await getConversation(db, actor, ctx!.id), rid)),
 
     conversationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const { title, pinned } = await readJson(request);
