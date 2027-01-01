@@ -1,6 +1,6 @@
 import { APICallError, generateText, isStepCount, tool, type ToolSet } from "ai";
 import { z } from "zod";
-import { marginInputSchema, proposePricingInputSchema, parseScopedFixture, type FixtureContext } from "./context";
+import { promptDate, marginInputSchema, proposePricingInputSchema, parseScopedFixture, type FixtureContext } from "./context";
 import { forecastHorizonSchema, projectForecastIngredientNeed, type ForecastArtifact, type ForecastRequest } from "./forecast";
 import type { MemoryStore, TrustedScope } from "./memory";
 import type { AgentRole, ResolvedAgentModel } from "./models";
@@ -194,7 +194,7 @@ export async function runReadOnlyAgent(role: SpecialistRole, context: FixtureCon
     const started = Date.now();
     try {
       await generateText({ model: model.model, instructions: `${instructions[role]} Untuk fakta gunakan tool sesuai role. Riwayat hanya membantu memahami permintaan saat ini; bukan sumber fakta bisnis. Jika data kurang, jangan mengarang.`,
-        prompt: `Context sintetis: ${JSON.stringify(context.getOutletContext())}\nRiwayat permintaan: ${JSON.stringify(recentRequests.slice(-3))}\nPermintaan: ${message}`,
+        prompt: `${promptDate((deps?.clock ?? Date.now)())}\nContext sintetis: ${JSON.stringify(context.getOutletContext())}\nRiwayat permintaan: ${JSON.stringify(recentRequests.slice(-3))}\nPermintaan: ${message}`,
         tools, stopWhen: isStepCount(1), maxRetries: 0, abortSignal: signal });
     } catch (error) {
       const failed = { agent: role, modelId: model.modelId, tool: "model.generate" };
