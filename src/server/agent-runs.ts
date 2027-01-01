@@ -3,7 +3,7 @@ import { and, asc, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import { agentRuns, chatConversations, chatMessages, outlets } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import type { ChatEvent, RunStatus, StoredMessage, StoredRun } from "@/lib/ai/chat-service";
-import { formatRupiah } from "@/lib/umkm-engine";
+import { formatPct, formatRupiah } from "@/lib/umkm-engine";
 import type { OpenPlan } from "@/lib/workspace-model";
 import { ApiError } from "./errors";
 import { findOpenPlan, storeChatPlan, type ChatPlan, type PlanOutcome } from "./plans";
@@ -137,12 +137,13 @@ type StoredPlan = Extract<PlanOutcome, { status: "CREATED" }>;
 /** What the owner reads about a stored plan: only figures that are in the database. */
 function describePlan(plan: ChatPlan, stored: StoredPlan, hasPoster: boolean): string {
   const { drafts } = stored.stock;
+  const { marginPctDisplay, thresholdPct } = stored.margin;
   const held = drafts.filter((d) => d.status === "BLOCKED");
   const waiting = drafts.filter((d) => d.status === "PENDING");
   return [
-    `Rencana v${stored.version} tersimpan: ${plan.targetQty} ${stored.offerName} seharga ${formatRupiah(plan.priceIdr)}, lolos margin.`,
+    `Promo v${stored.version} tersimpan untuk ${plan.targetQty} ${stored.offerName} seharga ${formatRupiah(plan.priceIdr)} per porsi. Margin ${formatPct(marginPctDisplay)} memenuhi batas ${formatPct(thresholdPct, Number.isInteger(thresholdPct) ? 0 : 2)}.`,
     drafts.length === 0 && "Stok bahan cukup, jadi tidak ada draf PO.",
-    waiting.length > 0 && `${waiting.length} draf PO senilai ${formatRupiah(waiting.reduce((sum, d) => sum + d.totalIdr, 0))} menunggu persetujuan owner di halaman Persetujuan.`,
+    waiting.length > 0 && `${waiting.length} draf PO senilai ${formatRupiah(waiting.reduce((sum, d) => sum + d.totalIdr, 0))} menunggu persetujuanmu.`,
     held.length > 0 && `${held.length} draf PO tertahan: ${[...new Set(held.flatMap((d) => d.blockReasons))].join(" ")}`,
     hasPoster && "Poster promo siap ditinjau.",
   ].filter(Boolean).join(" ");

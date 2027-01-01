@@ -178,7 +178,7 @@ function jawab(ws: Workspace, teks: string, u: Ringkas | null, galat: string, { 
     : { teks: "Tidak ada belanja yang menunggu keputusanmu." };
   // Kotak ini hanya punya angka seluruh kedai 7 hari terakhir. Periode, menu, atau bahan tertentu dijawab Chat HQ.
   const soal = readDataQuestion(teks, "2000-01-01", ws.offers, ws.items), soalStok = /stok|bahan|kurang/.test(t);
-  const khusus = soalStok ? soal.items.length > 0 : soal.period?.label !== DEFAULT_PERIOD || soal.menu.length > 0;
+  const khusus = soalStok ? soal.timed || soal.items.length > 0 : soal.period?.label !== DEFAULT_PERIOD || soal.menu.length > 0;
   if (khusus || !/stok|bahan|kurang|menu|laku|untung|laba|omzet|uang/.test(t)) return { teks: "Pertanyaan ini perlu dibahas di Chat HQ.", aksi: { label: "Buka Chat HQ", jalan: () => onGo("chat") } };
   if (!u) return { teks: galat || "Membaca angka penjualan." };
   if (soalStok) {

@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
 import type { PresetKey } from "@/db/presets";
-import { inventoryItems, inventorySnapshots, outlets, promoPlans, users } from "@/db/schema";
+import { catalogOffers, inventoryItems, inventorySnapshots, outlets, promoPlans, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { quickPrompts, presetKedaiKopiPagi, presetKedaiKopiSenja, presetTokoRitelKaryaLokal, type Card } from "@/lib/workspace-model";
-import { approveDraft, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
+import { approveDraft, createPromoPlan, listAudit, listDrafts, listPlans, listPurchaseOrders, rejectDraft, reviseDraft } from "./approvals";
 import { createDemoSession, switchDemoRole } from "./demo";
 import { runHqChat, type HqChatReply } from "./hq-chat";
 import type { ActorScope } from "./session";
@@ -98,6 +98,28 @@ describe("Chat HQ on the server", () => {
     await approveDraft(db, actor, card(second, "approval")!.draftIds[0], { idempotencyKey: "k", version: 2 }, NOW);
     await say(actor, "Siapkan 45 Es Kopi Oat harga Rp22.000.");
     expect((await listPlans(db, actor)).find((p) => p.id === second.plan!.id)!.status).toBe("EXECUTED");
+  });
+
+  it("numbers plans of the form, a revision and the chat in one sequence per menu, so the chat can follow rejected form plans", async () => {
+    const actor = await owner();
+    const [oat] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, actor.outletId), eq(catalogOffers.name, "Es Kopi Oat")));
+    const fromForm = async (targetQty: number) => {
+      const plan = await createPromoPlan(db, actor, { offerId: oat.id, targetQty, priceIdr: 22_000, idempotencyKey: `form-${targetQty}` }, NOW);
+      return { version: plan.version, draftId: plan.draftIds[0] };
+    };
+    const reject = (draftId: string, version: number) => rejectDraft(db, actor, draftId, { version, reason: "Uji" }, NOW);
+
+    const first = await fromForm(50);
+    const second = await fromForm(40);
+    expect([first.version, second.version]).toEqual([1, 2]);
+    // Revising the older one must not reuse the number of the newer one.
+    const revised = await reviseDraft(db, actor, first.draftId, { targetQty: 45 }, NOW);
+    expect(revised.version).toBe(3);
+    await reject(second.draftId, 2);
+    await reject(revised.draftIds[0], 3);
+
+    const chat = await say(actor, "Siapkan 50 Es Kopi Oat harga Rp22.000.");
+    expect(chat.plan!.version).toBe(4);
   });
 
   it("asks as well when the stock covers the running plan, without pointing to a draft that does not exist", async () => {

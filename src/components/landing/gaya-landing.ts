@@ -25,6 +25,9 @@ html.lenis{height:auto;scroll-behavior:auto!important}
 .ld-panggung .ld-tahan{min-height:0;padding:0 var(--tepi) 24px}
 .ld-demo{position:relative;width:100%;height:clamp(520px,calc(100svh - 96px),1100px)}
 .ld-demo iframe{display:block;width:100%;height:100%;border:0;border-radius:28px;background:#efefed;box-shadow:0 0 0 1px var(--cb-line-2),0 44px 90px -50px rgba(37,28,24,.6)}
+.ld-demo::after{content:"";position:absolute;inset:0;border-radius:28px;background:#efefed url(/images/kedai/demo.webp) top/cover no-repeat;pointer-events:none;transition:opacity .35s ease-out}
+.ld-demo[data-siap]::after{opacity:0}
+@media(max-width:639px){.ld-demo::after{background-image:url(/images/kedai/hp-demo.webp)}}
 
 .ld-dek{display:grid;gap:16px;margin-top:clamp(24px,4.4svh,48px)}
 .ld-banding tr{border-top:1px solid var(--cb-line);vertical-align:top}

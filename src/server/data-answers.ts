@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { catalogOffers, inventoryItems, outlets, poDrafts } from "@/db/schema";
 import type { Database } from "@/db/types";
 import type { StockOutlook } from "@/lib/analytics-view";
-import { TIME_NUMBER, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
+import { STOCK_IS_NOW, STOCK_LABEL, TIME_NUMBER, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatQty, formatRupiah } from "@/lib/umkm-engine";
 import { getSalesAnalytics } from "./analytics";
 import { daysBetween, localDate } from "./local-time";
@@ -40,12 +40,11 @@ export async function answerDataQuestion(db: Database, actor: ActorScope, messag
   const { actual, previous, products, stock } = await getSalesAnalytics(db, actor, { from, to }, now);
   const when = `${label} (${from === to ? day(from) : `${day(from)} sampai ${day(to)}`})`, parts: string[] = [];
   const days = daysBetween(from, to) + 1, figures = ask.sales || ask.menu !== null;
-  // A menu that is no longer sold counts only when this period has sales of it.
-  const menus = named.menu.map((o) => ({ ...o, sold: products.find((p) => p.offerId === o.id) })).filter((o) => o.isActive || o.sold);
+  const menus = named.menu.map((o) => ({ ...o, sold: products.find((p) => p.offerId === o.id) }));
   if (figures && !named.period) parts.push(UNKNOWN_PERIOD);
   else if (figures && !actual.transactions) parts.push(`${when} belum ada penjualan yang tercatat.`);
   else if (figures && menus.length) {
-    const line = ({ name, sold }: (typeof menus)[number]) => (sold ? `${name} terjual ${sold.units} porsi, omzet ${formatRupiah(sold.revenueIdr)} dan laba kotor ${formatRupiah(sold.grossProfitIdr)}` : `${name} belum terjual`);
+    const line = ({ name, isActive, sold }: (typeof menus)[number]) => (sold ? `${name} terjual ${sold.units} porsi, omzet ${formatRupiah(sold.revenueIdr)} dan laba kotor ${formatRupiah(sold.grossProfitIdr)}` : isActive ? `${name} belum terjual` : `${name} belum terjual, dan menu ini sedang nonaktif`);
     menus.sort((a, b) => (b.sold?.units ?? 0) - (a.sold?.units ?? 0));
     parts.push(menus.length === 1 ? `${when} ${line(menus[0])}.` : `${when}:\n${menus.map((m) => `- ${line(m)}`).join("\n")}`);
   } else if (ask.sales) {
@@ -59,6 +58,7 @@ export async function answerDataQuestion(db: Database, actor: ActorScope, messag
   const asked = stock.filter((s) => named.items.some((i) => i.id === s.itemId));
   // "Stok teh berapa" without such an ingredient gets the whole list, so it shows that it is not there.
   const amounts = asked.length ? asked : /\b(?:apa|mana|habis|menipis|kurang)\b/i.test(message) ? [] : stock;
+  if (ask.stock && (figures || named.timed)) parts.push(figures ? STOCK_LABEL : STOCK_IS_NOW);
   if (ask.stock && amounts.length) parts.push(amounts.length === 1 ? `${left(amounts[0])}${amounts[0].status === "LOW" ? ". Ini sudah menipis" : ""}.` : `Stok bahan:\n${amounts.map((s) => `- ${left(s)}`).join("\n")}`);
   else if (ask.stock) {
     const low = stock.filter((s) => s.status === "OUT" || s.status === "LOW"), next = stock.filter((s) => s.status === "OK" && s.daysLeft !== null).sort((a, b) => a.daysLeft! - b.daysLeft!).slice(0, 2);
