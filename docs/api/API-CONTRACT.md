@@ -504,7 +504,7 @@ Status: **In review** on branch `feat/custom-automations`, from `dev` `4812361`.
 | --- | --- |
 | `GET /api/custom-automations` | `items` and `runs`, the 50 latest. Only reads |
 | `POST /api/custom-automations` | `{kind, name, cadence, time, days?, ...}` with `Idempotency-Key`; 201. At most 20 per outlet, then 409 `AUTOMATION_LIMIT` |
-| `PATCH /api/custom-automations/{id}` | `{version, ...}` with the fields to change, `enabled` to pause; 409 `VERSION_CONFLICT` |
+| `PATCH /api/custom-automations/{id}` | `{version, ...}` with the fields to change, `enabled` to pause; 409 `VERSION_CONFLICT`. A change after a slot has passed first runs that slot as it was planned; pausing skips it. A task that fails can still be changed or paused. `days: null` returns to the days of the cadence |
 | `DELETE /api/custom-automations/{id}` | Removes the task and its runs. Drafts it made stay |
 | `POST /api/custom-automations/{id}/run` | `Idempotency-Key`; 201 with the run. Also while paused; the schedule does not move |
 

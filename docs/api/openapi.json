@@ -5905,7 +5905,7 @@
         "tags": [
           "Operations"
         ],
-        "description": "OWNER only. Only the fields sent change; the result is checked as a whole. A slot that has already passed still runs as it was planned. Switching a task on again does not make up for the time it was off. 409 VERSION_CONFLICT on an old version.",
+        "description": "OWNER only. Only the fields sent change; the result is checked as a whole. A change after a slot has passed first runs that slot as it was planned; pausing skips it. days null returns to the days of the cadence. Switching a task on again does not make up for the time it was off. 409 VERSION_CONFLICT on an old version.",
         "x-owner": "Revaldy (Sandy)",
         "x-roles": [
           "OWNER"

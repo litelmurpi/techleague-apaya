@@ -330,7 +330,7 @@ export async function createCustomAutomation(db: Database, actor: ActorScope, bo
   });
 }
 
-/** OWNER only: `{version}` with the fields to change, or `enabled` to pause. A slot that has passed still runs as it was planned. */
+/** OWNER only: `{version}` with the fields to change, or `enabled` to pause. A change after a slot has passed still runs that slot as it was planned. */
 export async function updateCustomAutomation(db: Database, actor: ActorScope, id: string, body: Record<string, unknown>, now = new Date()): Promise<CustomAutomation> {
   await requireOwner(db, actor, "AUTOMATION_UPDATE");
   const { version, enabled, ...fields } = body;
@@ -347,7 +347,12 @@ export async function updateCustomAutomation(db: Database, actor: ActorScope, id
     // Only pausing must also work for a task whose menu was removed.
     const settings: Partial<Settings> = Object.keys(fields).length ? readSettings({ ...toView(row, outlet.timezone), ...fields }) : {};
     if (settings.offerId && settings.offerId !== row.offerId) await assertOwnOffer(tx, outlet.id, settings.offerId);
-    await runIfDue(tx, outlet, row, now);
+    // Pausing skips a slot that has not run. A failing run is undone alone, so a broken task can still be paused or repaired.
+    if (enabled !== false) {
+      await tx
+        .transaction((attempt) => runIfDue(attempt, outlet, row, now))
+        .catch((error) => console.error("Custom automation failed", row.id, error));
+    }
     const next = { ...row, ...settings, enabled: (enabled as boolean | undefined) ?? row.enabled };
     const [saved] = await tx
       .update(customAutomations)

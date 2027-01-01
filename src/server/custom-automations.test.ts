@@ -158,6 +158,28 @@ describe("running", () => {
     expect((await runs()).map((r) => r.summary)).toEqual(["Beli gas"]);
   });
 
+  it("pauses and repairs a task that fails, and pausing runs nothing", async () => {
+    const { owner, create, stock, runs, drafts } = await scenario();
+    const late = wib("2026-12-24", "22:00");
+    const patch = (id: string, body: Record<string, unknown>) => updateCustomAutomation(db, owner, id, body, late);
+    const [paused, repaired, healthy] = [await stock(), await stock(), await create({ kind: "NOTE", note: "Beli gas" })];
+    for (const { id } of [paused, repaired]) await db.update(customAutomations).set({ targetQty: -1 }).where(eq(customAutomations.id, id));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await patch(paused.id, { version: 1, enabled: false })).toMatchObject({ enabled: false, nextDueAt: null });
+    expect(await patch(repaired.id, { version: 1, targetQty: 10 })).toMatchObject({ targetQty: 10, version: 2, nextDueAt: wib("2026-12-25", "21:00").toISOString() });
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+    await patch(healthy.id, { version: 1, enabled: false });
+    expect([await runs(), await drafts()]).toEqual([[], []]);
+  });
+
+  it("still runs a passed slot as planned when the task is changed afterwards", async () => {
+    const { owner, create, runs } = await scenario();
+    const task = await create({ kind: "NOTE", note: "Beli gas" });
+    await updateCustomAutomation(db, owner, task.id, { version: 1, note: "Beli galon" }, wib("2026-12-24", "22:00"));
+    expect((await runs()).map((r) => r.summary)).toEqual(["Beli gas"]);
+  });
+
   it("runs by hand once per key, without moving the schedule, also while paused", async () => {
     const { owner, create, runs } = await scenario();
     const task = await create({ kind: "NOTE", note: "Beli gas" });
