@@ -102,8 +102,14 @@ describe("numeric forecast", () => {
       expect(await points(weeks)).toEqual([15, 16, 17, 18, 19, 20, 21]);
       expect(await points([{ date: "2026-11-15", qty: 9999 }, ...weeks])).toEqual([15, 16, 17, 18, 19, 20, 21]);
     });
-    it("expects nothing on a weekday the shop is always closed, and skips a single holiday", async () => {
-      expect(await points(weeks.filter((_, i) => i % 7 !== 0))).toEqual([0, 16, 17, 18, 19, 20, 21]);
+    it("expects nothing on a weekday recorded as closed, but never takes a missing one for closed", async () => {
+      expect(await points(weeks.map((p, i) => i % 7 ? p : { ...p, qty: 0, isClosedDay: true }))).toEqual([0, 16, 17, 18, 19, 20, 21]);
+      const ten = weeks.filter((_, i) => i % 7 !== 0).map(p => ({ ...p, qty: 10 }));
+      const gap = await run({ ...request, series: ten });
+      expect(gap.predictions.map(p => p.point)).toEqual(Array(7).fill(expect.closeTo(10, 9)));
+      expect(gap.coverage).toMatchObject({ observedDays: 24, missingDays: 3 }); // the first Sunday is before the series
+    });
+    it("skips a single missing day", async () => {
       expect((await points(weeks.filter((_, i) => i !== 21)))[0]).toBe(10); // Sundays 0, 10 and 20 stay
     });
     it("uses the recent mean when a missing weekday passed only once", async () => {

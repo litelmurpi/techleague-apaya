@@ -71,15 +71,14 @@ function ridgeCoefficients(rows: number[][], targets: number[]) {
 }
 
 /**
- * The mean of the same weekday in the 28 days up to the cutoff. A weekday that passed at least twice in that time
- * without a recorded sale is a day the shop is closed: zero, so nobody buys ingredients for it.
+ * The mean of the same weekday in the 28 days up to the cutoff. A recorded zero, such as a closed day, counts as zero.
+ * A weekday without any record is unknown, not closed, so it gets the recent mean; `coverage` tells how many days are missing.
  */
 function weekdayMean(series: DailySeriesPoint[], date: string, average: number) {
   // At most 7 days ahead, so none of these days is after the cutoff.
-  const past = [1, 2, 3, 4].map(week => offset(date, -7 * week)).filter(day => day >= series[0].date);
+  const past = [1, 2, 3, 4].map(week => offset(date, -7 * week));
   const recorded = series.filter(p => past.includes(p.date));
-  if (recorded.length) return mean(recorded.map(p => p.qty));
-  return past.length >= 2 ? 0 : average;
+  return recorded.length ? mean(recorded.map(p => p.qty)) : average;
 }
 
 function predict(request: ForecastRequest, model: Baseline): Prediction[] {
