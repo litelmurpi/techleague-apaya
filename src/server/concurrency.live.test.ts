@@ -103,7 +103,7 @@ describe.skipIf(!url)("simultaneous requests on real Postgres connections", { ti
     const { actor, offerId } = await demo();
     for (let i = 0; i < 4; i++) await createPlan(db, actor, { offerId, targetQty: 50, priceIdr: 22_000 }, new Date());
     const drafts = await listDrafts(db, actor);
-    const results = await Promise.all(drafts.map((d) => approveDraft(db, actor, d.id, { idempotencyKey: d.id, version: 1 })));
+    const results = await Promise.all(drafts.map((d) => approveDraft(db, actor, d.id, { idempotencyKey: d.id, version: d.planVersion })));
     expect(new Set(results.map((r) => r.po.poNumber)).size).toBe(4);
   });
 
