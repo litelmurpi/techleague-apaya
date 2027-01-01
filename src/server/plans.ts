@@ -41,7 +41,7 @@ export type PlanInput = {
   /** itemId -> supplier quote id chosen by the owner. */
   supplierOverrides?: Record<string, string>;
   /** Set when this plan revises an earlier version. */
-  supersedes?: { planId: string; version: number };
+  supersedesPlanId?: string;
 };
 
 export type PlanOutcome =
@@ -79,6 +79,7 @@ export function validatePlanInput(input: Pick<PlanInput, "targetQty" | "priceIdr
  * Computes a promo plan with the deterministic engine and, only when it is viable, persists the plan and one
  * PO draft per supplier. Every check runs before the first write, so a rejected outcome leaves no trace.
  * This is the persistence the AI tools (`prepare_po_draft`) call; the model itself never writes rows.
+ * Needs the outlet lock: the version is counted from the plans stored so far.
  */
 export async function createPlan(ex: Executor, actor: PlanActor, input: PlanInput, now: Date): Promise<PlanOutcome> {
   if (actor.role !== "OWNER") throw forbidden();
@@ -115,7 +116,8 @@ export async function createPlan(ex: Executor, actor: PlanActor, input: PlanInpu
 
   const snapshot = buildSourceSnapshot(offer, data.items, data.quotes, policy);
   const sourceDataHash = hashSnapshot(snapshot);
-  const version = input.supersedes ? input.supersedes.version + 1 : 1;
+  // One sequence per menu for the form, revisions and the chat: the engine of the chat counts the same way.
+  const version = (await ex.$count(promoPlans, and(eq(promoPlans.outletId, actor.outletId), eq(promoPlans.offerId, offer.id)))) + 1;
   const planStatus = stock.drafts.length === 0 ? "READY" : "DRAFT";
 
   const [plan] = await ex
@@ -131,7 +133,7 @@ export async function createPlan(ex: Executor, actor: PlanActor, input: PlanInpu
       marginPct: margin.marginPctDisplay.toFixed(2),
       budgetIdr: input.budgetIdr ?? null,
       status: planStatus,
-      supersedesPlanId: input.supersedes?.planId ?? null,
+      supersedesPlanId: input.supersedesPlanId ?? null,
     })
     .returning();
 
@@ -198,7 +200,7 @@ export async function storeChatPlan(ex: Executor, actor: PlanActor, { replaces, 
   const open = await findOpenPlan(ex, actor.outletId, input.offerId);
   if (open?.planId !== replaces?.planId || open?.version !== replaces?.version) throw planChanged();
   const [latest] = await plansOf(ex, actor.outletId, input.offerId);
-  const created = await createPlan(ex, actor, { ...input, supersedes: latest && { planId: latest.id, version: latest.version } }, now);
+  const created = await createPlan(ex, actor, { ...input, supersedesPlanId: latest?.id }, now);
   if (created.status !== "CREATED") return created;
 
   if (replaces) {

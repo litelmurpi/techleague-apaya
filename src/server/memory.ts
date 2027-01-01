@@ -18,7 +18,7 @@ type Outlet = typeof outlets.$inferSelect;
 type InsightRow = typeof businessInsights.$inferSelect;
 
 /** Proposed, needs Azfa: the pattern is read from at most the last eight weeks, so an old season does not hide a new one. */
-const DEMAND_DAYS = 56;
+export const DEMAND_DAYS = 56;
 /** shortcut: the newest rows of each kind; the store itself answers with at most 20. */
 const MAX_ROWS = 100;
 
@@ -113,7 +113,7 @@ async function saveInsight(tx: Tx, outlet: Outlet, input: InsightInput, active: 
 }
 
 /** Local days on which the till was used. A sale that was voided later counts too: the day was recorded, its sales are zero. */
-async function recordedDays(tx: Tx, outlet: Outlet, from: string): Promise<Set<string>> {
+export async function recordedDays(tx: Executor, outlet: Pick<Outlet, "id" | "timezone">, from: string): Promise<Set<string>> {
   const rows = await tx
     .selectDistinct({ date: sql<string>`to_char(${sales.createdAt} at time zone ${outlet.timezone}, 'YYYY-MM-DD')` })
     .from(sales)

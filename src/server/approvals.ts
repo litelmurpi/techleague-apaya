@@ -432,7 +432,7 @@ export async function reviseDraft(
         title: plan.title,
         budgetIdr: plan.budgetIdr,
         supplierOverrides,
-        supersedes: { planId: plan.id, version: plan.version },
+        supersedesPlanId: plan.id,
       },
       now
     );

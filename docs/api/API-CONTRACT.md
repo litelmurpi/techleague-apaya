@@ -92,7 +92,7 @@ Common conventions:
 | POST /api/drafts/[id]/approve; /reject; /revise | draft version, allowed revision inputs or reason, idempotency key | status; approve returns unique PO/audit ref; revise supersedes prior draft | Sandy; owner; revalidate sourceHash/TTL/budget/outlet |
 | POST /api/plans/[id]/evaluation | source POS or MANUAL, total units sold, idempotency (§2.10) | actual metrics, variance, source | Sandy; owner; dedupe POS/manual |
 | GET /api/reports; GET /api/reports/[id] | period/cursor or ID | actual period report + AI insight/status/forecast refs, source coverage, delivery status | Sandy; owner |
-| GET /api/forecasts | entity/horizon/cutoff | versioned forecast, unit, coverage, status/interval, model | Sandy storage + Ilyas forecast; owner |
+| GET /api/forecasts | horizon | expected sales per menu item, coverage, model, ingredient shortages (§2.26) | Sandy; engine Ilyas; owner only |
 | GET /api/automations; PATCH /api/automations/[id]; POST .../trigger | enabled, time, version (§2.11) | schedule, nextDueAt, last run, stock findings; the report | Sandy; owner; custom schedule and Trigger Now P1, not active |
 | GET /api/posters/[id] | artifact ID | authorized PNG/preview/version metadata | Sandy service, Azfa creative tool + Ilyas integration; owner; active safe projection for staff |
 | POST /api/chat | see §3 | streamed run events, persisted final output | Ilyas; authorized owner or staff |
@@ -157,7 +157,7 @@ Agreed with Azfa, 25 Dec: void and adjustment are OWNER only, receipts are open 
 
 Status: **In review** on branch `feat/approvals-api-wiring` (stacked on `feat/pos-stock-ledger`).
 
-- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. The page keeps the key of a write without an answer in `sessionStorage`, per session, outlet and content (only a hash of it), so a retry after a reload is still a replay (`src/lib/pending-writes.ts`). `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
+- **`POST /api/plans` (new, proposed):** OWNER. Body `{offerId, targetQty, priceIdr}` with `Idempotency-Key`, returns 201 `{planId, version, planStatus, draftIds, replayed}`. `version` counts the plans of that menu, whether they came from this form, a revision or the chat. The same key and content returns the first answer, whatever happened to that plan since (table `idempotency_records`, migration `0002_idempotency_records`); the same key with other content is 409 `IDEMPOTENCY_CONFLICT`. With a new key, an identical plan with an open draft is 409 `PLAN_EXISTS`, so two identical drafts cannot both be approved. The page keeps the key of a write without an answer in `sessionStorage`, per session, outlet and content (only a hash of it), so a retry after a reload is still a replay (`src/lib/pending-writes.ts`). `MARGIN_FAIL` / `MISSING_DATA` are 422 and write nothing. It never creates a PO.
 - **`GET /api/drafts`:** adds `offerName`, `targetQty`, `priceIdr`, `planTotalIdr`, `spendingLimitIdr`, `poNumber`. A PENDING draft is reported as `STALE` as soon as it is viewed after a change or expiry (PRD §6). The stored status changes on approve or revise.
 - **`staleDiff` fix:** it no longer lists unchanged recipes and quotes. Snapshots read back from `jsonb` had reordered keys.
 - **UI:** `/dashboard/approvals` and its sidebar badge read the server. Chat HQ and Ringkasan show the same drafts since §2.7.
@@ -403,7 +403,7 @@ Not built: closing an order that will never be complete. It stays in the list.
 Status: **In review** ([PR #24](https://github.com/litelmurpi/techleague-apaya/pull/24)) on branch `feat/chat-plan-storage` (stacked on `feat/receive-purchase-order`). Code: `src/server/agent-runs.ts`, `storeChatPlan` in `src/server/plans.ts`. No migration, and no public HTTP behaviour changed: `/api/chat` does not use this store yet.
 
 - **`getOpenPlan(actor, offerId)`** of `createRunStore(db)`: the newest plan of a menu the owner can still decide on, as `{planId, version, targetQty, priceIdr}`, or null. Pass it as `getOpenPlan` of the chat handlers in [PR #21](https://github.com/litelmurpi/techleague-apaya/pull/21). Null for staff.
-- **`finishRun(scope, run, reply, pendingPlan?, plan?)`:** with `plan = {offerId, targetQty, priceIdr, budgetIdr, replaces}` a `COMPLETED` run of an owner also stores the promo plan and one PO draft per supplier, in the transaction that stores the reply and the run. The drafts wait in Persetujuan; nothing is approved.
+- **`finishRun(scope, run, reply, pendingPlan?, plan?)`:** with `plan = {offerId, targetQty, priceIdr, budgetIdr, replaces}` a `COMPLETED` run of an owner also stores the promo plan and one PO draft per supplier, in the transaction that stores the reply and the run. The drafts wait in Persetujuan; nothing is approved. The owner reply uses the stored price, recalculated margin and threshold, and the actual draft status. Below-margin choices show the shortfall and available prices. Staff replies can count open tasks and active promos.
 - **Calculated again:** margin, stock and totals come from the data of that moment, not from the snapshot the model worked on. A price below margin or an inactive menu is 409 `STALE_ACTION` or `OFFER_INACTIVE`. Over the budget or the spending limit the draft is stored as `BLOCKED`, like any other plan.
 - **Replacing:** `replaces` must be the plan that is open now, or null when none is, otherwise 409 `PLAN_CHANGED`. Only that plan is superseded, with its undecided drafts. The rule-based Chat HQ uses the same function.
 - **After a refusal** nothing is stored, `run` and `reply` are as the caller made them, and the run is still `RUNNING`, so the runtime can store its failure.
@@ -423,7 +423,7 @@ Status: **In review** ([PR #25](https://github.com/litelmurpi/techleague-apaya/p
 - **Staff:** `get_my_tasks` and `get_active_promotions` read the tasks of the outlet and the promos the till can sell.
 - **Not offered to the agents:** `complete_staff_task`, and `prepare_po_draft` and `prepare_staff_task` as tools of Ops. They write into memory only, so the chat would report work that no page shows. A task is made and completed in Tugas; drafts come from a promo goal to HQ.
 - **Messages of a thread:** `GET /api/chat/conversations/{id}/messages` answers `{items, nextCursor}` like every other list (review of Azfa, 27 Dec), at most the newest 200 with `nextCursor: null`. A test compares the HTTP answer with the schema in OpenAPI, which now also has `runId` and `cards`.
-- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`.
+- **Demand pattern:** Finance and Ops have the tool `get_demand_pattern`, which reads the stored `WEEKDAY_WEEKEND_DEMAND` of the outlet (§2.15). It works after a restart, directly and through HQ. Staff do not have it. Without a stored pattern it says `missing_data`. HQ and specialist read prompts include the server date in WIB. For yesterday, the sales interval starts yesterday and ends today (exclusive). Replies use the tool’s stock quantity, complete sales totals or outlet averages. Missing records are reported as missing. Staff receive operational stock only, without financial totals.
 
 Changed in Ilyas's files, needs Ilyas's review: the answer of `getConversationMessages` (`chat-service.ts`), the tool `get_demand_pattern` (`read-only.ts`), the memory passed on by `delegate_read` (`runtime.ts`), `plan` of a completed promo run is passed to `finishRun` (`runtime.ts`, `chat-service.ts`), `recentRequests` in the loaded memory (`chat-service.ts`), `disabledTools` of the artifact store (`promo-tools.ts`, `read-only.ts`). Once PR #21 passes `plan` itself, that version replaces this one.
 
@@ -480,6 +480,17 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
+### 2.26. Implemented by Sandy (30 Des 2026): sales forecast
+
+Status: **In review** on branch `feat/sales-forecast` from `dev`. No migration. §2.24 and §2.25 belong to open PRs. Code: `src/server/forecasts.ts`, types in `src/lib/forecast-view.ts`.
+
+- **`GET /api/forecasts?horizon=1d|3d|7d`** (default `7d`): OWNER, STAFF gets 403. Expected sales per active menu item from today on, totals, units per day, and per ingredient `need`, `incoming`, `stock`, `shortage`, `hasSupplier` and `openDraftId`. It only reads; nothing is stored, sold, moved or ordered.
+- **Same engine as the agents:** `createForecastRunner`, with its default baseline and without TimesFM. Its default from 14 days on is `weekday_mean_28d`, the mean of the same weekday over four weeks.
+- **Days that count:** closed days with a recorded sale, at most 56 days back (rule of Azfa, PR #9). The status is `UNAVAILABLE`, with empty lists, when there are fewer than seven (`unavailableReason: "TOO_FEW_DAYS"`) or when none of the last seven closed days has a sale (`"NO_RECENT_SALES"`, 1 Jan 2027, review of Ilyas). Otherwise the reason is null; `coverage` shows how many days are missing.
+- **Shortage** = need - goods of approved POs not received yet - stock, never below zero. What was sold today is taken out of the need, because it left the stock already. Stock that was never counted gives `null`, not zero.
+- **Changed from the plan:** one object instead of a list of forecasts, and no `entityId`, `cutoff` or `cursor` yet.
+- **Not built:** making purchase drafts from the shortages (the UI proposal `POST /api/forecast/purchase`). A draft belongs to a promo plan today, so this needs a decision first.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:
@@ -492,7 +503,7 @@ One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays 
   "clientMessageId": "stable-client-uuid"
 }
 ```
-Owner P0 HQ (target default HQ); Staff server enforces staff mode regardless of client, reject owner-only targeting; P1 `PERSONAL` exactly one specialist, `MULTI_MENTION` distinct 2–3. Thread isolation is the provisional default, subject to team review. Continuation from pricing card uses structured action `{type:"SELECT_PRICE",planId,version,priceIdr}` instead of free text authority; server revalidates plan, state and current costs. Include conversation ID+clientMessageId and idempotency; user message <=500 chars. Provider chosen at server role config, not request.
+Owner P0 HQ (target default HQ); Staff server enforces staff mode regardless of client, reject owner-only targeting; P1 `PERSONAL` exactly one specialist, `MULTI_MENTION` distinct 2–3. Thread isolation is the provisional default, subject to team review. Continuation from pricing card uses structured action `{type:"SELECT_PRICE",planId,version,priceIdr}` instead of free text authority; server revalidates plan, state and current costs. A temporary read failure after reservation keeps the same price choice open with AWAITING_INPUT. Reload restores the card. A new clientMessageId retries the choice and revalidates current data. Include conversation ID+clientMessageId and idempotency; user message <=500 chars. Provider chosen at server role config, not request.
 
 **Local snapshot evidence (PR #18 preparation).** The async adapter saves the server-only pending plan with the awaiting run. On SELECT_PRICE, the adapter checks actor/conversation, current plan version and offered price while reserving the turn. A stale or already claimed selection returns 409. The runtime re-reads outlet context before continuing. Retrying a finished turn with the same clientMessageId replays stored SSE. Neon plan/run persistence and atomic plan/draft finalization are pending.
 

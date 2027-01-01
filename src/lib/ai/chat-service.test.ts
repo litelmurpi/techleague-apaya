@@ -12,7 +12,7 @@ const otherOwner: ActorAuth = { ...owner, actorId: "owner-2" };
 const staff: ActorAuth = { ...owner, actorId: "staff-1", role: "STAFF" };
 const otherTenant: ActorAuth = { ...owner, workspaceId: "ws-other", outletId: "ws-other" };
 
-function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls: AgentRole[], gate?: Promise<void>, prompts?: string[]): ResolvedAgentModel {
+function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls: AgentRole[], gate?: Promise<void>, prompts?: string[], more: [string, unknown][] = []): ResolvedAgentModel {
   const provider = `mock-${role.toLowerCase()}`;
   const modelId = `${role.toLowerCase()}-test`;
   const model = new MockLanguageModelV4({
@@ -22,7 +22,7 @@ function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls:
       prompts?.push(JSON.stringify(prompt));
       calls.push(role);
       return {
-        content: [{ type: "tool-call", toolCallId: `${role}-1`, toolName, input: JSON.stringify(input) }],
+        content: [[toolName, input] as [string, unknown], ...more].map(([name, value], i) => ({ type: "tool-call" as const, toolCallId: `${role}-${i + 1}`, toolName: name, input: JSON.stringify(value) })),
         finishReason: { unified: "tool-calls", raw: undefined },
         usage: { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } },
         warnings: [],
@@ -34,7 +34,7 @@ function mockToolModel(role: AgentRole, toolName: string, input: unknown, calls:
 
 function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnType<typeof createChatStore>, "snapshot">; artifactStore?: PromoArtifactStore; fixture?: unknown; loadMemory?: ChatMemoryLoader; runBuckets?: ChatDeps["runBuckets"]; getOpenPlan?: ChatDeps["getOpenPlan"]; rateLimit?: { limit: number; windowMs: number }; forecastRunner?: ChatDeps["forecastRunner"] } = {}) {
   const state = { price: 18000, calls: [] as AgentRole[], prompts: [] as string[], failHq: false, gate: undefined as Promise<void> | undefined, opsGate: undefined as Promise<void> | undefined,
-    staffTool: ["get_operational_stock", { itemId: "oat" }] as [string, unknown], tools: {} as Partial<Record<AgentRole, [string, unknown]>> };
+    staffTool: ["get_operational_stock", { itemId: "oat" }] as [string, unknown], tools: {} as Partial<Record<AgentRole, [string, unknown, ...[string, unknown][]]>> };
   const chatStore = options.chatStore ?? createChatStore();
   const handlers = createChatHandlers({
     resolveActor: request => {
@@ -54,7 +54,7 @@ function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnT
         return { ...mockToolModel(role, "noop", {}, state.calls), model: new MockLanguageModelV4({ doGenerate: async () => { throw new Error("secret-key-123 upstream"); } }) };
       }
       const override = state.tools[role];
-      if (override) return mockToolModel(role, override[0], override[1], state.calls);
+      if (override) return mockToolModel(role, override[0], override[1], state.calls, undefined, undefined, override.slice(2) as [string, unknown][]);
       const input = { offerId: "paket-wisuda", targetQty: 50, priceIdr: state.price };
       if (role === "HQ") return mockToolModel(role, "delegate_finance", input, state.calls, state.gate);
       if (role === "FINANCE") return mockToolModel(role, "evaluate_margin", input, state.calls);
@@ -182,6 +182,15 @@ describe("POST /api/chat owner HQ promo stream", () => {
 });
 
 describe("POST /api/chat staff and request guards", () => {
+  it.each([
+    ["2026-12-27T16:59:59Z", "2026-12-27"],
+    ["2026-12-27T17:00:00Z", "2026-12-28"],
+  ])("uses the server's WIB date at %s for relative questions", async (now, date) => {
+    const { handlers, state } = setup({ now: () => new Date(now) });
+    await events(await post(handlers, staff, { message: "Stok oat hari ini?", clientMessageId: "wib-date" }));
+    expect(state.prompts[0]).toContain(`Hari ini ${date} WIB`);
+  });
+
   it("staff gets operational stock without financial fields and cannot target agents or select prices", async () => {
     const { state, handlers } = setup();
     const stream = await events(await post(handlers, staff, { message: "Stok oat berapa?", clientMessageId: "staff-001" }));
@@ -225,8 +234,11 @@ describe("POST /api/chat staff and request guards", () => {
 
     const promos = await ask("get_active_promotions", {}, "staff-promo");
     expect(promos.stream.at(-1)).toMatchObject({ type: "run.finished", status: "COMPLETED" });
+    expect(promos.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 promo aktif." }));
     expect(promos.card).toMatchObject({ tool: "get_active_promotions", status: "ok", data: [{ offerId: "paket-wisuda", headline: "Promo Paket Wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
-    expect((await ask("get_my_tasks", {}, "staff-tasks")).card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
+    const tasks = await ask("get_my_tasks", {}, "staff-tasks");
+    expect(tasks.card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
+    expect(tasks.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 tugas yang belum selesai." }));
     const done = await ask("complete_staff_task", { taskId: "task-oat-1", observedNote: "Sisa 4 botol", observedStockQty: 4000, expectedVersion: 1 }, "staff-done");
     expect(done.card).toMatchObject({ status: "ok", data: { stockMutated: false, task: { status: "DONE", completedBy: "staff-1" } } });
     const foreign = await ask("complete_staff_task", { taskId: "task-cup-1", observedNote: "Bukan tugas saya", expectedVersion: 1 }, "staff-foreign");
@@ -312,6 +324,7 @@ describe("PR #19 async chat memory", () => {
     const { conversationId } = first[0] as Extract<ChatEvent, { type: "run.started" }>;
     const stockOf = (stream: ChatEvent[]) => stream.find(event => event.type === "card.upsert" && event.kind === "tool_result");
     expect(stockOf(first)).toMatchObject({ typedPayload: { data: { available: 1500 } } });
+    expect(first).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Stok Susu Oat tersisa 1,5 L." }));
     expect(loadMemory).toHaveBeenNthCalledWith(1, { workspaceId: staff.workspaceId, outletId: staff.outletId }, { actor: staff, threadId: conversationId });
 
     available = 1000;
@@ -682,6 +695,33 @@ describe("POST /api/chat run lifecycle hardening", () => {
     expect(after.state.calls).toEqual([]);
   });
 
+});
+
+describe("POST /api/chat answers every part of a question", () => {
+  const workspace = structuredClone(fixture.workspace);
+  workspace.items.find(item => item.id === "oat")!.stock = 1500;
+  workspace.offers.push({ ...workspace.offers[0], id: "teh-uji", name: "Teh Uji", components: [{ itemId: "gula-uji", qty: 10 }] });
+  workspace.items.push({ ...workspace.items[0], id: "gula-uji", name: "Gula Uji", unitCostIdr: null, stock: 100 });
+  const textOf = async (role: "FINANCE" | "OPS", tools: [string, unknown, ...[string, unknown][]]) => {
+    const { handlers, state } = setup({ fixture: { synthetic: true, workspace } });
+    state.tools[role] = tools;
+    const stream = await events(await post(handlers, owner, { message: "Pertanyaan ganda", target: { mode: "PERSONAL", agents: [role] }, clientMessageId: `parts-${role}` }));
+    return stream.flatMap(event => event.type === "message.delta" ? [event.textDelta] : []).join("");
+  };
+
+  it("names each menu with its margin and writes a whole percentage once, the same way", async () => {
+    const margin = (offerId: string, priceIdr: number) => ({ offerId, targetQty: 1, priceIdr });
+    expect(await textOf("FINANCE", ["evaluate_margin", margin("paket-wisuda", 22_000), ["evaluate_margin", margin("teh-uji", 9_000)]]))
+      .toBe("Margin Paket Wisuda 43,18% memenuhi batas 35%. HPP Teh Uji belum bisa dihitung. Data Gula Uji belum lengkap.");
+  });
+  it("gives the cost it found and says which menu it did not", async () => {
+    expect(await textOf("FINANCE", ["get_offer_cost", { offerId: "paket-wisuda" }, ["get_offer_cost", { offerId: "tidak-ada" }]]))
+      .toBe("HPP Paket Wisuda Rp12.500 per porsi. Menu yang ditanyakan belum ditemukan di daftar menu aktif.");
+  });
+  it("answers the stock and the supplier, and says when an item has none", async () => {
+    expect(await textOf("OPS", ["get_inventory_status", { itemId: "oat" }, ["compare_supplier_quotes", { itemId: "oat", shortage: 10_000 }], ["compare_supplier_quotes", { itemId: "gula-uji", shortage: 10 }]]))
+      .toBe("Stok Susu Oat tersisa 1,5 L. Supplier Susu Oat yang disarankan FreshDairy, Rp240.000, dikirim 1 hari. Belum ada penawaran supplier aktif untuk Gula Uji.");
+  });
 });
 
 describe("POST /api/chat owner specialist business tools", () => {
