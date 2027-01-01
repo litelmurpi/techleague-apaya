@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { and, eq, isNotNull } from "drizzle-orm";
@@ -427,6 +428,27 @@ describe("who is let in", () => {
     room = true;
     expect(await page()).toBe(true);
     expect((await chat.post(request(owner, "/api/chat", body))).status).toBe(200);
+  });
+
+  it("asks for room only for the agents of the turn", async () => {
+    const owner = await demo(), staff = await switchDemoRole(db, owner.actor, "STAFF"), turns: unknown[] = [];
+    const chat = createAiChat(async () => db, mockModels({}).resolve, undefined, { hasRoom: async (turn) => { turns.push(turn); return false; } });
+    const send = (session: IssuedSession, body: object) => chat.post(request(session, "/api/chat", { clientMessageId: randomUUID(), message: "Halo", ...body }));
+    await send(owner, {});
+    await send(owner, { target: { mode: "PERSONAL", agents: ["FINANCE"] } });
+    await send(staff, {});
+    const hq = { roles: ["HQ", "FINANCE", "OPS"], hasFallback: false };
+    expect(turns).toEqual([hq, { roles: ["FINANCE"], hasFallback: true }, { roles: ["STAFF"], hasFallback: true }]);
+  });
+
+  it("answers on the fallback model when the credits of the first one are used up", async () => {
+    const owner = await demo(), google = mockModels({ FINANCE: ["get_offer_cost", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const empty = createServerModels({ ADAPTION_API_KEY: "test-only", ADAPTION_DAILY_CREDITS: "0.000001", AI_FINANCE_MODEL: "adaption:glm-5.2", AI_FINANCE_FALLBACK_MODEL: "google:x" }, async () => db);
+    const chat = createAiChat(async () => db, (role, selection) => (role !== "FINANCE" || selection === "fallback" ? google.resolve(role) : empty.resolve(role)), undefined, empty.chatCredits);
+    const answer = await chat.post(request(owner, "/api/chat", { clientMessageId: "fallback", message: "Berapa modalnya?", target: { mode: "PERSONAL", agents: ["FINANCE"] } }));
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).not.toContain("run.error");
+    expect(google.seen.map((s) => s.role)).toEqual(["FINANCE"]);
   });
 
   it("still gives the answer of a paid message when the connection was lost and the credits are used up", async () => {

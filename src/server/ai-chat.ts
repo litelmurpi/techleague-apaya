@@ -8,9 +8,8 @@ import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tool
 import type { ModelResolver } from "@/lib/ai/read-only";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { createRunStore, type BeginRunInput, type RunScope } from "./agent-runs";
-import type { CreditLedger } from "./ai-credits";
 import { listAiChat } from "./ai-history";
-import { createServerModels } from "./ai-models";
+import { createServerModels, type ChatCredits, type ChatTurn } from "./ai-models";
 import { listChat } from "./chat-history";
 import { ApiError } from "./errors";
 import { assertSameOrigin, fail, ok, requestId } from "./http";
@@ -24,6 +23,13 @@ import { listTasks } from "./tasks";
 
 /** These write into memory only, so the chat would report work that no page shows. Offer them once they reach a service. */
 const NOT_STORED_YET = ["complete_staff_task", "prepare_po_draft"];
+
+/** The agents that answer a message: one for staff, the chosen ones for an owner, or HQ with the two it always asks. Only chosen agents have a fallback model. */
+function turnOf(role: string, payload?: unknown): ChatTurn {
+  if (role === "STAFF") return { roles: ["STAFF"], hasFallback: true };
+  const target = (payload as { target?: { mode: string; agents?: ChatTurn["roles"] } } | undefined)?.target;
+  return target?.agents && target.mode !== "HQ" ? { roles: target.agents, hasFallback: true } : { roles: ["HQ", "FINANCE", "OPS"], hasFallback: false };
+}
 
 /** The user's messages before this turn, oldest first. The turn itself is already stored when a run loads its data. */
 async function recentRequests(db: Database, threadId: string): Promise<string[]> {
@@ -98,13 +104,13 @@ export function createAiChat(
   modelResolver: ModelResolver = createModelResolver(),
   clock = () => new Date(),
   /** The budget of a paid provider; left out when the models have none. */
-  credits?: Pick<CreditLedger, "hasRoom">
+  credits?: ChatCredits
 ) {
-  const hasCredits = async () => !credits || credits.hasRoom();
+  const hasCredits = async (turn: ChatTurn) => !credits || credits.hasRoom(turn);
 
   /** Refuses a new turn without credits, before it costs a run. A message that already has a run is let through: it calls no model. */
-  async function assertCredits(db: Database, scope: RunScope, clientMessageId: string) {
-    if (await hasCredits()) return;
+  async function assertCredits(db: Database, scope: RunScope, { clientMessageId, payload }: BeginRunInput) {
+    if (await hasCredits(turnOf(scope.actorRole, payload))) return;
     const [known] = await db
       .select({ id: agentRuns.id })
       .from(agentRuns)
@@ -122,7 +128,7 @@ export function createAiChat(
       chatStore: {
         ...store,
         async beginRun(scope: RunScope, input: BeginRunInput) {
-          await assertCredits(db, scope, input.clientMessageId);
+          await assertCredits(db, scope, input);
           return store.beginRun(scope, input);
         },
       },
@@ -161,7 +167,7 @@ export function createAiChat(
       handle(request, async (_, actor, db) => {
         const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
         const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
-        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) && (await hasCredits()) }, requestId(request));
+        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) && (await hasCredits(turnOf(actor.role))) }, requestId(request));
       }),
     run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
     messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),

@@ -80,10 +80,20 @@ it("sends one of two calls at once when there is room for one, and has room agai
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-it("gates the chat only when a chat role runs on Adaption", async () => {
-  expect(createServerModels({ AI_HQ_MODEL: "google:x", AI_CREATIVE_MODEL: "adaption:glm-5.3-flash" }, async () => db).chatCredits).toBeUndefined();
-  expect(await models({ ADAPTION_DAILY_CREDITS: "0.09" }).chatCredits!.hasRoom()).toBe(false);
-  expect(await models({ ADAPTION_DAILY_CREDITS: "0.11" }).chatCredits!.hasRoom()).toBe(true);
+it("stops only the chat turns that cannot run without Adaption", async () => {
+  const hq = { roles: ["HQ", "FINANCE", "OPS"] as const, hasFallback: false }, one = (role: "FINANCE" | "STAFF", hasFallback = true) => ({ roles: [role], hasFallback });
+  const room = (env: Record<string, string>, turn: { roles: readonly string[]; hasFallback: boolean }) => models({ ADAPTION_DAILY_CREDITS: "0.09", ...env }).chatCredits.hasRoom(turn as never);
+  expect(await room({}, hq)).toBe(false);
+  expect(await room({ ADAPTION_DAILY_CREDITS: "0.11" }, hq)).toBe(true);
+
+  const google = { AI_HQ_MODEL: "google:x", AI_FINANCE_MODEL: "google:x", AI_OPS_MODEL: "google:x" }; // only staff on Adaption
+  expect([await room(google, hq), await room(google, one("STAFF"))]).toEqual([true, false]);
+  expect(await room({ ...google, AI_OPS_MODEL: "adaption:glm-5.3-flash" }, hq)).toBe(false); // HQ always asks Ops
+  expect(await room({ ...google, AI_OPS_MODEL: "adaption:glm-5.3-flash" }, one("FINANCE"))).toBe(true);
+
+  expect(await room({ AI_FINANCE_FALLBACK_MODEL: "google:x" }, one("FINANCE"))).toBe(true);
+  expect(await room({ AI_FINANCE_FALLBACK_MODEL: "google:x" }, one("FINANCE", false))).toBe(false);
+  expect(await room({ AI_FINANCE_FALLBACK_MODEL: "adaption:glm-5.3-flash" }, one("FINANCE"))).toBe(false);
 });
 
 it("turns Adaption off when a limit is not a number, and leaves the other providers on", () => {
