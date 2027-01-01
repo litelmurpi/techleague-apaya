@@ -1,13 +1,14 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
-import { chatMessages } from "@/db/schema";
+import { agentRuns, chatMessages } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createChatHandlers } from "@/lib/ai/chat-service";
 import { createModelResolver } from "@/lib/ai/models";
 import { createPromoArtifactStore, type PosterRecord } from "@/lib/ai/promo-tools";
 import type { ModelResolver } from "@/lib/ai/read-only";
 import { formatRupiah } from "@/lib/umkm-engine";
-import { createRunStore } from "./agent-runs";
+import { createRunStore, type BeginRunInput, type RunScope } from "./agent-runs";
+import type { CreditLedger } from "./ai-credits";
 import { listAiChat } from "./ai-history";
 import { listChat } from "./chat-history";
 import { ApiError } from "./errors";
@@ -91,14 +92,38 @@ function assertAvailable(actor: ActorScope, resolve: ModelResolver) {
   throw unavailable("Chat AI belum diaktifkan di server ini.");
 }
 
-export function createAiChat(getDatabase: () => Promise<Database> = getDb, modelResolver: ModelResolver = createModelResolver(), clock = () => new Date()) {
+export function createAiChat(
+  getDatabase: () => Promise<Database> = getDb,
+  modelResolver: ModelResolver = createModelResolver(),
+  clock = () => new Date(),
+  /** The budget of a paid provider; left out when the models have none. */
+  credits?: Pick<CreditLedger, "hasRoom">
+) {
+  const hasCredits = async () => !credits || credits.hasRoom();
+
+  /** Refuses a new turn without credits, before it costs a run. A message that already has a run is let through: it calls no model. */
+  async function assertCredits(db: Database, scope: RunScope, clientMessageId: string) {
+    if (await hasCredits()) return;
+    const [known] = await db
+      .select({ id: agentRuns.id })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.outletId, scope.outletId), eq(agentRuns.userId, scope.actorId), eq(agentRuns.clientMessageId, clientMessageId)));
+    if (!known) throw unavailable("Jatah AI untuk saat ini sudah habis.");
+  }
+
   /** One set of handlers per request: nothing of a conversation or an outlet stays in this process. */
   function handlersFor(db: Database, actor: ActorScope) {
     const artifactStore = createPromoArtifactStore(undefined, NOT_STORED_YET);
     const store = createRunStore(db);
     return createChatHandlers({
       resolveActor: () => ({ actorId: actor.userId, workspaceId: actor.workspaceId, outletId: actor.outletId, role: actor.role }),
-      chatStore: store,
+      chatStore: {
+        ...store,
+        async beginRun(scope: RunScope, input: BeginRunInput) {
+          await assertCredits(db, scope, input.clientMessageId);
+          return store.beginRun(scope, input);
+        },
+      },
       artifactStore,
       modelResolver,
       clock,
@@ -125,7 +150,7 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
 
   return {
     post: (request: Request) =>
-      handle(request, (chat, actor) => {
+      handle(request, async (chat, actor) => {
         assertAvailable(actor, modelResolver);
         return chat.postChat(request);
       }),
@@ -134,7 +159,7 @@ export function createAiChat(getDatabase: () => Promise<Database> = getDb, model
       handle(request, async (_, actor, db) => {
         const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
         const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
-        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) }, requestId(request));
+        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) && (await hasCredits()) }, requestId(request));
       }),
     run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
     messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),

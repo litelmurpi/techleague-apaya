@@ -480,6 +480,17 @@ Status: **In review** ([PR #29](https://github.com/litelmurpi/techleague-apaya/p
 
 One main outlet is enough for P0 (review of Azfa, 27 Dec). `outlets.name` stays the business name on the till, the poster and in the AI context, and the outlet is shown as "Outlet utama". The separate outlet name of PRD §4 comes with several outlets and needs a schema change.
 
+### 2.25. Implemented by Sandy (28 Des 2026): credits of a paid model provider
+
+Status: **Proposal pending review**, for the provider adapter of Ilyas ([PR #35](https://github.com/litelmurpi/techleague-apaya/pull/35)). Code: `src/server/ai-credits.ts`, tables `ai_credits` and `ai_credit_reservations` (migration `0014_ai_credits`). No public HTTP change. Nothing uses it until the adapter does.
+
+- **Why a table:** the server folder is read-only on Vercel, and instances share no files. One row per provider account holds the use of the day (WIB) and in all, and one `UPDATE` checks both limits and counts, so calls at the same time cannot spend the same credits and there is no lock that a crash can leave behind.
+- **`createCreditLedger(getDb, {account, dailyCredits, totalCredits, turnCredits})`** gives three functions. Amounts are whole millionths of a credit.
+  - `reserve(micro)` before the request goes out. `null` means no room: do not send it.
+  - `settle(reservation, actualMicro)` with the reported usage, or 0 when the provider refused the call (a 4xx or 5xx). Leave it out after a timeout: the reservation then stays counted. Every reservation has its own row, and only its first settlement counts, so a retry never charges or refunds twice. It never throws, so a paid answer is not lost.
+  - `hasRoom()`: whether a whole chat turn (`turnCredits`) still fits.
+- **Chat:** `createAiChat` takes the ledger as its fourth argument. Without room a new message to `POST /api/chat` gets 503 `AI_UNAVAILABLE` before a run is reserved, so it costs nothing of the 15 runs per hour, and `ai` of `GET /api/plans/chat` is false, so the page answers with the rules. A retry of a message that already has a run (same `clientMessageId`) still gets its stored answer, because it calls no model.
+
 ## 3. Chat API (Ilyas ↔ Wasima/Sandy)
 
 `POST /api/chat` proposed JSON:
