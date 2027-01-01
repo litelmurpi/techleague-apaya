@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { auditEvents, campaignEvaluations, catalogOffers, outlets, poDrafts, promoArtifacts, promoPlans, purchaseOrders } from "@/db/schema";
-import type { Database } from "@/db/types";
+import type { Database, Executor } from "@/db/types";
 import {
   buildSourceSnapshot,
   diffSnapshots,
@@ -488,7 +488,7 @@ function requireOwnerForReads(actor: ActorScope): void {
  * PRD §6: a PENDING draft is STALE as soon as it is *viewed* after its data changed or its TTL passed.
  * That is computed here without writing (this is a GET); approving or revising settles the stored status.
  */
-export async function listDrafts(db: Database, actor: ActorScope, filter: { status?: string } = {}, now = new Date()) {
+export async function listDrafts(db: Executor, actor: ActorScope, filter: { status?: string } = {}, now = new Date()) {
   requireOwnerForReads(actor);
   const rows = await db
     .select({ draft: poDrafts, plan: promoPlans, offerName: catalogOffers.name, poNumber: purchaseOrders.poNumber })

@@ -41,7 +41,7 @@ export function nextSlot(jobType: ReportType, runAt: string, timezone: string, a
   return slot > after ? slot : instantOf(second, runAt, timezone);
 }
 
-async function lockedOutlet(tx: Tx, outletId: string): Promise<Outlet> {
+export async function lockedOutlet(tx: Tx, outletId: string): Promise<Outlet> {
   const [outlet] = await tx.select().from(outlets).where(eq(outlets.id, outletId)).for("update");
   if (!outlet) throw notFound("Outlet");
   return outlet;
@@ -215,7 +215,7 @@ const toReport = (row: ReportRow, content: unknown = null): Report => {
   };
 };
 
-async function requireOwner(db: Database, actor: ActorScope, action: string): Promise<void> {
+export async function requireOwner(db: Database, actor: ActorScope, action: string): Promise<void> {
   if (actor.role === "OWNER") return;
   await writeAudit(db, { actor, action: `${action}_DENIED`, entityType: "automation", entityId: actor.outletId, payload: { reason: "Hanya OWNER yang dapat mengatur otomasi." } });
   throw forbidden();

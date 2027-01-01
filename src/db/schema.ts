@@ -617,6 +617,50 @@ export const automations = pgTable(
   ]
 );
 
+/** The recurring tasks an owner makes. The two report schedules above stay as they are. */
+export const customAutomations = pgTable(
+  "custom_automations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // REPORT | STOCK | MARGIN | DRAFTS | NOTE
+    name: text("name").notNull(),
+    cadence: text("cadence").notNull(), // daily | weekdays | weekly | monthly
+    daysJson: jsonb("days_json"), // number[] 0 = Sunday; replaces the days of the cadence
+    runAt: text("run_at").notNull(), // HH:MM on the clock of the outlet
+    offerId: uuid("offer_id").references(() => catalogOffers.id, { onDelete: "set null" }),
+    targetQty: integer("target_qty"),
+    priceIdr: integer("price_idr"),
+    note: text("note"),
+    enabled: boolean("enabled").notNull().default(true),
+    nextDueAt: timestamp("next_due_at", { withTimezone: true }).notNull(), // only counts while enabled
+    version: integer("version").notNull().default(1), // of the settings, not of the runs
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("custom_automations_outlet_idx").on(table.outletId), index("custom_automations_due_idx").on(table.enabled, table.nextDueAt)]
+);
+
+export const customAutomationRuns = pgTable(
+  "custom_automation_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    automationId: uuid("automation_id")
+      .notNull()
+      .references(() => customAutomations.id, { onDelete: "cascade" }),
+    slotAt: timestamp("slot_at", { withTimezone: true }), // null = run by hand
+    status: text("status").notNull(), // SENT | DRAFTED | LINKED
+    summary: text("summary").notNull(),
+    draftIdsJson: jsonb("draft_ids_json").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  // One run per slot. Runs by hand have no slot and never collide.
+  (table) => [uniqueIndex("custom_automation_runs_slot_unique").on(table.automationId, table.slotAt), index("custom_automation_runs_created_idx").on(table.automationId, table.createdAt)]
+);
+
 /** Actual sales of a closed day or month. Never edited: when the figures of the period change, a new revision is added. */
 export const reports = pgTable(
   "reports",

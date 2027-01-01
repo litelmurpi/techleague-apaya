@@ -3,7 +3,7 @@ import { formatQty, type BaseUnit } from "./umkm-engine";
 export type AuditEntry = {
   id: string;
   action: string;
-  actorRole: "OWNER" | "STAFF";
+  actorRole: "OWNER" | "STAFF" | "SYSTEM";
   entityType: string;
   entityId: string;
   payload: Record<string, unknown> | null;
@@ -41,6 +41,11 @@ const ACTION_LABEL: Record<string, string> = {
   QUOTE_UPDATE_DENIED: "Ubah penawaran ditolak",
   POLICY_UPDATED: "Kebijakan diubah",
   POLICY_UPDATE_DENIED: "Ubah kebijakan ditolak",
+  AUTOMATION_CREATED: "Otomasi dibuat",
+  AUTOMATION_CREATE_DENIED: "Buat otomasi ditolak",
+  AUTOMATION_DELETED: "Otomasi dihapus",
+  AUTOMATION_DELETE_DENIED: "Hapus otomasi ditolak",
+  AUTOMATION_RUN: "Otomasi dijalankan",
   AUTOMATION_UPDATED: "Otomasi diubah",
   AUTOMATION_UPDATE_DENIED: "Ubah otomasi ditolak",
   AUTOMATION_RUN_DENIED: "Jalankan otomasi ditolak",
