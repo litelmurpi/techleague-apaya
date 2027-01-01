@@ -263,7 +263,7 @@ describe("storing the plan of a run", () => {
       { draftId: draft.id, version: 1, totalIdr: 240_000, poApproved: false, sourceRef: { planId: stored.id, planVersion: 1 } },
       { posterId: "p", planId: stored.id, planVersion: 1 },
     ]);
-    expect(r.reply.text).toBe("Rencana v1 tersimpan: 50 Es Kopi Oat seharga Rp22.000, lolos margin. 1 draf PO senilai Rp240.000 menunggu persetujuan owner di halaman Persetujuan. Poster promo siap ditinjau.");
+    expect(r.reply.text).toBe("Promo v1 tersimpan untuk 50 Es Kopi Oat seharga Rp22.000 per porsi. Margin 43,18% memenuhi batas 35%. 1 draf PO senilai Rp240.000 menunggu persetujuanmu. Poster promo siap ditinjau.");
     expect(r.run.events.map((e) => e.seq)).toEqual(r.run.events.map((_, i) => i));
     expect(JSON.stringify(r)).not.toMatch(/memory|Rp1"/);
     // What the client gets now is what a replay, a reload and the thread give later.

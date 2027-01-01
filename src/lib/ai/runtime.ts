@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
-import { createFixtureContext, marginInputSchema, parseScopedFixture, type MarginInput } from "./context";
+import { promptDate, createFixtureContext, marginInputSchema, parseScopedFixture, type MarginInput } from "./context";
 import { parsePrompt } from "../workspace-model";
 import { runFinanceCheck } from "./finance";
 import { canonicalId, type MemoryStore, type PromoOutcomeSummary } from "./memory";
@@ -48,7 +48,7 @@ export function validatePromoSelection(
   return margin.status === "ok" && margin.data.passes ? null : "STALE_ACTION";
 }
 
-const priceAction = (plan: PromoPlan) => ({
+export const priceAction = (plan: PromoPlan) => ({
   type: "SELECT_PRICE" as const, planId: plan.id, version: plan.version, options: plan.options,
 });
 
@@ -222,7 +222,7 @@ export function createPromoSession(
         await generateText({
           model: hq.model,
           instructions: "Anda HQ coffee shop. Untuk rencana promo lintas agent gunakan delegate_finance dengan menu ID, harga jual per unit dan target eksplisit. Untuk pertanyaan informasi satu divisi gunakan delegate_read. Jika ambigu jangan menebak. Jangan memilih harga baru, menyetujui PO atau mengubah data.",
-          prompt: `Katalog dan kebijakan: ${JSON.stringify(outlet)}${priorText(hqPriors.priors)}\nTujuan: ${message}`,
+          prompt: `${promptDate((options.clock ?? Date.now)())}\nKatalog dan kebijakan: ${JSON.stringify(outlet)}${priorText(hqPriors.priors)}\nTujuan: ${message}`,
           tools: {
             delegate_finance: tool({
               description: "Teruskan rencana promo yang eksplisit ke Finance Agent.", inputSchema: marginInputSchema,

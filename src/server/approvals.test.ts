@@ -225,14 +225,14 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
 
     await wisudaPlan(s); // a second plan, so a second draft exists
     const second = (await listDrafts(db, s.owner)).find((d) => d.id !== first.id)!;
-    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
+    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: second.planVersion }, NOW), 409, "IDEMPOTENCY_CONFLICT");
     expect(await countPos(s.owner.outletId)).toBe(1);
 
     // The same answer once both drafts have a PO; the key of the right draft still replays.
-    const own = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: 1 }, NOW);
-    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
+    const own = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: second.planVersion }, NOW);
+    await expectApiError(approveDraft(db, s.owner, second.id, { idempotencyKey: "same-key", version: second.planVersion }, NOW), 409, "IDEMPOTENCY_CONFLICT");
     await expectApiError(approveDraft(db, s.owner, first.id, { idempotencyKey: "second-key", version: 1 }, NOW), 409, "IDEMPOTENCY_CONFLICT");
-    const replay = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: 1 }, NOW);
+    const replay = await approveDraft(db, s.owner, second.id, { idempotencyKey: "second-key", version: second.planVersion }, NOW);
     expect(replay).toMatchObject({ replayed: true, po: { id: own.po.id } });
   });
 
@@ -243,7 +243,7 @@ describe("approve (AT-06, AT-09, AT-10)", () => {
     const drafts = await listDrafts(db, s.owner);
     const numbers: string[] = [];
     for (const [i, d] of drafts.entries()) {
-      numbers.push((await approveDraft(db, s.owner, d.id, { idempotencyKey: `k${i}`, version: 1 }, NOW)).po.poNumber);
+      numbers.push((await approveDraft(db, s.owner, d.id, { idempotencyKey: `k${i}`, version: d.planVersion }, NOW)).po.poNumber);
     }
     expect(numbers.sort()).toEqual(["PO-20261224-0001", "PO-20261224-0002"]);
   });
