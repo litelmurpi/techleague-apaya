@@ -3,7 +3,7 @@ import { beforeAll, expect, it } from "vitest";
 import { createPgliteDb } from "@/db/pglite";
 import { catalogOffers } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { STOCK_IS_NOW, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
+import { STOCK_IS_NOW, STOCK_LABEL, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { formatRupiah } from "@/lib/umkm-engine";
 import { getSalesAnalytics } from "./analytics";
 import { listDrafts, listPlans } from "./approvals";
@@ -92,7 +92,8 @@ it("keeps an inactive menu that was asked, and never gives the stock of now as t
   expect(await ask("stok apa yang habis kemarin")).toContain(STOCK_IS_NOW);
   const both = await ask("omzet kemarin dan stok biji kopi berapa");
   expect(both).toContain("Kemarin (23 Des)");
-  expect(both).not.toContain(STOCK_IS_NOW); // the time belongs to the sales
+  expect(both).toContain(`${STOCK_LABEL}\n\n${now}`); // the time belongs to the sales
+  expect(await ask("omzet hari ini dan stok biji kopi kemarin berapa")).toBe(`${UNKNOWN_PERIOD}\n\n${STOCK_LABEL}\n\n${now}`);
 });
 
 it("tells an owner with an account to leave it before opening a demo", async () => {

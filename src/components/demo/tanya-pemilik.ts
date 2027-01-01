@@ -1,7 +1,7 @@
 // Pertanyaan data dari Pemilik: penjualan, stok, supplier, dan untung beberapa menu. Hanya membaca; rencana promo tetap ke mesin HQ.
 // Bentuk jawabannya mengikuti catatan review PR 33: semua yang ditanya dijawab, yang tidak ada disebut, menu diberi nama, dan tanggal ditulis biasa.
 // Saat tersambung, jawabannya datang dari agen lewat POST /api/chat.
-import { STOCK_IS_NOW, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
+import { STOCK_IS_NOW, STOCK_LABEL, UNKNOWN_PERIOD, readDataQuestion } from "@/lib/data-question";
 import { calculateOfferHpp, evaluateMargin, formatRupiah } from "./mesin/umkm-engine";
 import { parsePrompt, type AgentKey, type Workspace } from "./mesin/workspace-model";
 import { cocokBahan, jawabStaf, keAlur, type Jawab } from "./asisten-staf";
@@ -64,8 +64,8 @@ export function jawabPemilik(ws: Workspace, teks: string, now: number): Jawab | 
   if (disebut.length ? soalJual && (berkala || !/\blaba/.test(t)) : soalJual || (soalUntung && berkala)) bagian.push(jualan(ws, t, now));
   const soalSupplier = /\b(?:supplier|pemasok)(?:nya)?\b/.test(t), sisa = t.replace(/\b(?:supplier|pemasok)(?:nya)?\b|\b(?:omzet|omset|laba|untung|modal|margin|hpp)(?:nya)?\b/g, " ");
   if (/\b(?:stok|stock|bahan|menipis|habis|kurang)(?:nya)?\b/.test(sisa)) {
-    const stok = jawabStaf(ws, sisa, now), lampau = !bagian.length && readDataQuestion(t, tgl(now), ws.offers, ws.items).timed;
-    bagian.push(lampau ? { ...stok, teks: `${STOCK_IS_NOW}\n\n${stok.teks}` } : stok);
+    const stok = jawabStaf(ws, sisa, now), kepala = bagian.length ? STOCK_LABEL : readDataQuestion(t, tgl(now), ws.offers, ws.items).timed ? STOCK_IS_NOW : "";
+    bagian.push(kepala ? { ...stok, teks: `${kepala}\n\n${stok.teks}` } : stok);
   }
   if (soalSupplier) bagian.push(supplierBahan(ws, t, now));
   if (bagian.length) return { teks: bagian.map((b) => b.teks).join("\n\n"), pikir: bagian.flatMap((b) => b.pikir), langkah: bagian.flatMap((b) => b.langkah) };

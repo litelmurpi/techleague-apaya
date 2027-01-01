@@ -10,6 +10,8 @@ export type AskedPeriod = { from: string; to: string; label: string };
 export const DEFAULT_PERIOD = "7 hari terakhir";
 /** Only the stock of this moment is known, so a question about another time is told so. */
 export const STOCK_IS_NOW = "Stok untuk waktu lain belum bisa ditampilkan. Ini stok sekarang.";
+/** Above the stock in an answer that also has sales figures: their period is not the time of the stock. */
+export const STOCK_LABEL = "Stok saat ini:";
 export const UNKNOWN_PERIOD = "Periode itu belum bisa dihitung. Coba hari ini, kemarin, minggu lalu, bulan lalu, tahun lalu, atau 90 hari terakhir.";
 
 const MONTHS = "januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|jan|feb|mar|apr|jun|jul|agu|ags|sep|sept|okt|nov|des";

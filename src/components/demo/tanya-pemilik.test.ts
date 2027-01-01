@@ -27,6 +27,7 @@ describe("pertanyaan data dari Pemilik", () => {
   });
   it("bilang kalau stok waktu lain belum bisa ditampilkan", () => {
     expect(tanya("stok susu oat kemarin berapa")).toBe(`Stok untuk waktu lain belum bisa ditampilkan. Ini stok sekarang.\n\n${tanya("stok susu oat berapa")}`);
+    expect(tanya("omzet hari ini dan stok susu oat kemarin berapa")).toContain(`Stok saat ini:\n\n${tanya("stok susu oat berapa")}`);
   });
   it("menjawab stok dan supplier dalam satu pertanyaan, dan menyebut yang belum ada", () => {
     const t = tanya("Stok susu oat berapa dan suppliernya siapa?");
