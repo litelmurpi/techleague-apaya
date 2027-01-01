@@ -18,6 +18,7 @@ import { dispatchEvents, queueCounts } from "./dispatcher";
 import { createEmailSender } from "./email";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
+import { getForecast } from "./forecasts";
 import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { listInbox, markInboxSeen } from "./inbox";
@@ -209,6 +210,10 @@ export function createHandlers(
       const params = new URL(request.url).searchParams;
       return ok(await getSalesAnalytics(db, actor, { from: params.get("from") ?? undefined, to: params.get("to") ?? undefined }), rid);
     }),
+
+    forecastsGet: authed({ write: false }, async ({ request, db, rid, actor }) =>
+      ok(await getForecast(db, actor, { horizon: new URL(request.url).searchParams.get("horizon") ?? undefined }), rid)
+    ),
 
     draftApprove: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => {
       const body = await readJson(request);
