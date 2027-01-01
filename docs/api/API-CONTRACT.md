@@ -497,7 +497,7 @@ Status: **In review** on branch `feat/custom-automations`, from `dev` `4812361`.
 - **No model.** Every result is calculated from the database. The text of a note is stored and shown, never followed as an instruction.
 - **Purchases stay with the owner.** A stock check only makes ordinary `PENDING` or `BLOCKED` drafts for Persetujuan. It makes none while a short item is in an open draft (also one past its 24 hours) or on an order that has not fully arrived; the run is then `LINKED`. It also makes none below the margin limit, or while the menu has another open plan, because only the owner replaces a plan (Azfa, PR #10).
 - **One run per slot**, under the outlet lock and with a unique index. After a stop only the latest missed slot runs. A task that fails stays due and does not stop the others.
-- **Results** go to the Inbox as `INFO` with kind `AUTOMATION`, the 20 latest. `DRAFTED` and `LINKED` runs are not repeated there: their drafts have their own entry.
+- **Results** go to the Inbox as `INFO` with kind `AUTOMATION`, the 20 latest. A run with `draftIds` is not repeated there: its drafts have their own entry. A `LINKED` run without them, because the item is already ordered and not yet here, is shown. An entry that ran 15 minutes or more after its slot says both times.
 - **Audit:** settings and runs by hand carry the owner; a plan made by a schedule has `actorRole` `SYSTEM` and no actor.
 
 | Route | Body and result |
@@ -512,6 +512,7 @@ Status: **In review** on branch `feat/custom-automations`, from `dev` `4812361`.
 
 For Ilyas:
 - Send `kind` and the numbers of the form instead of a prompt: `agent`, `destination`, `prompt`, `note: true` and `report: true` of the demo are not used.
+- Show next to the time of a task that it can run later: "Paling lambat dijalankan pukul 07.00 hari berikutnya." Do not promise the exact hour. A run has `slotAt` (planned) and `createdAt` (when it ran).
 - `email` is 400. Your report emails (PR #40) can be connected to the runs once both are on `dev`, only to confirmed addresses.
 - The inbox has a new `kind`, so a `Record<InboxItem["kind"], ...>` needs an `AUTOMATION` entry.
 

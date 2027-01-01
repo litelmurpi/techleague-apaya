@@ -240,6 +240,8 @@ describe("what a task reports", () => {
     const again = await runNow(task.id);
     expect(again).toMatchObject({ status: "LINKED", draftIds: [] });
     expect(again.summary).toContain("Sudah dipesan di");
+    // No draft is open any more, so the run itself has to tell the owner.
+    expect((await listInbox(db, owner, NOW)).filter((e) => e.kind === "AUTOMATION" || e.kind === "PO_DRAFT")).toMatchObject([{ kind: "AUTOMATION", id: again.id, detail: again.summary }]);
     expect(await drafts()).toHaveLength(before);
     for (const o of (await listOpenOrders(db, staff)).items) {
       await receiveStock(db, staff, { poRef: o.poRef, items: o.lines.map((l) => ({ itemId: l.itemId, qty: l.remaining, unit: l.unit })), reason: "Barang datang", idempotencyKey: nextKey() }, NOW);
@@ -276,6 +278,19 @@ describe("what a task reports", () => {
     const inbox = await listInbox(db, owner, NOW);
     expect(inbox.filter((e) => e.kind === "AUTOMATION")).toMatchObject([{ title: "Gas", detail: "Beli gas", status: "INFO", isNew: true }]);
     expect(inbox.some((e) => e.kind === "PO_DRAFT")).toBe(true);
+    const again = await runNow((await stock()).id); // points to that draft
+    expect(again).toMatchObject({ status: "LINKED", draftIds: [expect.any(String)] });
+    expect((await listInbox(db, owner, NOW)).filter((e) => e.kind === "AUTOMATION")).toHaveLength(1);
+  });
+
+  it("says when a task ran long after its hour", async () => {
+    const { owner, create, schedule } = await scenario();
+    await create({ kind: "NOTE", name: "Gas", note: "Beli gas", time: "21:00" });
+    const details = async () => (await listInbox(db, owner, NOW)).filter((e) => e.kind === "AUTOMATION").map((e) => e.detail);
+    await schedule(wib("2026-12-24", "21:05"));
+    expect(await details()).toEqual(["Beli gas"]);
+    await schedule(wib("2026-12-26", "07:00"));
+    expect((await details())[0]).toMatch(/^Beli gas · dijadwalkan 25 Des.*21\.00\.00 WIB, dijalankan 26 Des.*07\.00\.00 WIB$/);
   });
 });
 

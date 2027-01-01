@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { catalogOffers, customAutomationRuns, customAutomations, outlets, workspaces } from "@/db/schema";
 import type { Database, Executor, Tx } from "@/db/types";
 import { periodLabel } from "@/lib/analytics-view";
@@ -297,13 +297,13 @@ export async function listCustomAutomations(db: Database, actor: ActorScope): Pr
   return { items: rows.map((r) => toView(r.row, r.timezone)), runs: runs.map((r) => toRun(r.run)) };
 }
 
-/** Newest first, with the name of their task. */
-export function latestRuns(ex: Executor, outletId: string, limit: number, statuses: AutomationRun["status"][] = ["SENT", "DRAFTED", "LINKED"]) {
+/** Newest first, with the name of their task. `withoutDrafts` leaves out the runs that made or point to a draft. */
+export function latestRuns(ex: Executor, outletId: string, limit: number, { withoutDrafts = false } = {}) {
   return ex
     .select({ run: customAutomationRuns, name: customAutomations.name })
     .from(customAutomationRuns)
     .innerJoin(customAutomations, eq(customAutomations.id, customAutomationRuns.automationId))
-    .where(and(eq(customAutomations.outletId, outletId), inArray(customAutomationRuns.status, statuses)))
+    .where(and(eq(customAutomations.outletId, outletId), withoutDrafts ? sql`${customAutomationRuns.draftIdsJson} = '[]'::jsonb` : undefined))
     .orderBy(desc(customAutomationRuns.createdAt), desc(customAutomationRuns.id))
     .limit(limit);
 }

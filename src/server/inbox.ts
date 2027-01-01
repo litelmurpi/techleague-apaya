@@ -97,13 +97,16 @@ async function taskEntries(db: Database, actor: ActorScope): Promise<Entry[]> {
   });
 }
 
-/** Runs that made or point to a draft are left out: that draft has its own entry. */
+/** From this delay on, an entry says when the task was planned: the cron runs once a day, so a task can run hours late. */
+const LATE_MS = 15 * 60 * 1000;
+
+/** Runs that made or point to a draft are left out: that draft has its own entry. One that waits for an ordered delivery has none, so it stays. */
 async function automationEntries(db: Database, outletId: string): Promise<Entry[]> {
-  return (await latestRuns(db, outletId, MAX_NEWS, ["SENT"])).map(({ run, name }) => ({
+  return (await latestRuns(db, outletId, MAX_NEWS, { withoutDrafts: true })).map(({ run, name }) => ({
     id: run.id,
     kind: "AUTOMATION",
     title: name,
-    detail: run.summary,
+    detail: run.slotAt && run.createdAt.getTime() - run.slotAt.getTime() >= LATE_MS ? `${run.summary} · dijadwalkan ${formatWib(run.slotAt.getTime())}, dijalankan ${formatWib(run.createdAt.getTime())}` : run.summary,
     status: "INFO",
     createdAt: run.createdAt.toISOString(),
     aiSummary: null,
