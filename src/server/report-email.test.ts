@@ -142,6 +142,16 @@ describe("report delivery", () => {
     expect(await deliveries(id)).toMatchObject([{ status: "SENT", attempts: 2 }]);
   });
 
+  it("keeps the newer result when an old retry fails after the owner already sent the report", async () => {
+    const { owner, mail, confirmed, deliveries } = await scenario(), id = await confirmed(), later = (hours: number) => new Date(NEXT.getTime() + hours * 3_600_000);
+    await runSchedules(db, { outletId: owner.outletId, now: NEXT });
+    await deliverScheduledReports(db, async () => { throw new EmailRejected("no"); }, NEXT, 0);
+    // The owner presses the button while the retry is still waiting for the provider.
+    const slow = async () => { await sendLatestReport(db, owner, id, mail.send, later(24)); throw new EmailRejected("no"); };
+    expect(await deliverScheduledReports(db, slow, later(24), 0)).toEqual({ emailsSent: 0, failedEmails: 1 });
+    expect(await deliveries(id)).toMatchObject([{ status: "SENT", attempts: 3 }]);
+  });
+
   it("sends nothing after the address is removed", async () => {
     const { owner, mail, confirmed } = await scenario(), id = await confirmed();
     await runSchedules(db, { outletId: owner.outletId, now: NEXT });

@@ -85,12 +85,13 @@ export const isSalesPart = (part: string) => SALES_WORD.test(part) && !/\bsto(?:
 const SALES_WORD = /\b(?:omzet|omset|laba|untung|penjualan|pendapatan|terjual|laku|laris)(?:nya)?\b/;
 
 /** Every ingredient of a question that joins several, each read on its own: in "susu dan biji kopi" the longer name must not win. */
-function readItems<T extends { name: string }>(text: string, items: T[]): T[] {
+function readItems<M extends { name: string }, T extends { name: string }>(text: string, menu: M[], items: T[]): T[] {
   const named = new Set<T>();
   for (const part of partsOf(text)) {
     if (isSalesPart(part)) continue;
+    // A full ingredient name counts even when a menu has the same one; a partial name is not read out of a menu's name.
     const full = takeNames(wordsOf(part), items).found;
-    for (const item of full.length ? full : likeNames(part, items, new Set())) named.add(item);
+    for (const item of full.length ? full : likeNames(takeNames(wordsOf(part), menu).rest, items, new Set())) named.add(item);
   }
   return [...named];
 }
@@ -104,6 +105,6 @@ export function readDataQuestion<M extends { name: string }, I extends { name: s
     period,
     timed,
     menu: offers.found.length ? offers.found : likeNames(rest, menu, COMMON_IN_MENU),
-    items: readItems(rest, items),
+    items: readItems(text, menu, items),
   };
 }

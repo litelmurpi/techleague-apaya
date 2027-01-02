@@ -1,5 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { outlets, reportDeliveries, reportRecipients, reports, workspaces } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import { MAX_RECIPIENTS, type ReportRecipient, type ReportRecipients } from "@/lib/report-email-view";
@@ -152,7 +152,7 @@ export function renderReport(report: Pick<ReportRow, "jobType" | "periodStart" |
 /** One attempt, repeated once with the same key when the provider did not answer: Resend sends one email per key. */
 async function deliver(db: Database, send: SendEmail, delivery: { id: string; attempts: number }, to: string, content: ReturnType<typeof renderReport>, now: Date): Promise<boolean> {
   const email = { to, ...content, idempotencyKey: `report:${delivery.id}:${delivery.attempts}` };
-  const save = (set: Partial<typeof reportDeliveries.$inferInsert>) => db.update(reportDeliveries).set({ ...set, updatedAt: now }).where(eq(reportDeliveries.id, delivery.id));
+  const save = (set: Partial<typeof reportDeliveries.$inferInsert>, ...only: SQL[]) => db.update(reportDeliveries).set({ ...set, updatedAt: now }).where(and(eq(reportDeliveries.id, delivery.id), ...only));
   for (let turn = 0; ; turn++) {
     try {
       const providerId = await send(email);
@@ -161,7 +161,8 @@ async function deliver(db: Database, send: SendEmail, delivery: { id: string; at
     } catch (error) {
       if (turn === 0 && !(error instanceof EmailRejected)) continue;
       console.error("Report email failed", delivery.id, error instanceof Error ? error.message : error);
-      await save({ status: "FAILED" });
+      // A newer claim, such as the owner sending by hand meanwhile, owns the row now. A success above is always kept: that email left.
+      await save({ status: "FAILED" }, eq(reportDeliveries.attempts, delivery.attempts));
       return false;
     }
   }
