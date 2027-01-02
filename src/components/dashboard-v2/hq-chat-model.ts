@@ -1,0 +1,71 @@
+// Pure view mapping for the Chat HQ page: threads are the existing routing targets over the
+// workspace chat (ws.chat). No business logic here; every number comes from workspace-model.
+import type { ChatMessage, PoDraft, Route, Workspace } from "@/lib/workspace-model";
+
+const TOOL_LABEL: Record<string, string> = {
+  get_outlet_context: "Baca konteks outlet",
+  parse_goal: "Pahami tujuan",
+  resolve_offer: "Cari produk/paket",
+  policy_guardrail: "Cek kebijakan",
+  get_offer_cost: "Hitung HPP",
+  evaluate_margin: "Cek margin",
+  propose_pricing_options: "Siapkan opsi harga",
+  check_stock: "Cek stok",
+  compare_supplier_quotes: "Bandingkan pemasok",
+  prepare_po_draft: "Siapkan draf PO",
+  generate_promo_poster: "Siapkan poster",
+  draft_copy_preview: "Tulis copy pratinjau",
+  get_campaign_evaluation: "Evaluasi promo",
+  delegate_finance: "Teruskan ke Finance",
+  delegate_read: "Teruskan ke divisi terkait",
+  get_sales_summary: "Ringkas penjualan",
+  get_demand_forecast: "Prakirakan permintaan",
+  get_demand_pattern: "Baca pola penjualan",
+  get_inventory_status: "Cek stok bahan",
+  get_operational_stock: "Cek stok bahan",
+  get_related_context: "Baca resep dan stok",
+  get_menu_recipe: "Baca resep",
+  preview_promo: "Tulis copy pratinjau",
+  get_active_promotions: "Lihat promo aktif",
+  get_my_tasks: "Lihat tugas",
+  get_staff_context: "Lihat menu outlet",
+  "model.generate": "Hubungi model AI",
+};
+
+/** Business label for a trace step; unknown tools fall back to readable words. */
+export function stepLabel(tool: string): string {
+  return TOOL_LABEL[tool] ?? tool.replaceAll("_", " ");
+}
+
+/** The chat plus every draft its cards may point to: as stored on the server. */
+export type ChatView = Pick<Workspace, "chat"> & { drafts: Pick<PoDraft, "id" | "planId" | "status" | "supersededBy">[] };
+
+export function threadMessages(ws: Pick<Workspace, "chat">, route: Route): ChatMessage[] {
+  return ws.chat.filter((m) => m.route === route);
+}
+
+/** A thread needs the owner when its latest reply offers price options or asks to replace a plan, or a draft it proposed still waits. */
+export function threadNeedsAction(ws: ChatView, route: Route): boolean {
+  const msgs = threadMessages(ws, route);
+  const last = msgs.at(-1);
+  if (last?.role === "agent" && last.cards?.some((c) => (c.type === "pricing" && c.actionable) || c.type === "replace")) return true;
+  return msgs.some((m) =>
+    m.cards?.some((c) => c.type === "approval" && c.draftIds.some((id) => ["PENDING", "STALE"].includes(ws.drafts.find((d) => d.id === id)?.status ?? ""))),
+  );
+}
+
+/** Drafts to show for an approval card: each draft, followed by the drafts of a revision it was
+ *  superseded by when no chat message shows those (a revision made from the card itself). */
+export function draftsForCard(ws: ChatView, ids: string[]): string[] {
+  const shown = new Set(ws.chat.flatMap((m) => m.cards?.flatMap((c) => (c.type === "approval" ? c.draftIds : [])) ?? []));
+  const out: string[] = [];
+  const visit = (id: string) => {
+    if (out.includes(id)) return;
+    out.push(id);
+    const d = ws.drafts.find((x) => x.id === id);
+    if (d?.status !== "SUPERSEDED" || !d.supersededBy) return;
+    for (const next of ws.drafts.filter((x) => x.planId === d.supersededBy && !shown.has(x.id))) visit(next.id);
+  };
+  ids.forEach(visit);
+  return out;
+}

@@ -28,7 +28,7 @@ async function scenario() {
   const owner = (await createDemoSession(db, "kedai-kopi-senja", at(0))).actor;
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
   const [oat] = await db.select().from(inventoryItems).where(and(eq(inventoryItems.outletId, owner.outletId), eq(inventoryItems.name, "Susu Oat")));
-  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
+  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Es Kopi Oat")));
   const count = async (counted: number, now: Date) => {
     const [stock] = await db.select().from(inventorySnapshots).where(eq(inventorySnapshots.inventoryItemId, oat.id));
     await adjustStock(db, owner, { items: [{ itemId: oat.id, counted, unit: "ml", version: stock.version }], reason: "Hitung fisik", idempotencyKey: next() }, now);
@@ -67,7 +67,7 @@ describe("owner inbox", () => {
     await s.plan(at(1));
     const [draft] = await listDrafts(db, s.owner, {}, at(1));
     const waiting = (await s.inbox(at(2))).filter((i) => i.kind === "PO_DRAFT");
-    expect(waiting).toMatchObject([{ id: draft.id, status: "OPEN", title: "Draf PO Paket Wisuda", detail: expect.stringContaining("menunggu persetujuan") }]);
+    expect(waiting).toMatchObject([{ id: draft.id, status: "OPEN", title: "Draf PO Es Kopi Oat", detail: expect.stringContaining("menunggu persetujuan") }]);
     await approveDraft(db, s.owner, draft.id, { idempotencyKey: next(), version: 1 }, at(3));
     expect((await s.inbox(at(4))).filter((i) => i.kind === "PO_DRAFT")).toEqual([]);
   });

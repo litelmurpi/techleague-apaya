@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Promo } from "@/components/dashboard/promo";
 
-export const metadata: Metadata = { title: "Promo & Poster" };
+export const metadata: Metadata = { title: "Promo" };
 
+// Isinya dari Kerangka di layout, yang membaca alamat.
 export default function Page() {
-  return <Promo />;
+  return null;
 }

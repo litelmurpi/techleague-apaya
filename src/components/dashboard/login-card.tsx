@@ -1,134 +1,151 @@
 "use client";
+// Halaman masuk dan daftar. Akun sungguhan diperiksa server; dua tombol demo membuka kedai contoh sebagai Pemilik atau Staf.
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { ArrowLeft, Coffee, KeyRound, LogIn, Mail, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
-import { movePreset, moveSession } from "@/lib/session-role";
-import type { Role } from "@/lib/workspace-model";
-import { actions } from "@/lib/workspace-store";
-import { Btn, Field, inputCls } from "./ui";
-import { ThemeToggle, useThemeScope } from "./theme-toggle";
+import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { LogIn, ShieldCheck, ShoppingBasket, UserPlus } from "lucide-react";
+import { Gaya, Karakter } from "@/components/dashboard-v2/bagian";
+import { AGEN } from "@/components/dashboard-v2/bahasa";
+import { STYLE } from "@/components/dashboard-v2/gaya";
+import { pintu } from "@/components/dashboard-v2/pintu";
+import { urbanist } from "@/components/huruf";
+import { LogoKopilot } from "@/components/kopilot";
+import { SignInDivider, SignInField, SignInPage } from "@/components/ui/sign-in";
+import { ApiFailure, api } from "@/lib/api";
+import type { AgentKey, Role } from "@/lib/workspace-model";
 
-const QUICK: { label: string; detail: string; ws: string; preset: string; role: Role; icon: LucideIcon; tag: string }[] = [
-  { label: "Masuk sebagai Pemilik", detail: "Kedai Kopi Senja · F&B", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "OWNER", icon: ShieldCheck, tag: "OWNER" },
-  { label: "Masuk sebagai Staf", detail: "Kedai Kopi Senja · uji AT-09", ws: "ws-kopi-senja", preset: "kedai-kopi-senja", role: "STAFF", icon: UserRound, tag: "STAFF" },
-  { label: "Coba kedai kedua", detail: "Kedai Kopi Pagi · F&B", ws: "ws-kopi-pagi", preset: "kedai-kopi-pagi", role: "OWNER", icon: Coffee, tag: "OWNER" },
-];
+const KERJA: [AgentKey, string][] = [["OPS", "Memantau stok dari setiap penjualan"], ["FINANCE", "Menghitung laba dan membuat laporan"], ["HQ", "Merangkum kondisi kedai"], ["CREATIVE", "Membuat poster dan teks promo"]];
+const PRESET = "kedai-kopi-senja";
+
+const TAUTAN = "font-semibold text-[var(--cb-text)] underline underline-offset-4";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function Bingkai({ judul, foto, children }: { judul: string; foto: string; children: ReactNode }) {
+  return (
+    <div className={`${urbanist.variable} cb min-h-[100dvh]`} data-theme="light" data-palette="mono">
+      <style>{STYLE}</style>
+      <Gaya />
+      <SignInPage
+        title={judul}
+        heroImageSrc={foto}
+        brand={<Link href="/" aria-label="Kopilot, ke beranda" className="self-start"><LogoKopilot className="h-9 w-auto text-[#251C18]" /></Link>}
+        cards={KERJA.map(([a, t]) => <div key={a} className="flex items-start gap-3 rounded-[20px] bg-[rgba(252,252,251,.92)] p-3.5 text-[#121212]"><Karakter agen={a} ukuran={36} /><p className="min-w-0 text-[13.5px] leading-snug"><b className="block text-[14.5px] font-semibold">{AGEN[a].nama}</b>{t}</p></div>)}
+      >
+        {children}
+      </SignInPage>
+    </div>
+  );
+}
+
+/** Membuka sesi lalu masuk ke dashboard. */
+function useMasuk() {
+  const router = useRouter(), [galat, setGalat] = useState(""), [sibuk, setSibuk] = useState(false);
+
+  async function masuk(buka: () => Promise<unknown>) {
+    setSibuk(true); setGalat("");
+    try { await buka(); }
+    catch (e) { setSibuk(false); return setGalat(e instanceof Error ? e.message : "Belum bisa masuk. Coba lagi."); }
+    // Sesi barunya dibaca dulu, supaya dashboard tidak sempat menampilkan isi sesi sebelumnya.
+    await pintu.muatUlang();
+    router.push("/dashboard");
+  }
+  return { galat, setGalat, sibuk, masuk };
+}
 
 export function LoginCard() {
-  const router = useRouter();
-  useThemeScope();
-  const [error, setError] = useState<string | null>(null);
-
-  async function enter({ ws, preset, role }: Pick<(typeof QUICK)[number], "ws" | "preset" | "role">) {
-    try {
-      // A session from an earlier visit follows the choice made here.
-      await moveSession(role);
-      await movePreset(preset);
-    } catch (e) {
-      return setError(e instanceof Error ? e.message : "Sesi gagal diganti.");
-    }
-    actions.enterDemo(ws, role);
-    router.push(role === "STAFF" ? "/dashboard/pos" : "/dashboard");
-  }
-
-  function submit(e: FormEvent<HTMLFormElement>) {
+  const { galat, setGalat, sibuk, masuk } = useMasuk();
+  const demo = (role: Role) => masuk(async () => {
+    // Sesi dari kunjungan sebelumnya dipindah ke kedai contoh; tanpa sesi, demo baru dibuat sebagai Pemilik.
+    await api("/api/demo/preset", { body: { presetKey: PRESET } }).catch((e) => {
+      if (e instanceof ApiFailure && e.status === 401) return api("/api/demo", { body: { presetKey: PRESET } });
+      throw e;
+    });
+    await api("/api/demo/role", { body: { role } });
+  });
+  function akun(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const email = String(f.get("email") ?? "").trim();
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Masukkan alamat email yang valid.");
-    if (String(f.get("password") ?? "").length < 6) return setError("Kata sandi minimal 6 karakter.");
-    setError(null);
-    void enter(QUICK[0]);
+    const f = new FormData(e.currentTarget), email = String(f.get("email") ?? "").trim(), password = String(f.get("password") ?? "");
+    if (!EMAIL.test(email)) return setGalat("Periksa lagi alamat emailnya.");
+    if (!password) return setGalat("Masukkan passwordmu.");
+    void masuk(() => api("/api/auth/login", { body: { email, password } }));
   }
 
   return (
-    <div className="d-app flex min-h-dvh flex-col bg-[var(--d-canvas)] text-[var(--d-ink)]">
-      <header className="flex h-14 items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="inline-flex h-9 items-center gap-2 rounded-lg px-2 text-[14px] font-medium hover:bg-[var(--d-soft)]">
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Beranda
-        </Link>
-        <span className="flex items-center gap-3">
-          <ThemeToggle className="h-9 rounded-lg px-2 text-[13px] font-medium text-[var(--d-mute)] hover:bg-[var(--d-soft)] hover:text-[var(--d-ink)]" showLabel />
-        </span>
-      </header>
+    <Bingkai judul="Masuk ke usahamu" foto="/images/cafe-barista.webp">
+      <form className="grid gap-4" onSubmit={akun} onChange={() => setGalat("")} noValidate>
+        <SignInField label="Email" name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={120} placeholder="nama@usaha.id" />
+        <SignInField label="Password" name="password" type="password" autoComplete="current-password" maxLength={128} />
+        {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+        <button type="submit" className="cb-btn cb-btn-ink h-13! w-full text-[15px]!" disabled={sibuk}><LogIn size={17} aria-hidden="true" />{sibuk ? "Memeriksa" : "Masuk"}</button>
+      </form>
+      <SignInDivider>atau coba demo</SignInDivider>
+      <div className="grid grid-cols-2 gap-3">
+        {([["OWNER", "Pemilik", ShieldCheck], ["STAFF", "Staf", ShoppingBasket]] as const).map(([r, t, Ikon]) => <button key={r} type="button" className="cb-btn h-13! text-[15px]!" disabled={sibuk} onClick={() => void demo(r)} aria-label={`Coba demo sebagai ${t}`}><Ikon size={17} aria-hidden="true" />{t}</button>)}
+      </div>
+      <p className="cb-muted text-center">Belum punya akun? <Link href="/daftar" className={TAUTAN}>Buat akun</Link></p>
+    </Bingkai>
+  );
+}
 
-      <main className="flex flex-1 items-center justify-center px-4 pb-10">
-        <div className="d-step-in grid w-full max-w-[920px] overflow-hidden rounded-[20px] border border-[var(--d-line)] bg-[var(--d-surface)] shadow-[0_20px_60px_rgba(17,18,17,0.08)] md:grid-cols-[1fr_1fr]">
-          <section className="flex flex-col gap-5 p-6 sm:p-8">
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-9 place-items-center rounded-[10px] bg-[var(--d-ink)] text-[var(--d-on-ink)]" aria-hidden="true">
-                <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor">
-                  <rect x="2" y="2" width="7" height="7" rx="1.5" />
-                  <rect x="11" y="2" width="7" height="7" rx="3.5" />
-                  <rect x="2" y="11" width="7" height="7" rx="1.5" />
-                  <rect x="11" y="11" width="7" height="7" rx="1.5" opacity="0.45" />
-                </svg>
-              </span>
-              <span className="text-[16px] font-semibold">AI Headquarters</span>
-            </div>
-            <div>
-              <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Masuk ke workspace</h1>
-              <p className="mt-1 text-[14.5px] text-[var(--d-mute)]">Kelola promo, draf PO dan evaluasi usahamu.</p>
-            </div>
-            <form onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
-              <Field label="Email">
-                <span className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-3 size-4 text-[var(--d-mute)]" aria-hidden="true" />
-                  <input name="email" type="email" autoComplete="email" required className={`${inputCls} pl-9`} placeholder="pemilik@usaha.id" />
-                </span>
-              </Field>
-              <Field label="Kata sandi">
-                <span className="relative">
-                  <KeyRound className="pointer-events-none absolute left-3 top-3 size-4 text-[var(--d-mute)]" aria-hidden="true" />
-                  <input name="password" type="password" autoComplete="current-password" required minLength={6} className={`${inputCls} pl-9`} />
-                </span>
-              </Field>
-              {error ? (
-                <p role="alert" className="text-[13.5px] text-[var(--d-danger)]">
-                  {error}
-                </p>
-              ) : null}
-              <Btn type="submit" variant="primary" icon={LogIn} className="mt-1 w-full">
-                Masuk
-              </Btn>
-            </form>
-            <p className="rounded-[10px] bg-[var(--d-soft)] px-3 py-2 text-[12.5px] text-[var(--d-mute)]">
-              Mockup frontend: sesi demo lokal di browser ini, belum terhubung ke autentikasi backend.
-            </p>
-          </section>
+export function DaftarCard() {
+  const { galat, setGalat, sibuk, masuk } = useMasuk();
+  function daftar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), isi = (k: string) => String(f.get(k) ?? "").trim(), password = String(f.get("password") ?? "");
+    if (isi("nama").length < 2) return setGalat("Isi namamu, minimal 2 huruf.");
+    if (isi("usaha").length < 3) return setGalat("Isi nama usahanya, minimal 3 huruf.");
+    if (!EMAIL.test(isi("email"))) return setGalat("Periksa lagi alamat emailnya.");
+    if (password.length < 8) return setGalat("Password minimal 8 karakter.");
+    void masuk(() => api("/api/auth/register", { body: { name: isi("nama"), businessName: isi("usaha"), email: isi("email"), password } }));
+  }
+  return (
+    <Bingkai judul="Buat akun" foto="/images/cafe-interior.webp">
+      <form className="grid gap-4" onSubmit={daftar} onChange={() => setGalat("")} noValidate>
+        <SignInField label="Nama" name="nama" autoComplete="name" maxLength={60} />
+        <SignInField label="Nama usaha" name="usaha" autoComplete="organization" maxLength={60} />
+        <SignInField label="Email" name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="nama@usaha.id" />
+        <SignInField label="Password, minimal 8 karakter" name="password" type="password" autoComplete="new-password" maxLength={128} />
+        {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+        <button type="submit" className="cb-btn cb-btn-ink h-13! w-full text-[15px]!" disabled={sibuk}><UserPlus size={17} aria-hidden="true" />{sibuk ? "Membuat akun" : "Buat akun"}</button>
+      </form>
+      <p className="cb-muted text-center">Sudah punya akun? <Link href="/login" className={TAUTAN}>Masuk</Link></p>
+    </Bingkai>
+  );
+}
 
-          <section className="flex flex-col gap-3 border-t border-[var(--d-line)] bg-[var(--d-rail)] p-6 text-white sm:p-8 md:border-l md:border-t-0">
-            <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-              <Coffee className="size-4 text-[var(--d-rail-mute)]" aria-hidden="true" />
-              Masuk cepat sesi demo
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {QUICK.map((q) => (
-                <li key={q.label}>
-                  <button
-                    type="button"
-                    onClick={() => enter(q)}
-                    className="flex w-full items-center gap-3 rounded-[12px] border border-[#26292a] bg-[var(--d-rail-2)] p-3 text-left transition-colors hover:border-[#3a3e40] hover:bg-[#1d2021]"
-                  >
-                    <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[#262829]">
-                      <q.icon className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[14.5px] font-medium">{q.label}</span>
-                      <span className="block truncate text-[12.5px] text-[var(--d-rail-mute)]">{q.detail}</span>
-                    </span>
-                    <span className="rounded-md bg-[#2b2e2f] px-1.5 py-0.5 font-mono text-[11px] text-[#cfd1cd]">{q.tag}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-auto pt-2 text-[12.5px] text-[var(--d-rail-mute)]">Data contoh sintetis. Reset kapan saja dari sidebar.</p>
-          </section>
-        </div>
-      </main>
-    </div>
+const pantauTanda = (f: () => void) => { window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); };
+
+/** Dibuka dari tautan undangan. Tokennya di belakang tanda #, jadi tidak ikut terkirim ke log server. */
+export function UndanganCard() {
+  const token = useSyncExternalStore(pantauTanda, () => window.location.hash.slice(1), () => null);
+  const [cek, setCek] = useState<{ token: string; info: { name: string; businessName: string } | null; pesan: string } | null>(null), { galat, setGalat, sibuk, masuk } = useMasuk();
+  useEffect(() => {
+    if (token === null) return;
+    let batal = false;
+    api<{ name: string; businessName: string }>("/api/auth/invite", { body: { token } }).then((info) => ({ token, info, pesan: "" }), (e: unknown) => ({ token, info: null, pesan: e instanceof Error ? e.message : "Undangan belum bisa dibuka. Coba lagi." }))
+      .then((hasil) => { if (!batal) setCek(hasil); });
+    return () => { batal = true; };
+  }, [token]);
+  const kini = cek?.token === token ? cek : null, foto = "/images/cafe-evening.webp";
+  if (!kini) return <Bingkai judul="Undangan staf" foto={foto}><p role="status" className="cb-muted">Memeriksa undangan</p></Bingkai>;
+  if (!kini.info) return <Bingkai judul="Undangan tidak bisa dibuka" foto={foto}><p className="text-[15px] leading-relaxed">{kini.pesan}</p><Link href="/login" className="cb-btn h-13! w-full text-[15px]!"><LogIn size={17} aria-hidden="true" />Ke halaman masuk</Link></Bingkai>;
+  function gabung(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), email = String(f.get("email") ?? "").trim(), password = String(f.get("password") ?? "");
+    if (!EMAIL.test(email)) return setGalat("Periksa lagi alamat emailnya.");
+    if (password.length < 8) return setGalat("Password minimal 8 karakter.");
+    void masuk(() => api("/api/auth/invite/accept", { body: { token, email, password } }));
+  }
+  return (
+    <Bingkai judul={`Gabung ke ${kini.info.businessName}`} foto={foto}>
+      <p className="text-[15px] leading-relaxed">Halo {kini.info.name}, buat akun stafmu untuk membuka Kasir, Stok, dan Tugas.</p>
+      <form className="grid gap-4" onSubmit={gabung} onChange={() => setGalat("")} noValidate>
+        <SignInField label="Email" name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="nama@email.com" />
+        <SignInField label="Password, minimal 8 karakter" name="password" type="password" autoComplete="new-password" maxLength={128} />
+        {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+        <button type="submit" className="cb-btn cb-btn-ink h-13! w-full text-[15px]!" disabled={sibuk}><UserPlus size={17} aria-hidden="true" />{sibuk ? "Membuka" : "Gabung"}</button>
+      </form>
+    </Bingkai>
   );
 }

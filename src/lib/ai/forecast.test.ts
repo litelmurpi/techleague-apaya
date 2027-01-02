@@ -11,10 +11,10 @@ const scope = { workspaceId: fixture.workspace.id, outletId: fixture.workspace.i
 const csv = "docs/local/data-science/synthetic/daily-sales.csv";
 const series = existsSync(csv)
   ? readFileSync(csv, "utf8").trim().split(/\r?\n/).slice(1).map(row => row.split(","))
-    .filter(row => row[1] === "paket-wisuda").map(row => ({ date: row[0], qty: Number(row[3]) }))
+    .filter(row => row[1] === "es-kopi-oat").map(row => ({ date: row[0], qty: Number(row[3]) }))
   : Array.from({ length: 32 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 18 + i)).toISOString().slice(0, 10), qty: i % 7 }));
 const request: ForecastRequest = { workspaceId: scope.workspaceId, outletId: scope.outletId, entityType: "offer",
-  entityId: "paket-wisuda", unit: "pcs", actualCutoff: "2026-12-19", horizon: 7, series, sourceKind: "synthetic" };
+  entityId: "es-kopi-oat", unit: "pcs", actualCutoff: "2026-12-19", horizon: 7, series, sourceKind: "synthetic" };
 const run = createForecastRunner();
 
 describe("numeric forecast", () => {

@@ -23,7 +23,7 @@ const HOUR = 3_600_000;
 async function scenario() {
   const owner = (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor;
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
-  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
+  const [paket] = await db.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Es Kopi Oat")));
   const sell = (key: string, qty: number, at = NOW) => createSale(db, staff, { cart: [{ offerId: paket.id, qty }], idempotencyKey: key }, at);
   const analytics = (from?: string, to?: string, now = NOW) => getSalesAnalytics(db, owner, { from, to }, now);
   return { owner, staff, paket, sell, analytics };
@@ -72,7 +72,7 @@ describe("sales analytics", () => {
     await db.update(catalogOffers).set({ priceIdr: 99_000 }).where(eq(catalogOffers.id, s.paket.id));
     const after = await s.analytics("2026-12-24", "2026-12-24");
     expect(after.actual).toMatchObject({ units: 2, revenueIdr: 44_000, cogsIdr: 25_000, grossProfitIdr: 19_000, grossMarginPct: 43.18, transactions: 1 });
-    expect(after.products).toEqual([{ offerId: s.paket.id, name: "Paket Wisuda", units: 2, revenueIdr: 44_000, cogsIdr: 25_000, grossProfitIdr: 19_000 }]);
+    expect(after.products).toEqual([{ offerId: s.paket.id, name: "Es Kopi Oat", units: 2, revenueIdr: 44_000, cogsIdr: 25_000, grossProfitIdr: 19_000 }]);
 
     await voidSale(db, s.owner, receipt.saleId, { reason: "Salah input", version: receipt.version, idempotencyKey: "v1" }, NOW);
     expect((await s.analytics("2026-12-24", "2026-12-24")).actual).toEqual(before);
@@ -109,6 +109,8 @@ describe("sales analytics", () => {
       ...(await byHand(s.owner.outletId, wib("2026-12-11"), new Date(NOW.getTime() - 7 * 24 * HOUR))),
     });
     expect(week.series.reduce((sum, p) => sum + p.previous!.revenueIdr, 0)).toBe(week.previous!.revenueIdr);
+    expect(week.series.reduce((sum, p) => sum + p.previous!.transactions, 0)).toBe(week.previous!.transactions);
+    expect(week.series.reduce((sum, p) => sum + (p.sales?.transactions ?? 0), 0)).toBe(week.actual.transactions);
   });
 
   it("splits a single day into hours, with hours still to come left empty", async () => {

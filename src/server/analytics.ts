@@ -54,8 +54,15 @@ async function salesRows(ex: Executor, outletId: string, timezone: string, start
     .where(inPeriod)
     .groupBy(sql`1`, saleLines.offerId, saleLines.offerName)
     .orderBy(sql`1`, saleLines.offerName);
-  return { rows, transactions: await ex.$count(sales, inPeriod) };
+  const perHour = await ex
+    .select({ hour: sql<string>`to_char(${sales.createdAt} at time zone ${timezone}, 'YYYY-MM-DD"T"HH24')`, transactions: sql`count(*)`.mapWith(Number) })
+    .from(sales)
+    .where(inPeriod)
+    .groupBy(sql`1`);
+  return { rows, perHour, transactions: countSales(perHour) };
 }
+
+const countSales = (hours: { transactions: number }[]) => hours.reduce((sum, h) => sum + h.transactions, 0);
 
 type Amounts = Pick<SalesTotals, "units" | "revenueIdr" | "cogsIdr">;
 
@@ -144,7 +151,7 @@ export async function loadStockInputs(ex: Executor, outletId: string, timezone: 
 export async function loadPeriodSales(ex: Executor, outletId: string, timezone: string, from: string, to: string) {
   const recordedFrom = await firstSaleDate(ex, outletId, timezone);
   const isRecorded = (date: string) => recordedFrom !== null && date >= recordedFrom;
-  const { rows, transactions } = await salesRows(ex, outletId, timezone, startOf(from, timezone), startOf(addDays(to, 1), timezone));
+  const { rows, perHour, transactions } = await salesRows(ex, outletId, timezone, startOf(from, timezone), startOf(addDays(to, 1), timezone));
   const dates = Array.from({ length: daysBetween(from, to) + 1 }, (_, i) => addDays(from, i));
   const observedDays = dates.filter(isRecorded).length;
   // A renamed product stays one row, under the name it was last sold with.
@@ -158,7 +165,7 @@ export async function loadPeriodSales(ex: Executor, outletId: string, timezone: 
     coverage: observedDays / dates.length,
     sourceKind: rows.length ? (rows.some((r) => r.synthetic) ? "synthetic" : "actual") : null,
   };
-  return { rows, dates, isRecorded, actual, products };
+  return { rows, perHour, dates, isRecorded, actual, products };
 }
 
 /** The statuses of the one insight per subject that counts now; the others are history. */
@@ -210,16 +217,16 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       const [{ timezone }] = await tx.select({ timezone: outlets.timezone }).from(outlets).where(eq(outlets.id, actor.outletId));
       const today = localDate(now, timezone);
       const { from, to, days } = resolvePeriod(input, today);
-      const { rows, dates, isRecorded, actual, products } = await loadPeriodSales(tx, actor.outletId, timezone, from, to);
+      const { rows, perHour, dates, isRecorded, actual, products } = await loadPeriodSales(tx, actor.outletId, timezone, from, to);
 
       // An unfinished day is compared with the same hours, never with a full day.
       const previousFrom = addDays(from, -days);
       const cutoff = new Date(now.getTime() - days * DAY);
-      let previousRows: typeof rows | null = null;
+      let past: Awaited<ReturnType<typeof salesRows>> | null = null;
       let previous: SalesAnalytics["previous"] = null;
       if (isRecorded(previousFrom)) {
         const p = await salesRows(tx, actor.outletId, timezone, startOf(previousFrom, timezone), to === today ? sql`${cutoff.toISOString()}::timestamptz` : startOf(from, timezone));
-        previousRows = p.rows;
+        past = p;
         previous = { period: { from: previousFrom, to: addDays(to, -days), timezone }, ...totalsOf(p.rows, p.transactions) };
       }
 
@@ -228,13 +235,19 @@ export async function getSalesAnalytics(db: Database, actor: ActorScope, input: 
       const slots = granularity === "hour" ? hoursOf(from) : dates;
       const previousSlots = granularity === "hour" ? hoursOf(previousFrom) : dates.map((d) => addDays(d, -days));
       const size = slots[0].length;
-      const bySlot = groupBy(rows, (r) => r.hour.slice(0, size));
-      const previousBySlot = groupBy(previousRows ?? [], (r) => r.hour.slice(0, size));
+      const slotOf = (r: { hour: string }) => r.hour.slice(0, size);
+      const pointsOf = (source: Pick<Awaited<ReturnType<typeof salesRows>>, "rows" | "perHour">) => {
+        const amounts = groupBy(source.rows, slotOf);
+        const counts = groupBy(source.perHour, slotOf);
+        return (slot: string) => ({ ...addUp(amounts.get(slot) ?? []), transactions: countSales(counts.get(slot) ?? []) });
+      };
+      const point = pointsOf({ rows, perHour });
+      const pastPoint = past && pointsOf(past);
       const [nowSlot, cutoffSlot] = [now, cutoff].map((at) => localHour(at, timezone).slice(0, size));
       const series: SalesPoint[] = slots.map((at, i) => ({
         at,
-        sales: isRecorded(at.slice(0, 10)) && at <= nowSlot ? addUp(bySlot.get(at) ?? []) : null,
-        previous: previousRows && (to !== today || previousSlots[i] <= cutoffSlot) ? addUp(previousBySlot.get(previousSlots[i]) ?? []) : null,
+        sales: isRecorded(at.slice(0, 10)) && at <= nowSlot ? point(at) : null,
+        previous: pastPoint && (to !== today || previousSlots[i] <= cutoffSlot) ? pastPoint(previousSlots[i]) : null,
       }));
 
       const stock = await loadStockInputs(tx, actor.outletId, timezone, now);

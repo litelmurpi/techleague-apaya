@@ -45,7 +45,7 @@ async function openPage() {
   const actor = await resolveActor(db, new Request(BASE, { headers: { cookie } }));
   page.scopePendingWrites({ actor, outlet: { id: actor.outletId } });
   const [offer] = await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId)).orderBy(catalogOffers.name);
-  const paket = (await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId))).find((o) => o.name === "Paket Wisuda") ?? offer;
+  const paket = (await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, actor.outletId))).find((o) => o.name === "Es Kopi Oat") ?? offer;
   return { ...page, write: page.createWriter(), actor, paket };
 }
 type Plan = { planId: string; replayed: boolean };
@@ -73,7 +73,7 @@ describe("writes without an answer", () => {
   });
 
   it("a chat message whose answer was lost keeps its id after a reload, so its draft is not replaced", async () => {
-    const body = { route: "HQ", message: "Siapkan 50 Paket Wisuda harga Rp22.000" };
+    const body = { route: "HQ", message: "Siapkan 50 Es Kopi Oat harga Rp22.000" };
     const send = async (page: Awaited<ReturnType<typeof openPage>>) => {
       const clientMessageId = await page.openWrite("/api/plans/chat", body);
       const reply = await api<{ plan: { id: string; draftIds: string[] }; replayed: boolean }>("/api/plans/chat", { body: { ...body, clientMessageId } });

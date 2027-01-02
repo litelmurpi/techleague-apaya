@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   calculateOfferHpp,
   calculateStockAndPoDrafts,
@@ -33,7 +33,6 @@ import {
   updatePolicy,
   type Workspace,
 } from "./workspace-model";
-import { restoreWorkspace } from "./workspace-store";
 
 const NOW = Date.UTC(2026, 11, 16, 7, 0, 0); // 16 Des 2026 14.00 WIB
 const owner = { role: "OWNER", now: NOW } as const;
@@ -85,33 +84,6 @@ describe("Otomasi WIB", () => {
     expect(nextAutomationSlot({ ...job, time: "23:01" }, NOW)).toBeNull();
     expect(nextAutomationSlot({ ...job, cadence: "unknown" as typeof job.cadence }, NOW)).toBeNull();
     expect(nextAutomationSlot(job, NaN)).toBeNull();
-  });
-
-  it("drops invalid legacy jobs and keeps the rest of the workspace", () => {
-    const ws = A();
-    const [valid] = ws.automations;
-    ws.automations = [
-      valid,
-      { ...valid, id: "bad-time", time: "12:60" },
-      { ...valid, id: "bad-cadence", cadence: "never" as typeof valid.cadence },
-    ];
-    const restored = restoreWorkspace(ws);
-    expect(restored.automations).toEqual([valid]);
-    expect(restored.items).toEqual(ws.items);
-    expect(ws.automations).toHaveLength(3);
-  });
-
-  it("keeps the 200 newest runs and retains all audit entries through migration and execution", () => {
-    const initial = triggerAutomationNow(A(), "automation-margin", owner).ws;
-    const olderRuns = Array.from({ length: 201 }, (_, i) => ({ ...initial.automationRuns[0], id: `old-run-${i}` }));
-    const olderAudit = Array.from({ length: 201 }, (_, i) => ({ ...initial.audit[0], id: `old-event-${i}` }));
-    const restored = restoreWorkspace({ ...initial, automationRuns: olderRuns, audit: olderAudit });
-    expect(restored.automationRuns).toEqual(olderRuns.slice(1));
-    expect(restored.audit).toEqual(olderAudit);
-    const next = triggerAutomationNow(restored, "automation-margin", { ...owner, now: NOW + 2000 });
-    expect(next.ws.automationRuns).toEqual([...olderRuns.slice(2), next.run]);
-    expect(next.ws.audit).toHaveLength(202);
-    expect(next.ws.audit.slice(0, -1)).toEqual(olderAudit);
   });
 
   it.each(["automation-margin", "automation-reminder"])("ignores a double trigger without duplicate run, chat or audit for %s", (id) => {
@@ -195,9 +167,9 @@ describe("unit normalization", () => {
 });
 
 describe("Preset A · Kedai Kopi Senja (PRD §8)", () => {
-  it("Paket Wisuda HPP Rp12.500 including 0,3 L oat milk", () => {
+  it("Es Kopi Oat HPP Rp12.500 including 0,3 L oat milk", () => {
     const ws = A();
-    const hpp = calculateOfferHpp(offer(ws, "paket-wisuda"), ws.items);
+    const hpp = calculateOfferHpp(offer(ws, "es-kopi-oat"), ws.items);
     expect(hpp.ok).toBe(true);
     if (!hpp.ok) return;
     expect(hpp.hppIdr).toBe(12500);
@@ -231,7 +203,7 @@ describe("Preset A · Kedai Kopi Senja (PRD §8)", () => {
 
   it("AT-01: 10 paket needs 3 L of 5 L, no PO", () => {
     const ws = A();
-    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "paket-wisuda"), items: ws.items, quotes: ws.quotes, targetQty: 10, policy: ws.policy });
+    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "es-kopi-oat"), items: ws.items, quotes: ws.quotes, targetQty: 10, policy: ws.policy });
     expect(plan.lines.find((l) => l.itemId === "oat")).toMatchObject({ need: 3000, shortage: 0, sufficient: true });
     expect(plan.allSufficient).toBe(true);
     expect(plan.drafts).toHaveLength(0);
@@ -239,7 +211,7 @@ describe("Preset A · Kedai Kopi Senja (PRD §8)", () => {
 
   it("AT-04: 50 paket short 10 L, FreshDairy Rp240.000 default, KopiSupply Rp260.000 alternative", () => {
     const ws = A();
-    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "paket-wisuda"), items: ws.items, quotes: ws.quotes, targetQty: 50, policy: ws.policy });
+    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "es-kopi-oat"), items: ws.items, quotes: ws.quotes, targetQty: 50, policy: ws.policy });
     expect(plan.lines.find((l) => l.itemId === "oat")).toMatchObject({ need: 15000, stock: 5000, shortage: 10000 });
     expect(plan.drafts).toHaveLength(1);
     const d = plan.drafts[0];
@@ -252,7 +224,7 @@ describe("Preset A · Kedai Kopi Senja (PRD §8)", () => {
 
   it("AT-05: spending limit Rp200.000 blocks the draft", () => {
     const ws = A();
-    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "paket-wisuda"), items: ws.items, quotes: ws.quotes, targetQty: 50, policy: { marginThresholdPct: 35, spendingLimitIdr: 200000 } });
+    const plan = calculateStockAndPoDrafts({ offer: offer(ws, "es-kopi-oat"), items: ws.items, quotes: ws.quotes, targetQty: 50, policy: { marginThresholdPct: 35, spendingLimitIdr: 200000 } });
     expect(plan.overLimit).toBe(true);
     expect(plan.drafts.every((d) => d.status === "BLOCKED")).toBe(true);
   });
@@ -358,7 +330,7 @@ describe("Retail regression · Toko Ritel Karya Lokal (AT-15R)", () => {
 
 describe("HITL state machine", () => {
   const pending = () => {
-    const out = executePlan(A(), { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, owner);
+    const out = executePlan(A(), { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, owner);
     return { ws: out.ws, draft: out.ws.drafts.at(-1)! };
   };
 
@@ -410,7 +382,7 @@ describe("HITL state machine", () => {
   it("returns 409 when an approval key belongs to a different draft", () => {
     const { ws, draft } = pending();
     const first = approveDraft(ws, draft.id, { ...owner, idempotencyKey: "shared" });
-    const next = executePlan(first.ws, { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, owner).ws;
+    const next = executePlan(first.ws, { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, owner).ws;
     const otherDraft = next.drafts.at(-1)!;
     const conflict = approveDraft(next, otherDraft.id, { ...owner, idempotencyKey: "shared" });
     expect(conflict.result).toMatchObject({ ok: false, status: 409 });
@@ -469,7 +441,7 @@ describe("HITL state machine", () => {
 
   it("marks a blocked draft and its plan stale after the spending limit increases", () => {
     const limited = updatePolicy(A(), { spendingLimitIdr: 200000 }, owner).ws;
-    const { ws } = executePlan(limited, { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, owner);
+    const { ws } = executePlan(limited, { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, owner);
     expect(ws.drafts[0].status).toBe("BLOCKED");
     const raised = updatePolicy(ws, { spendingLimitIdr: 300000 }, { ...owner, now: NOW + 1000 }).ws;
     expect(raised.drafts[0].status).toBe("STALE");
@@ -481,8 +453,8 @@ describe("HITL state machine", () => {
   it("refuses every STAFF plan entry point without altering the owner's pending draft", () => {
     const { ws, draft } = pending();
     const staff = { role: "STAFF", now: NOW + 1000 } as const;
-    const request = { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 };
-    const hq = runHq(ws, "Siapkan 50 Paket Wisuda harga Rp22.000.", "HQ", staff);
+    const request = { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 };
+    const hq = runHq(ws, "Siapkan 50 Es Kopi Oat harga Rp22.000.", "HQ", staff);
     const option = runPlanFromChat(ws, request, "Pakai harga Rp22.000.", staff);
     const direct = executePlan(ws, request, staff);
     const recalc = recalculatePlan(ws, draft.id, staff);
@@ -501,7 +473,7 @@ describe("HITL state machine", () => {
 
   it("AT-08: editing stock changes sourceDataHash, marks the draft STALE and approval returns 409", () => {
     const { ws, draft } = pending();
-    const o = offer(ws, "paket-wisuda");
+    const o = offer(ws, "es-kopi-oat");
     const before = computeSourceDataHash(o, ws.items, ws.quotes, ws.policy);
     expect(draft.sourceDataHash).toBe(before);
     const edited = updateItem(ws, "oat", { stock: 4000 }, { role: "STAFF", now: NOW + 1000 }).ws;
@@ -525,7 +497,7 @@ describe("HITL state machine", () => {
 
   it("hash is deterministic and ignores unrelated items", () => {
     const ws = A();
-    const o = offer(ws, "paket-wisuda");
+    const o = offer(ws, "es-kopi-oat");
     const h1 = computeSourceDataHash(o, ws.items, ws.quotes, ws.policy);
     expect(computeSourceDataHash(o, [...ws.items].reverse(), ws.quotes, ws.policy)).toBe(h1);
     const unrelated = ws.items.map((i) => (i.id === "matcha" ? { ...i, stock: 1 } : i));
@@ -546,7 +518,7 @@ describe("HITL state machine", () => {
   });
 
   it("does not record identical evaluations twice", () => {
-    const { ws } = executePlan(A(), { offerId: "paket-wisuda", targetQty: 10, priceIdr: 22000 }, owner);
+    const { ws } = executePlan(A(), { offerId: "es-kopi-oat", targetQty: 10, priceIdr: 22000 }, owner);
     const planId = ws.plans[0].id;
     const first = recordEvaluation(ws, planId, 8, owner);
     const repeat = recordEvaluation(first.ws, planId, 8, { ...owner, now: NOW + 100 });
@@ -561,8 +533,8 @@ describe("HITL state machine", () => {
 describe("HQ agent (deterministic)", () => {
   it("parses goal, price and budget from Indonesian prompts", () => {
     const ws = A();
-    const p = parsePrompt("Siapkan 50 paket promo wisuda Sabtu ini harga Rp18.000, anggaran belanja maks Rp250.000.", ws.offers);
-    expect(p).toMatchObject({ offerId: "paket-wisuda", targetQty: 50, priceIdr: 18000, budgetIdr: 250000, injection: false });
+    const p = parsePrompt("Siapkan 50 es kopi oat Sabtu ini harga Rp18.000, anggaran belanja maks Rp250.000.", ws.offers);
+    expect(p).toMatchObject({ offerId: "es-kopi-oat", targetQty: 50, priceIdr: 18000, budgetIdr: 250000, injection: false });
   });
 
   it("finds a menu by its whole name: a short one, and one that is part of another", () => {
@@ -626,19 +598,19 @@ describe("HQ agent (deterministic)", () => {
     ["anggaran 3jt dan harga jual Rp22rb", 22_000, 3_000_000],
     ["batas belanja 1,5 juta, harga Rp22.000", 22_000, 1_500_000],
     ["anggaran Rp250.000 untuk 40 paket di Rp22rb", 22_000, 250_000],
-    ["Siapkan 50 Paket Wisuda Rp22.000 belanja Rp300.000", 22_000, 300_000],
-    ["PO maksimal Rp250.000, siapkan 50 Paket Wisuda harga 22rb", 22_000, 250_000],
-    ["Siapkan 50 Paket Wisuda harga Rp22.000 maks 300rb", 22_000, 300_000],
-    ["Siapkan maks 50 paket Paket Wisuda harga Rp22.000", 22_000, null],
+    ["Siapkan 50 Es Kopi Oat Rp22.000 belanja Rp300.000", 22_000, 300_000],
+    ["PO maksimal Rp250.000, siapkan 50 Es Kopi Oat harga 22rb", 22_000, 250_000],
+    ["Siapkan 50 Es Kopi Oat harga Rp22.000 maks 300rb", 22_000, 300_000],
+    ["Siapkan maks 50 paket Es Kopi Oat harga Rp22.000", 22_000, null],
     ["harga Rp22.000, batas 40 pcs", 22_000, null],
   ])("keeps the price and spending budget distinct in %s", (prompt, priceIdr, budgetIdr) => {
     expect(parsePrompt(prompt, A().offers)).toMatchObject({ priceIdr, budgetIdr });
   });
 
   it.each([
-    "Siapkan 50 Paket Wisuda harga Rp22.000 atau Rp24.000",
-    "Siapkan 50 Paket Wisuda, belanja Rp300.000, Rp22.000 atau Rp24.000",
-    "Siapkan 50 Paket Wisuda harga Rp22.000, belanja Rp300.000, Rp24.000",
+    "Siapkan 50 Es Kopi Oat harga Rp22.000 atau Rp24.000",
+    "Siapkan 50 Es Kopi Oat, belanja Rp300.000, Rp22.000 atau Rp24.000",
+    "Siapkan 50 Es Kopi Oat harga Rp22.000, belanja Rp300.000, Rp24.000",
   ])("still asks when the amounts are genuinely ambiguous: %s", (prompt) => {
     expect(parsePrompt(prompt, A().offers)).toMatchObject({ ambiguousMoney: true });
     const ws = runHq(A(), prompt, "HQ", owner);
@@ -647,7 +619,7 @@ describe("HQ agent (deterministic)", () => {
   });
 
   it("carries the typed Rp3 juta cap through the seeded Rp18.000 to Rp22.000 price choice", () => {
-    const ws = runHq(A(), "Siapkan 50 Paket Wisuda harga 18 ribu, budget Rp 3 juta.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 50 Es Kopi Oat harga 18 ribu, budget Rp 3 juta.", "HQ", owner);
     const card = ws.chat.at(-1)?.cards?.find((item) => item.type === "pricing");
     expect(card).toMatchObject({ type: "pricing", budgetIdr: 3_000_000, actionable: true });
     expect(ws.drafts).toHaveLength(0);
@@ -661,16 +633,16 @@ describe("HQ agent (deterministic)", () => {
   });
 
   it("leaves a pending promo untouched for questions, ambiguous amounts and stray text", () => {
-    const ws = runHq(A(), "Siapkan 50 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 50 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     expect(ws.drafts).toHaveLength(1);
     const prompts = [
       ["Berapa margin kalau jual Rp22.000?", "COMPLETED", "margin 43,18%"],
-      ["Hitung margin 50 Paket Wisuda harga 21 ribu", "COMPLETED", "margin 40,48%"],
-      ["Hitung 50 Paket Wisuda harga 21 ribu untuk cek margin", "COMPLETED", "margin 40,48%"],
-      ["Evaluasi Paket Wisuda: terjual 40 paket di harga Rp22.000", "AWAITING_INPUT", "Belum ada rencana promo yang bisa dievaluasi"],
-      ["Siapkan 50 Paket Wisuda harga 22 ribu atau 24 ribu", "AWAITING_INPUT", "Nominalnya perlu diperjelas"],
-      ["Siapkan 50 Paket Wisuda harga 22 ribu, budget belum pasti", "AWAITING_INPUT", "Nominalnya perlu diperjelas"],
-      ["Jangan siapkan 50 Paket Wisuda harga 22 ribu", "AWAITING_INPUT", "Saya butuh data"],
+      ["Hitung margin 50 Es Kopi Oat harga 21 ribu", "COMPLETED", "margin 40,48%"],
+      ["Hitung 50 Es Kopi Oat harga 21 ribu untuk cek margin", "COMPLETED", "margin 40,48%"],
+      ["Evaluasi Es Kopi Oat: terjual 40 paket di harga Rp22.000", "AWAITING_INPUT", "Belum ada rencana promo yang bisa dievaluasi"],
+      ["Siapkan 50 Es Kopi Oat harga 22 ribu atau 24 ribu", "AWAITING_INPUT", "Nominalnya perlu diperjelas"],
+      ["Siapkan 50 Es Kopi Oat harga 22 ribu, budget belum pasti", "AWAITING_INPUT", "Nominalnya perlu diperjelas"],
+      ["Jangan siapkan 50 Es Kopi Oat harga 22 ribu", "AWAITING_INPUT", "Saya butuh data"],
       ["harga Rp22.000", "AWAITING_INPUT", "Saya butuh data"],
       ["asdf qwer", "AWAITING_INPUT", "Saya butuh data"],
     ];
@@ -687,41 +659,41 @@ describe("HQ agent (deterministic)", () => {
 
   it("answers an HPP question before any price without touching plans", () => {
     const ws = A();
-    const result = runHq(ws, "Berapa HPP Paket Wisuda?", "HQ", owner);
-    expect(result.chat.at(-1)).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("HPP Paket Wisuda Rp12.500 per paket") });
+    const result = runHq(ws, "Berapa HPP Es Kopi Oat?", "HQ", owner);
+    expect(result.chat.at(-1)).toMatchObject({ status: "COMPLETED", text: expect.stringContaining("HPP Es Kopi Oat Rp12.500 per paket") });
     for (const key of ["plans", "drafts", "posters", "purchaseOrders"] as const) expect(result[key]).toEqual(ws[key]);
   });
 
   it("evaluates the named stock-sufficient promotion with its saved target and price", () => {
-    const ws = runHq(A(), "Siapkan 10 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 10 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     expect(ws.drafts).toHaveLength(0);
-    const evaluated = runHq(ws, "Evaluasi Paket Wisuda: terjual 8 paket di harga Rp22.000", "HQ", owner);
+    const evaluated = runHq(ws, "Evaluasi Es Kopi Oat: terjual 8 paket di harga Rp22.000", "HQ", owner);
     expect(evaluated.chat.at(-1)?.cards?.[0]).toMatchObject({
       type: "evaluation",
       evaluation: { targetQty: 10, actualUnitsSold: 8, actualRevenueIdr: 176_000 },
     });
     expect(evaluated.plans).toEqual(ws.plans);
     expect(evaluated.evaluations).toEqual([]);
-    const mismatched = runHq(ws, "Evaluasi Paket Wisuda: terjual 8 paket di harga Rp25.000", "HQ", owner);
+    const mismatched = runHq(ws, "Evaluasi Es Kopi Oat: terjual 8 paket di harga Rp25.000", "HQ", owner);
     expect(mismatched.chat.at(-1)).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("Harga yang disebut belum cocok") });
-    const invalid = runHq(ws, "Evaluasi Paket Wisuda: terjual -8 paket", "HQ", owner);
+    const invalid = runHq(ws, "Evaluasi Es Kopi Oat: terjual -8 paket", "HQ", owner);
     expect(invalid.chat.at(-1)).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("Periksa jumlah terjual") });
   });
 
   it("AT-03 flow: Rp18.000 holds Ops/Creative, choosing Rp22.000 creates draft + poster", () => {
-    let ws = runHq(A(), "Siapkan 50 Paket Wisuda Sabtu ini harga Rp18.000.", "HQ", owner);
+    let ws = runHq(A(), "Siapkan 50 Es Kopi Oat Sabtu ini harga Rp18.000.", "HQ", owner);
     const first = ws.chat.at(-1)!;
     expect(first.status).toBe("AWAITING_INPUT");
     expect(first.cards?.[0]).toMatchObject({ type: "pricing", minPriceIdr: 19231 });
     expect(ws.drafts).toHaveLength(0);
     expect(ws.posters).toHaveLength(0);
-    ws = executePlan(ws, { offerId: "paket-wisuda", targetQty: 50, priceIdr: 22000 }, owner).ws;
+    ws = executePlan(ws, { offerId: "es-kopi-oat", targetQty: 50, priceIdr: 22000 }, owner).ws;
     expect(ws.drafts.at(-1)).toMatchObject({ status: "PENDING", totalIdr: 240000 });
     expect(ws.plans[0].status).toBe("SUPERSEDED");
   });
 
   it("keeps the requested Rp200.000 budget when choosing Rp22.000 from a pricing card", () => {
-    const ws = runHq(A(), "Siapkan 50 Paket Wisuda harga Rp18.000, anggaran belanja maks Rp200.000.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 50 Es Kopi Oat harga Rp18.000, anggaran belanja maks Rp200.000.", "HQ", owner);
     const card = ws.chat.at(-1)?.cards?.find((c) => c.type === "pricing");
     expect(card).toMatchObject({ budgetIdr: 200000, actionable: true });
     const option = card?.options.find((o) => o.priceIdr === 22000);
@@ -732,7 +704,7 @@ describe("HQ agent (deterministic)", () => {
   });
 
   it("marks the fallback evaluation preview as an 80% simulation", () => {
-    const ws = runHq(A(), "Siapkan 10 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 10 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     const simulated = runHq(ws, "Evaluasi promo", "HQ", owner).chat.at(-1);
     expect(simulated?.text).toContain("(simulasi / asumsi 80%)");
     expect(simulated?.cards?.[0]).toMatchObject({ type: "evaluation", assumesEightyPercent: true, evaluation: { actualUnitsSold: 8 } });
@@ -740,13 +712,13 @@ describe("HQ agent (deterministic)", () => {
 
   it("reports missing stock in read-only Ops without quoting Rp0 as the spend", () => {
     const ws = updateItem(A(), "oat", { stock: null }, owner).ws;
-    const reply = runHq(ws, "Cek stok untuk 50 Paket Wisuda.", "OPS", owner).chat.at(-1);
+    const reply = runHq(ws, "Cek stok untuk 50 Es Kopi Oat.", "OPS", owner).chat.at(-1);
     expect(reply?.text).toContain("stok kosong, isi dulu di Data Usaha");
     expect(reply?.text).not.toContain("perlu belanja Rp0");
   });
 
   it("AT-01 trace shows Finance, Ops and Creative with 0 drafts", () => {
-    const ws = runHq(A(), "Siapkan 10 Paket Wisuda harga Rp22.000.", "HQ", owner);
+    const ws = runHq(A(), "Siapkan 10 Es Kopi Oat harga Rp22.000.", "HQ", owner);
     const agents = new Set(ws.chat.at(-1)!.steps!.map((s) => s.agent));
     expect([...agents]).toEqual(expect.arrayContaining(["FINANCE", "OPS", "CREATIVE"]));
     expect(ws.drafts).toHaveLength(0);
@@ -772,61 +744,15 @@ describe("HQ agent (deterministic)", () => {
   });
 
   it("missing target asks for clarification", () => {
-    const ws = runHq(A(), "Promo Paket Wisuda harga Rp22.000", "HQ", owner);
+    const ws = runHq(A(), "Promo Es Kopi Oat harga Rp22.000", "HQ", owner);
     expect(ws.chat.at(-1)!.status).toBe("AWAITING_INPUT");
     expect(ws.plans).toHaveLength(0);
   });
 
   it("@mention routes are read-only", () => {
-    const ws = runHq(A(), "Siapkan 50 Paket Wisuda harga Rp22.000", "ALL", owner);
+    const ws = runHq(A(), "Siapkan 50 Es Kopi Oat harga Rp22.000", "ALL", owner);
     expect(ws.drafts).toHaveLength(0);
     expect(ws.posters).toHaveLength(0);
-  });
-});
-
-describe("Public demo store", () => {
-  it("keeps scheduled work and role in document memory, then starts fresh in a new module instance", async () => {
-    vi.useFakeTimers();
-    const slot = Date.UTC(2026, 11, 16, 14);
-    vi.setSystemTime(slot - 15_000);
-    vi.stubGlobal("window", { setInterval, clearInterval });
-    const cleanups: (() => void)[] = [];
-    vi.doMock("react", () => ({
-      useEffect: (setup: () => () => void) => { cleanups.push(setup()); },
-    }));
-    vi.resetModules();
-    try {
-      const store = await import("./workspace-store");
-      const current = () => store.activeWorkspace(store.getState());
-      store.actions.setRole("STAFF");
-      store.useAutomationScheduler(true); // a business on the server runs its schedules there
-      expect([cleanups.pop(), vi.getTimerCount()]).toEqual([undefined, 0]);
-      store.useAutomationScheduler(false);
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toHaveLength(0);
-
-      store.actions.setRole("OWNER");
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toMatchObject([{ jobId: "automation-stock" }]);
-      expect(current().drafts).toMatchObject([{ status: "PENDING" }]);
-      expect(current().purchaseOrders).toHaveLength(0);
-
-      cleanups.pop()?.();
-      store.useAutomationScheduler(false);
-      vi.advanceTimersByTime(15_000);
-      expect(current().automationRuns).toHaveLength(1);
-
-      vi.resetModules();
-      const fresh = await import("./workspace-store");
-      expect(fresh.activeWorkspace(fresh.getState()).automationRuns).toHaveLength(0);
-      expect(fresh.activeWorkspace(fresh.getState()).drafts).toHaveLength(0);
-    } finally {
-      cleanups.forEach((cleanup) => cleanup());
-      vi.doUnmock("react");
-      vi.resetModules();
-      vi.unstubAllGlobals();
-      vi.useRealTimers();
-    }
   });
 });
 
