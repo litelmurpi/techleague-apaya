@@ -72,6 +72,13 @@ it("answers the period, the menu and the ingredient that were asked", async () =
 
   const beans = await ask("stok biji kopi sisa berapa");
   expect(beans).toMatch(/^Biji Kopi[^\n]* sisa /);
+  // Each name of a joined question is read on its own, in any order.
+  for (const text of ["stok susu dan biji kopi berapa", "stok biji kopi, susu berapa", "sisa stok susu sama biji kopi"]) {
+    const both = await ask(text);
+    expect([text, both]).toEqual([text, expect.stringMatching(/^- Biji Kopi[^\n]* sisa /m)]);
+    expect([text, both]).toEqual([text, expect.stringMatching(/^- Susu[^\n]* sisa /m)]);
+  }
+  expect(await ask("omzet kopi susu kemarin dan stok biji kopi berapa")).not.toMatch(/^- Susu/m);
   expect(beans).not.toMatch(/Sirup|Susu/);
   expect((await ask("stok susu berapa")).split("\n").slice(1).every((line) => line.includes("Susu"))).toBe(true);
   expect(await ask("stok keju sisa berapa")).toMatch(/^Stok bahan:\n(- .+\n?){3,}$/);

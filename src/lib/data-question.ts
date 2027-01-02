@@ -78,15 +78,32 @@ function likeNames<T extends { name: string }>(text: string, list: T[], common: 
   return top ? scored.filter((s) => s.score === top).map((s) => s.x) : [];
 }
 
+/** The parts of a question that joins several: "stok susu, oat sama biji kopi". */
+export const partsOf = (text: string) => text.split(/,(?!\d)|&|\b(?:dan|sama)\b/);
+/** "Penjualan kopi susu" in "penjualan kopi susu dan stok biji kopi" names a menu, not an ingredient. */
+export const isSalesPart = (part: string) => SALES_WORD.test(part) && !/\bsto(?:k|ck)\b/.test(part);
+const SALES_WORD = /\b(?:omzet|omset|laba|untung|penjualan|pendapatan|terjual|laku|laris)(?:nya)?\b/;
+
+/** Every ingredient of a question that joins several, each read on its own: in "susu dan biji kopi" the longer name must not win. */
+function readItems<T extends { name: string }>(text: string, items: T[]): T[] {
+  const named = new Set<T>();
+  for (const part of partsOf(text)) {
+    if (isSalesPart(part)) continue;
+    const full = takeNames(wordsOf(part), items).found;
+    for (const item of full.length ? full : likeNames(part, items, new Set())) named.add(item);
+  }
+  return [...named];
+}
+
 /** `timed` is true when the text names a time other than today, which the stock cannot answer. */
 export function readDataQuestion<M extends { name: string }, I extends { name: string }>(message: string, today: string, menu: M[], items: I[]): { period: AskedPeriod | null; timed: boolean; menu: M[]; items: I[] } {
-  const text = wordsOf(message.toLowerCase().replace(/\bselamat (?:pagi|siang|sore|malam)\b/g, " "));
-  const offers = takeNames(text, menu), stock = takeNames(text, items);
+  const text = wordsOf(message.toLowerCase().replace(/\bselamat (?:pagi|siang|sore|malam)\b/g, " ").replace(/,(?!\d)|&/g, " dan "));
+  const offers = takeNames(text, menu);
   const { period, timed, rest } = readPeriod(offers.rest, today);
   return {
     period,
     timed,
     menu: offers.found.length ? offers.found : likeNames(rest, menu, COMMON_IN_MENU),
-    items: stock.found.length ? stock.found : likeNames(rest, items, new Set()),
+    items: readItems(rest, items),
   };
 }
