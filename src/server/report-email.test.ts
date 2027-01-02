@@ -107,6 +107,51 @@ describe("report delivery", () => {
     expect(await deliveries(id)).toMatchObject([{ status: "FAILED", attempts: 2 }]);
   });
 
+  it("tries a failed report again the next day, once per run and three times at most", async () => {
+    const { owner, mail, confirmed, deliveries } = await scenario(), id = await confirmed(), later = (hours: number) => new Date(NEXT.getTime() + hours * 3_600_000);
+    await runSchedules(db, { outletId: owner.outletId, now: NEXT });
+    const keys: string[] = [], refuse = async (e: Email) => { keys.push(e.idempotencyKey); throw new EmailRejected("no"); };
+    expect(await deliverScheduledReports(db, refuse, NEXT, 0)).toEqual({ emailsSent: 0, failedEmails: 1 });
+    expect(await deliverScheduledReports(db, refuse, later(0.5), 0)).toEqual({ emailsSent: 0, failedEmails: 0 }); // too soon
+    expect(await deliverScheduledReports(db, refuse, later(24), 0)).toEqual({ emailsSent: 0, failedEmails: 1 });
+    expect(new Set(keys).size).toBe(2); // another key, or the provider would repeat its first answer
+
+    mail.sent.length = 0;
+    const runs = await Promise.all([deliverScheduledReports(db, mail.send, later(47), 0), deliverScheduledReports(db, mail.send, later(47), 0)]);
+    expect(runs.reduce((n, r) => n + r.emailsSent, 0)).toBe(1);
+    expect(mail.sent).toHaveLength(1);
+    expect(await deliveries(id)).toMatchObject([{ status: "SENT", attempts: 3 }]);
+    expect(await deliverScheduledReports(db, mail.send, later(47.9), 0)).toEqual({ emailsSent: 0, failedEmails: 0 });
+  });
+
+  it("recovers a send that stopped halfway, and leaves a used up, old or delivered one alone", async () => {
+    const { owner, mail, confirmed, deliveries } = await scenario(), id = await confirmed(), later = (hours: number) => new Date(NEXT.getTime() + hours * 3_600_000);
+    await runSchedules(db, { outletId: owner.outletId, now: NEXT });
+    await deliverScheduledReports(db, async () => { throw new EmailRejected("no"); }, NEXT, 0);
+    const put = (set: Partial<typeof reportDeliveries.$inferInsert>) => db.update(reportDeliveries).set({ status: "FAILED", attempts: 1, providerId: null, updatedAt: NEXT, ...set }).where(eq(reportDeliveries.recipientId, id));
+    const none = { emailsSent: 0, failedEmails: 0 };
+    await put({ attempts: 3 });
+    expect(await deliverScheduledReports(db, mail.send, later(24), 0)).toEqual(none);
+    await put({ providerId: "mail-1" }); // it arrived before; only sending it again by hand failed
+    expect(await deliverScheduledReports(db, mail.send, later(24), 0)).toEqual(none);
+    await put({});
+    expect(await deliverScheduledReports(db, mail.send, later(49), 0)).toEqual(none);
+    await put({ status: "SENDING" });
+    expect(await deliverScheduledReports(db, mail.send, later(0.5), 0)).toEqual(none); // may still be running
+    expect(await deliverScheduledReports(db, mail.send, later(24), 0)).toEqual({ emailsSent: 1, failedEmails: 0 });
+    expect(await deliveries(id)).toMatchObject([{ status: "SENT", attempts: 2 }]);
+  });
+
+  it("keeps the newer result when an old retry fails after the owner already sent the report", async () => {
+    const { owner, mail, confirmed, deliveries } = await scenario(), id = await confirmed(), later = (hours: number) => new Date(NEXT.getTime() + hours * 3_600_000);
+    await runSchedules(db, { outletId: owner.outletId, now: NEXT });
+    await deliverScheduledReports(db, async () => { throw new EmailRejected("no"); }, NEXT, 0);
+    // The owner presses the button while the retry is still waiting for the provider.
+    const slow = async () => { await sendLatestReport(db, owner, id, mail.send, later(24)); throw new EmailRejected("no"); };
+    expect(await deliverScheduledReports(db, slow, later(24), 0)).toEqual({ emailsSent: 0, failedEmails: 1 });
+    expect(await deliveries(id)).toMatchObject([{ status: "SENT", attempts: 3 }]);
+  });
+
   it("sends nothing after the address is removed", async () => {
     const { owner, mail, confirmed } = await scenario(), id = await confirmed();
     await runSchedules(db, { outletId: owner.outletId, now: NEXT });

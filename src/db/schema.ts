@@ -674,7 +674,7 @@ export const reportRecipients = pgTable(
   (table) => [uniqueIndex("report_recipients_outlet_email_unique").on(table.outletId, table.email)]
 );
 
-/** One row per report and address, written before the email is sent, so a report never goes out twice by itself. */
+/** One row per report and address, written before the email is sent, so two runs never send the same report. Failed ones are tried again. */
 export const reportDeliveries = pgTable(
   "report_deliveries",
   {

@@ -289,7 +289,7 @@ For Ilyas: every revision queues its own job with `{periodStart, periodEndExclus
 | `POST /api/report-recipients/{id}/send` | Sends the newest report now, also when it went out before. 422 `NOT_CONFIRMED` or `NO_REPORT`. |
 | `DELETE /api/report-recipients/{id}` | Stops the emails to that address. |
 
-The daily cron sends each scheduled report once per address (`report_deliveries` is claimed first) and answers with `emailsSent` and `failedEmails`. Limits per hour: 5 emails per business and 40 for the deployment, for codes and reports sent by hand. Settings: `RESEND_API_KEY` and `RESEND_FROM_EMAIL`.
+The daily cron sends each scheduled report once per address (`report_deliveries` is claimed first). One that failed or stopped halfway is tried again by the next daily run, at most three attempts and only while the report is under two days old; if the provider never confirmed the first email, a second copy can arrive. The cron answers with `emailsSent` and `failedEmails`. Limits per hour: 5 emails per business and 40 for the deployment, for codes and reports sent by hand. Settings: `RESEND_API_KEY` and `RESEND_FROM_EMAIL`.
 
 **Not built:** custom schedules (P1), `GET /api/reports/{id}`. The cron entry has not run on Vercel yet, because nothing is deployed.
 

@@ -1,5 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { outlets, reportDeliveries, reportRecipients, reports, workspaces } from "@/db/schema";
 import type { Database, Tx } from "@/db/types";
 import { MAX_RECIPIENTS, type ReportRecipient, type ReportRecipients } from "@/lib/report-email-view";
@@ -22,6 +22,9 @@ const EMAILS_PER_OUTLET = 5; // per hour: codes and reports sent by hand
 const EMAILS_PER_DEPLOYMENT = 40; // per hour, all businesses together
 /** The scheduler runs once a day. What it missed for longer than this is old news. */
 const MAX_REPORT_AGE_MS = 2 * 24 * 60 * 60_000;
+/** A send that failed, or whose process stopped halfway, is tried again by a later run: at least this long after, and not for ever. */
+const RETRY_AFTER_MS = 60 * 60_000;
+const MAX_ATTEMPTS = 3;
 
 /** ponytail: one email at a time, under Resend's two per second; a queue when one run has more than about 40. */
 const PACE_MS = 600;
@@ -147,9 +150,9 @@ export function renderReport(report: Pick<ReportRow, "jobType" | "periodStart" |
 }
 
 /** One attempt, repeated once with the same key when the provider did not answer: Resend sends one email per key. */
-async function deliver(db: Database, send: SendEmail, delivery: { id: string; attempts: number }, to: string, content: ReturnType<typeof renderReport>): Promise<boolean> {
+async function deliver(db: Database, send: SendEmail, delivery: { id: string; attempts: number }, to: string, content: ReturnType<typeof renderReport>, now: Date): Promise<boolean> {
   const email = { to, ...content, idempotencyKey: `report:${delivery.id}:${delivery.attempts}` };
-  const save = (set: Partial<typeof reportDeliveries.$inferInsert>) => db.update(reportDeliveries).set({ ...set, updatedAt: new Date() }).where(eq(reportDeliveries.id, delivery.id));
+  const save = (set: Partial<typeof reportDeliveries.$inferInsert>, ...only: SQL[]) => db.update(reportDeliveries).set({ ...set, updatedAt: now }).where(and(eq(reportDeliveries.id, delivery.id), ...only));
   for (let turn = 0; ; turn++) {
     try {
       const providerId = await send(email);
@@ -158,7 +161,8 @@ async function deliver(db: Database, send: SendEmail, delivery: { id: string; at
     } catch (error) {
       if (turn === 0 && !(error instanceof EmailRejected)) continue;
       console.error("Report email failed", delivery.id, error instanceof Error ? error.message : error);
-      await save({ status: "FAILED" });
+      // A newer claim, such as the owner sending by hand meanwhile, owns the row now. A success above is always kept: that email left.
+      await save({ status: "FAILED" }, eq(reportDeliveries.attempts, delivery.attempts));
       return false;
     }
   }
@@ -180,17 +184,20 @@ export async function sendLatestReport(db: Database, actor: ActorScope, id: stri
       .returning({ id: reportDeliveries.id, attempts: reportDeliveries.attempts });
     return { delivery, email: row.email, content: renderReport(found.report, found.name) };
   });
-  if (!(await deliver(db, send, ready.delivery, ready.email, ready.content))) throw notSent();
+  if (!(await deliver(db, send, ready.delivery, ready.email, ready.content, now))) throw notSent();
   return { id };
 }
 
 /**
  * Sends the reports the schedule wrote since an address was confirmed. The delivery row is claimed before the email goes
- * out, so two schedulers at once, or one that runs again, never send the same report twice.
+ * out, so two schedulers at once never send the same report twice. A failed one is claimed again by a later run. When the
+ * provider never answered, the first email may have arrived after all: a second copy is better than a report that is missing.
  */
 export async function deliverScheduledReports(db: Database, send: SendEmail | null, now = new Date(), paceMs = PACE_MS): Promise<{ emailsSent: number; failedEmails: number }> {
   const total = { emailsSent: 0, failedEmails: 0 };
   if (!send) return total;
+  // `providerId` is set once a report went out: only the owner sends that one again.
+  const canRetry = and(ne(reportDeliveries.status, "SENT"), isNull(reportDeliveries.providerId), lt(reportDeliveries.attempts, MAX_ATTEMPTS), lt(reportDeliveries.updatedAt, new Date(now.getTime() - RETRY_AFTER_MS)));
   const due = await db
     .select({ report: reports, recipientId: reportRecipients.id, email: reportRecipients.email, name: outlets.name })
     .from(reports)
@@ -199,18 +206,19 @@ export async function deliverScheduledReports(db: Database, send: SendEmail | nu
     .innerJoin(reportRecipients, eq(reportRecipients.outletId, reports.outletId))
     .leftJoin(reportDeliveries, and(eq(reportDeliveries.reportId, reports.id), eq(reportDeliveries.recipientId, reportRecipients.id)))
     .where(and(
-      eq(reports.trigger, "SCHEDULE"), isNotNull(reportRecipients.verifiedAt), gte(reports.createdAt, reportRecipients.verifiedAt), isNull(reportDeliveries.id),
+      eq(reports.trigger, "SCHEDULE"), isNotNull(reportRecipients.verifiedAt), gte(reports.createdAt, reportRecipients.verifiedAt), or(isNull(reportDeliveries.id), canRetry),
       gt(reports.createdAt, new Date(now.getTime() - MAX_REPORT_AGE_MS)), or(isNull(workspaces.expiresAt), gt(workspaces.expiresAt, now)),
     ))
-    .orderBy(asc(reports.createdAt))
+    .orderBy(sql`${reportDeliveries.id} is not null`, asc(reports.createdAt)) // retries last, so they never hold up a new report
     .limit(100);
   const until = performance.now() + SEND_BUDGET_MS;
   for (const { report, recipientId, email, name } of due) {
     if (performance.now() > until) break; // the next run takes the rest
     const [claimed] = await db.insert(reportDeliveries).values({ reportId: report.id, recipientId, status: "SENDING", createdAt: now, updatedAt: now })
-      .onConflictDoNothing().returning({ id: reportDeliveries.id, attempts: reportDeliveries.attempts });
+      .onConflictDoUpdate({ target: [reportDeliveries.reportId, reportDeliveries.recipientId], set: { status: "SENDING", attempts: sql`${reportDeliveries.attempts} + 1`, updatedAt: now }, setWhere: canRetry })
+      .returning({ id: reportDeliveries.id, attempts: reportDeliveries.attempts });
     if (!claimed) continue;
-    if (await deliver(db, send, claimed, email, renderReport(report, name))) total.emailsSent++;
+    if (await deliver(db, send, claimed, email, renderReport(report, name), now)) total.emailsSent++;
     else total.failedEmails++;
     if (paceMs) await new Promise((resolve) => setTimeout(resolve, paceMs));
   }

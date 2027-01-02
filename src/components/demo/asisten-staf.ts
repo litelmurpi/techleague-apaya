@@ -1,4 +1,5 @@
 // Asisten Staf: menjawab stok, porsi, promo aktif, dan tugas. Modal, untung, dan supplier tidak pernah ikut dibaca di sini.
+import { partsOf } from "@/lib/data-question";
 import { formatQty, formatRupiah } from "./mesin/umkm-engine";
 import { parsePrompt, type Workspace } from "./mesin/workspace-model";
 import type { Langkah } from "./alur";
@@ -8,8 +9,11 @@ import { pakaiBahan, promoAktif, sisaPorsi } from "./penjualan";
 
 export type Jawab = { teks: string; pikir: string[]; langkah: { id: string; judul: string; ringkas?: string; baris: string[] }[] };
 
+/** "susu dan biji kopi" dibaca satu per satu, supaya nama yang lebih panjang tidak menang sendiri. */
+export const cocokBahan = (stok: StokBahan[], teks: string) => [...new Set(partsOf(teks).flatMap((bagian) => cocokSatu(stok, bagian)))];
+
 /** Bahan yang disebut dalam kalimat. Kata umum seperti "sirup" hanya menentukan kalau tidak ada yang lebih jelas. */
-export function cocokBahan(stok: StokBahan[], teks: string): StokBahan[] {
+function cocokSatu(stok: StokBahan[], teks: string): StokBahan[] {
   const kata = teks.toLowerCase().match(/[a-z]{3,}/g) ?? [], umum = ["stok", "bahan", "cup", "sirup", "bubuk"];
   const nilai = (n: string) => { const isi = n.toLowerCase().split(/\W+/); return kata.filter((k) => isi.includes(k)).reduce((s, k) => s + (umum.includes(k) ? 0.4 : 1), 0); };
   const tertinggi = Math.max(0, ...stok.map((s) => nilai(s.nama)));
