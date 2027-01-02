@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, gte, lt } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { catalogOffers, inventorySnapshots, poDrafts, sales, stockMovements } from "@/db/schema";
+import { catalogOffers, inventorySnapshots, offerComponents, poDrafts, sales, stockMovements } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { createPromoPlan } from "./approvals";
 import { createDemoSession, switchDemoRole } from "./demo";
@@ -60,7 +60,10 @@ describe("sales forecast", () => {
 
   it("puts shortages first, says so when stock is unknown, and names an open draft", async () => {
     const s = await scenario();
-    const [first, second] = (await s.forecast()).ingredients.filter((i) => i.hasSupplier && i.shortage! > 0);
+    const recipe = (await db.select().from(offerComponents).where(eq(offerComponents.offerId, s.menu.id))).map((c) => c.inventoryItemId);
+    const short = (await s.forecast()).ingredients.filter((i) => i.hasSupplier && i.shortage! > 0);
+    // The plan below buys the first; the second must be outside its recipe, or the plan has no stock to calculate with.
+    const first = short.find((i) => recipe.includes(i.itemId))!, second = short.find((i) => !recipe.includes(i.itemId))!;
     expect(first.shortage).toBeCloseTo(first.need - first.incoming - first.stock!, 3);
     await db.update(inventorySnapshots).set({ stockBaseUnit: null }).where(eq(inventorySnapshots.inventoryItemId, second.itemId));
     const f = await s.forecast();

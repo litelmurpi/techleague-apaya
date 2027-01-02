@@ -332,10 +332,10 @@ describe("E2E 4: FORECAST_RISK with TimesFM fallback and Kedai Kopi Pagi smoke c
     const result = await createJobRunner({ store: jobStore, resolve: textResolver("ok"), clock: () => NOW, artifactStore, forecastRunner,
       loadScope: () => ({ fixture, policyVersion: "policy-v1" }) }).runOnce() as JobResult;
 
-    expect(forecasts).toEqual([expect.objectContaining({ modelUsed: "seasonal_naive_7d", fallbackReason: "TIMESFM_UNAVAILABLE", sourceKind: "forecast" })]);
+    expect(forecasts).toEqual([expect.objectContaining({ modelUsed: "weekday_mean_28d", fallbackReason: "TIMESFM_UNAVAILABLE", sourceKind: "forecast" })]);
     expect(result).toMatchObject({ state: "WAITING_OWNER", artifact: { content: { sourceKind: "forecast", facts: {
       sourceKind: "forecast", advisoryOnly: true, poApproved: false, forecastId: forecasts[0].forecastId,
-      modelUsed: "seasonal_naive_7d", fallbackReason: "TIMESFM_UNAVAILABLE",
+      modelUsed: "weekday_mean_28d", fallbackReason: "TIMESFM_UNAVAILABLE",
       // 3 days × 40 paket = 120 → oat 36 L vs 5 L, cup 120 vs 100.
       lines: expect.arrayContaining([
         expect.objectContaining({ itemId: "oat", need: 36000, stock: 5000, shortage: 31000 }),
