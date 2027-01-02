@@ -441,6 +441,19 @@ describe("who is let in", () => {
     expect(turns).toEqual([hq, { roles: ["FINANCE"], hasFallback: true }, { roles: ["STAFF"], hasFallback: true }]);
   });
 
+  it("keeps the page on while one agent still has credits, and refuses only the turns without", async () => {
+    const owner = await demo(), staff = await switchDemoRole(db, owner.actor, "STAFF");
+    const google = mockModels({ FINANCE: ["get_offer_cost", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const chat = createAiChat(async () => db, google.resolve, undefined, { hasRoom: async ({ roles }) => roles.length === 1 && roles[0] === "FINANCE" });
+    const page = async (session: IssuedSession) => ((await (await chat.history(request(session, "/api/plans/chat"))).json()) as { data: { ai: boolean } }).data.ai;
+    const send = (body: object) => chat.post(request(owner, "/api/chat", { clientMessageId: randomUUID(), message: "Berapa modalnya?", ...body }));
+    expect([await page(owner), await page(staff)]).toEqual([true, false]);
+    expect(await errorOf(await send({}))).toEqual([503, "AI_BUDGET_EXCEEDED"]);
+    const answer = await send({ target: { mode: "PERSONAL", agents: ["FINANCE"] } });
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain("run.finished");
+  });
+
   it("answers on the fallback model when the credits of the first one are used up", async () => {
     const owner = await demo(), google = mockModels({ FINANCE: ["get_offer_cost", { offerId: await offerId(owner, "Paket Wisuda") }] });
     const empty = createServerModels({ ADAPTION_API_KEY: "test-only", ADAPTION_DAILY_CREDITS: "0.000001", AI_FINANCE_MODEL: "adaption:glm-5.2", AI_FINANCE_FALLBACK_MODEL: "google:x" }, async () => db);

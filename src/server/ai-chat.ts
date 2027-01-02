@@ -31,6 +31,9 @@ function turnOf(role: string, payload?: unknown): ChatTurn {
   return target?.agents && target.mode !== "HQ" ? { roles: target.agents, hasFallback: true } : { roles: ["HQ", "FINANCE", "OPS"], hasFallback: false };
 }
 
+/** Everyone this person can send a message to: the page is on while one of them still has credits. */
+const turnsOf = (role: string): ChatTurn[] => (role === "STAFF" ? [turnOf(role)] : [turnOf(role), ...(["FINANCE", "OPS"] as const).map((agent) => turnOf(role, { target: { mode: "PERSONAL", agents: [agent] } }))]);
+
 /** The user's messages before this turn, oldest first. The turn itself is already stored when a run loads its data. */
 async function recentRequests(db: Database, threadId: string): Promise<string[]> {
   const rows = await db
@@ -167,7 +170,8 @@ export function createAiChat(
       handle(request, async (_, actor, db) => {
         const [rules, ai] = await Promise.all([actor.role === "OWNER" ? listChat(db, actor) : [], listAiChat(db, actor, clock())]);
         const items = [...rules, ...ai].sort((a, b) => a.at - b.at); // stable: both messages of a turn may have the same time
-        return ok({ items, nextCursor: null, ai: actor.isDemo && !modelProblem(actor, modelResolver) && (await hasCredits(turnOf(actor.role))) }, requestId(request));
+        const on = actor.isDemo && !modelProblem(actor, modelResolver) && (await Promise.all(turnsOf(actor.role).map(hasCredits))).includes(true);
+        return ok({ items, nextCursor: null, ai: on }, requestId(request));
       }),
     run: (request: Request, id: string) => handle(request, (chat) => chat.getRun(request, id)),
     messages: (request: Request, id: string) => handle(request, (chat) => chat.getConversationMessages(request, id)),
