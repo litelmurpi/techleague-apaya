@@ -337,7 +337,7 @@ async function readOrders(ex: Executor, outletId: string, poId?: string): Promis
 }
 
 /** Orders that still wait for goods. Both roles receive goods, so quantities only; the supplier is for the OWNER. */
-export async function listOpenOrders(db: Database, actor: ActorScope): Promise<{ items: OpenOrder[]; nextCursor: null }> {
+export async function listOpenOrders(db: Executor, actor: ActorScope): Promise<{ items: OpenOrder[]; nextCursor: null }> {
   const open = (await readOrders(db, actor.outletId)).filter((order) => order.lines.some((line) => line.remaining > 0));
   const items = open.map(({ supplierName, ...order }) => (actor.role === "OWNER" ? { ...order, supplierName } : order));
   return { items, nextCursor: null };
