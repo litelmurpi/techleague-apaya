@@ -150,9 +150,9 @@ describe("POST /api/chat on the session and data of the server", () => {
 
   it("turns a goal and a price choice into a draft in Persetujuan, across restarts", async () => {
     const owner = await demo();
-    const offer = await offerId(owner, "Paket Wisuda");
+    const offer = await offerId(owner, "Es Kopi Oat");
     const models = mockModels(promo(offer, 18_000));
-    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Es Kopi Oat harga Rp18.000" });
     expect(asked.status).toBe("AWAITING_INPUT");
     expect(await listDrafts(db, owner.actor)).toEqual([]);
 
@@ -176,7 +176,7 @@ describe("POST /api/chat on the session and data of the server", () => {
     const chat = createAiChat(async () => db, models.resolve);
     const thread = (await (await chat.messages(request(owner, "/"), asked.conversationId)).json()) as { data: { items: { text: string }[]; nextCursor: null } };
     expectSchema(thread.data, "/api/chat/conversations/{id}/messages");
-    expect(thread.data.items.map((m) => m.text)).toEqual(["Promo 50 Paket Wisuda harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
+    expect(thread.data.items.map((m) => m.text)).toEqual(["Promo 50 Es Kopi Oat harga Rp18.000", asked.text, "Pilih harga Rp22.000", done.text]);
     expect((await chat.run(request(owner, "/"), done.runId)).status).toBe(200);
     // Nobody else reads it: no session, the staff of this outlet, another demo.
     expect((await chat.run(request(null, "/"), done.runId)).status).toBe(401);
@@ -188,9 +188,9 @@ describe("POST /api/chat on the session and data of the server", () => {
 
   it("reopens the same price after a temporary context failure and reload, with one draft after retry", async () => {
     const owner = await demo();
-    const offer = await offerId(owner, "Paket Wisuda");
+    const offer = await offerId(owner, "Es Kopi Oat");
     const models = mockModels(promo(offer, 18_000));
-    const asked = await send(models.resolve, owner, { message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    const asked = await send(models.resolve, owner, { message: "Promo 50 Es Kopi Oat harga Rp18.000" });
     const [pending] = asked.events.flatMap((e) => e.type === "run.updated" && e.pendingAction ? [e.pendingAction] : []);
     const { type, planId, version } = pending;
     const choice = { conversationId: asked.conversationId, action: { type, planId, version, priceIdr: 22_000 } };
@@ -258,8 +258,8 @@ describe("POST /api/chat on the session and data of the server", () => {
   it("answers staff from the real tasks and promos, without costs, and offers no tool that stores nothing", async () => {
     const owner = await demo();
     const staff = await switchDemoRole(db, owner.actor, "STAFF");
-    const offer = await offerId(owner, "Paket Wisuda");
-    await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000" });
+    const offer = await offerId(owner, "Es Kopi Oat");
+    await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Es Kopi Oat harga Rp22.000" });
     const [draft] = await listDrafts(db, owner.actor);
     const task = await createTask(db, owner.actor, { title: "Hitung cup besar", idempotencyKey: "task-1" });
 
@@ -282,8 +282,8 @@ describe("POST /api/chat on the session and data of the server", () => {
 
   it("does not offer Ops a draft that would reach no page", async () => {
     const owner = await demo();
-    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
-    await send(resolve, owner, { conversationId: null, message: "Bahan Paket Wisuda?", target: { mode: "PERSONAL", agents: ["OPS"] } });
+    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Es Kopi Oat") }] });
+    await send(resolve, owner, { conversationId: null, message: "Bahan Es Kopi Oat?", target: { mode: "PERSONAL", agents: ["OPS"] } });
     expect(seen[0].tools).toContain("check_stock");
     expect(seen[0].tools).not.toContain("prepare_po_draft");
     expect(seen[0].tools).not.toContain("prepare_staff_task");
@@ -291,12 +291,12 @@ describe("POST /api/chat on the session and data of the server", () => {
 
   it("remembers the earlier questions of a thread on a new server, and only of that thread", async () => {
     const owner = await demo();
-    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const { resolve, seen } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Es Kopi Oat") }] });
     const ask = (message: string, conversationId: string | null) => send(resolve, owner, { conversationId, message, target: { mode: "PERSONAL", agents: ["OPS"] } });
-    const { conversationId } = await ask("Bahan Paket Wisuda?", null);
+    const { conversationId } = await ask("Bahan Es Kopi Oat?", null);
     await ask("Pertanyaan lain", null);
     await ask("Kalau untuk besok?", conversationId);
-    expect(seen.at(-1)!.prompt).toContain('Riwayat permintaan: [\\"Bahan Paket Wisuda?\\"]');
+    expect(seen.at(-1)!.prompt).toContain('Riwayat permintaan: [\\"Bahan Es Kopi Oat?\\"]');
     expect(seen.at(-1)!.prompt).not.toContain("Pertanyaan lain");
   });
 });
@@ -304,15 +304,15 @@ describe("POST /api/chat on the session and data of the server", () => {
 describe("the conversation the Chat HQ page shows", () => {
   it("asks the price once, then points to the stored drafts, and keeps rule-based and AI turns in order", async () => {
     const owner = await demo();
-    const offer = await offerId(owner, "Paket Wisuda");
+    const offer = await offerId(owner, "Es Kopi Oat");
     const models = mockModels(promo(offer, 18_000));
-    await runHqChat(db, owner.actor, { clientMessageId: "r", route: "HQ", message: "Berapa margin Paket Wisuda harga Rp22.000?" });
-    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp18.000 maksimal belanja Rp250.000" });
+    await runHqChat(db, owner.actor, { clientMessageId: "r", route: "HQ", message: "Berapa margin Es Kopi Oat harga Rp22.000?" });
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Es Kopi Oat harga Rp18.000 maksimal belanja Rp250.000" });
     const before = await history(models.resolve, owner);
     expect(before.ai).toBe(true);
     expect(before.items.map((m) => [m.role, !!m.ai])).toEqual([["user", false], ["agent", false], ["user", true], ["agent", true]]);
     const card = before.items[3].cards![0];
-    expect(card).toMatchObject({ type: "pricing", offerName: "Paket Wisuda", targetQty: 50, actionable: true, budgetIdr: 250_000, replaces: null, question: { conversationId: asked.conversationId } });
+    expect(card).toMatchObject({ type: "pricing", offerName: "Es Kopi Oat", targetQty: 50, actionable: true, budgetIdr: 250_000, replaces: null, question: { conversationId: asked.conversationId } });
     expect(before.items[3].steps!.map((s) => s.tool)).toEqual(["delegate_finance", "evaluate_margin"]);
 
     const { conversationId, planId, version } = (card as { question: { conversationId: string; planId: string; version: number } }).question;
@@ -322,19 +322,19 @@ describe("the conversation the Chat HQ page shows", () => {
     const [draft] = await listDrafts(db, owner.actor);
     expect(items[3].cards![0]).toMatchObject({ actionable: false, closed: true });
     expect(items[3].cards![0]).not.toHaveProperty("question");
-    expect(items[5].cards).toMatchObject([{ type: "margin" }, { type: "stock", targetQty: 50, offerName: "Paket Wisuda" }, { type: "approval", draftIds: [draft.id] }, { type: "poster", posterId: `poster-${draft.planId}` }]);
+    expect(items[5].cards).toMatchObject([{ type: "margin" }, { type: "stock", targetQty: 50, offerName: "Es Kopi Oat" }, { type: "approval", draftIds: [draft.id] }, { type: "poster", posterId: `poster-${draft.planId}` }]);
     expect(JSON.stringify(items)).not.toContain("pngBase64");
   });
 
   it("asks the price of the turn that was sent last, also when an older one is answered after it", async () => {
     const owner = await demo();
-    const offer = await offerId(owner, "Paket Wisuda");
+    const offer = await offerId(owner, "Es Kopi Oat");
     const { conversationId } = await send(mockModels(promo(offer, 22_000)).resolve, owner, { conversationId: null, message: "Berapa margin?" });
     let release = () => {};
-    const slow = send(mockModels(promo(offer, 18_000), new Promise<void>((resolve) => { release = resolve; })).resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp18.000" });
+    const slow = send(mockModels(promo(offer, 18_000), new Promise<void>((resolve) => { release = resolve; })).resolve, owner, { conversationId, message: "Promo 50 Es Kopi Oat harga Rp18.000" });
     await vi.waitFor(async () => expect(await runsOf(owner)).toHaveLength(2));
     const quick = mockModels(promo(offer, 17_000));
-    const newer = await send(quick.resolve, owner, { conversationId, message: "Promo 50 Paket Wisuda harga Rp17.000" });
+    const newer = await send(quick.resolve, owner, { conversationId, message: "Promo 50 Es Kopi Oat harga Rp17.000" });
     release();
     const older = await slow;
     expect([older.status, newer.status]).toEqual(["AWAITING_INPUT", "AWAITING_INPUT"]);
@@ -350,12 +350,12 @@ describe("the conversation the Chat HQ page shows", () => {
 
   it("asks before it replaces an open plan, and replaces it with the budget the owner named", async () => {
     const owner = await demo();
-    const offer = await offerId(owner, "Paket Wisuda");
+    const offer = await offerId(owner, "Es Kopi Oat");
     const models = mockModels(promo(offer, 22_000));
-    await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000" });
+    await send(models.resolve, owner, { conversationId: null, message: "Promo 50 Es Kopi Oat harga Rp22.000" });
     const [first] = await listDrafts(db, owner.actor);
     for (const c of Object.values(models.calls)) (c[1] as { targetQty: number }).targetQty = 40;
-    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 40 Paket Wisuda harga Rp22.000 maksimal belanja Rp200.000" });
+    const asked = await send(models.resolve, owner, { conversationId: null, message: "Promo 40 Es Kopi Oat harga Rp22.000 maksimal belanja Rp200.000" });
     expect(asked).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringContaining("masih terbuka") });
     expect(await listDrafts(db, owner.actor)).toHaveLength(1);
     const card = (await history(models.resolve, owner)).items.at(-1)!.cards![0];
@@ -372,7 +372,7 @@ describe("the conversation the Chat HQ page shows", () => {
 
   it("says why a plan over the budget is not stored", async () => {
     const owner = await demo();
-    const over = await send(mockModels(promo(await offerId(owner, "Paket Wisuda"), 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Paket Wisuda harga Rp22.000 maksimal belanja Rp50.000" });
+    const over = await send(mockModels(promo(await offerId(owner, "Es Kopi Oat"), 22_000)).resolve, owner, { conversationId: null, message: "Promo 50 Es Kopi Oat harga Rp22.000 maksimal belanja Rp50.000" });
     expect(over).toMatchObject({ status: "AWAITING_INPUT", text: expect.stringMatching(/belum disimpan.*Rp50\.000/) });
     expect(await listDrafts(db, owner.actor)).toEqual([]);
   });
@@ -380,22 +380,22 @@ describe("the conversation the Chat HQ page shows", () => {
   it("keeps one thread per agent, and shows staff only their own", async () => {
     const owner = await demo();
     const staff = await switchDemoRole(db, owner.actor, "STAFF");
-    const item = { offerId: await offerId(owner, "Paket Wisuda") };
+    const item = { offerId: await offerId(owner, "Es Kopi Oat") };
     const { resolve } = mockModels({ FINANCE: ["get_offer_cost", item], OPS: ["get_related_context", item], STAFF: ["get_menu_recipe", item], HQ: ["delegate_read", { agent: "OPS" }], CREATIVE: ["preview_promo", { ...item, priceIdr: 22_000 }] });
     for (const agent of ["FINANCE", "OPS", "CREATIVE"]) await send(resolve, owner, { conversationId: null, message: `Halo ${agent}`, target: { mode: "PERSONAL", agents: [agent] } });
-    await send(resolve, staff, { conversationId: null, message: "Resep Paket Wisuda?" });
+    await send(resolve, staff, { conversationId: null, message: "Resep Es Kopi Oat?" });
     const mine = await history(resolve, owner);
     expect(mine.items.map((m) => m.route)).toEqual(["FINANCE", "FINANCE", "OPS", "OPS", "CREATIVE", "CREATIVE"]);
     expect(mine.items[1].cards![0]).toMatchObject({ type: "facts", title: "HPP per porsi", rows: expect.arrayContaining([{ label: "Total HPP", value: expect.stringContaining("Rp") }]) });
     const theirs = await history(resolve, staff);
-    expect(theirs.items.map((m) => [m.route, m.text])).toEqual([["HQ", "Resep Paket Wisuda?"], ["HQ", "Selesai. Lihat kartu hasil."]]);
+    expect(theirs.items.map((m) => [m.route, m.text])).toEqual([["HQ", "Resep Es Kopi Oat?"], ["HQ", "Selesai. Lihat kartu hasil."]]);
     expect(JSON.stringify(theirs)).not.toMatch(/hpp|Rp|supplier|pemasok/i);
     expect((await history(resolve, await demo())).items).toEqual([]);
   });
 
   it("answers for a run whose server is gone, and says when the AI is off", async () => {
     const owner = await demo();
-    const { resolve } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Paket Wisuda") }] });
+    const { resolve } = mockModels({ OPS: ["get_related_context", { offerId: await offerId(owner, "Es Kopi Oat") }] });
     const { runId } = await send(resolve, owner, { conversationId: null, message: "Halo", target: { mode: "PERSONAL", agents: ["OPS"] } });
     await db.delete(chatMessages).where(and(eq(chatMessages.runId, runId), isNotNull(chatMessages.agent)));
     await db.update(agentRuns).set({ status: "RUNNING", leaseUntil: new Date(0) }).where(eq(agentRuns.id, runId));

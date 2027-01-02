@@ -41,7 +41,7 @@ async function scenario(database = db) {
     adjustStock(database, owner, { items: [await line(itemId, counted, unit)], reason: "Hitung fisik", idempotencyKey: `k${++key}` }, NOW);
   const receive = (itemId: string, qty: number) =>
     receiveStock(database, staff, { items: [{ itemId, qty, unit: "ml" }], reason: "Kiriman", idempotencyKey: `k${++key}` }, NOW);
-  const [paket] = await database.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Paket Wisuda")));
+  const [paket] = await database.select().from(catalogOffers).where(and(eq(catalogOffers.outletId, owner.outletId), eq(catalogOffers.name, "Es Kopi Oat")));
   const sell = (qty = 1) => createSale(database, staff, { cart: [{ offerId: paket.id, qty }], idempotencyKey: `k${++key}` }, NOW);
   const dispatch = () => dispatchEvents(database, { outletId: owner.outletId, now: NOW });
   const jobsOf = async (itemId: string) =>

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { ChatWorkspace } from "@/components/dashboard/chat-workspace";
 
 export const metadata: Metadata = { title: "Chat HQ" };
 
+// Isinya dari Kerangka di layout, yang membaca alamat.
 export default function Page() {
-  return <ChatWorkspace />;
+  return null;
 }

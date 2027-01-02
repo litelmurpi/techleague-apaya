@@ -1,0 +1,727 @@
+"use client";
+// Rangka dashboard v2. Diadaptasi dari Corbel, edisi gratis, oleh Code and Chill: https://codeandchill.store/templates/corbel
+// Lisensi: https://codeandchill.store/license. Rincian asal kode ada di README.md.
+/* eslint-disable react-hooks/refs */
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { AnimatePresence, MotionConfig, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
+import { Bell, ChartColumn, Check, CircleHelp, ClipboardList, Clock, LayoutGrid, KeyRound, LogOut, MessageSquare, Moon, MoreHorizontal, Package, RotateCcw, Settings, ShoppingBasket, ShoppingCart, Sun, Trash2, UserPlus, Users, X, Zap, type LucideIcon } from "lucide-react";
+
+import { GantiAkun } from "./akun";
+import { STYLE } from "./gaya";
+import { IkonKopilot, SimbolKopilot } from "@/components/kopilot";
+import { ALAMAT } from "./alamat";
+import { DaftarStaf } from "./staf-form";
+import { FormPassword, FormProfil } from "./akun-form";
+import { KasirView } from "./kasir-view";
+import { KabarView, LaporanView } from "./laporan-view";
+import { kabarBaru } from "./operasional";
+import { StokView } from "./stok-view";
+import { TugasStafView } from "./tugas-staf-view";
+import { PanelRingkasan, RingkasanView, TanyaHQ } from "./ringkasan-view";
+import { useCeritaDemo } from "./demo";
+import { Gaya, Konfirmasi, type Panel } from "./bagian";
+import { TugasHalaman } from "./tugas-view";
+import { ChatView } from "./chat-view";
+import { PersetujuanView } from "./persetujuan-view";
+import { PromoView } from "./promo-view";
+import { DataView } from "./data-view";
+import { RiwayatView } from "./riwayat-view";
+import { PanduanView } from "./arah-view";
+import { useAutomationScheduler } from "./mesin/workspace-store";
+import { pintu, useKedai, useKirim } from "./pintu";
+import type { Workspace } from "./mesin/workspace-model";
+
+type Palet = "mono" | "pastel" | "ocean" | "sage";
+type Tema = "light" | "dark";
+
+/* ── motion vocabulary: things arrive fast and settle long ─────────────── */
+const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
+/* calm: no overshoot anywhere */
+const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+
+/* =========================================================================
+   Styles: tokens per palette and theme, the tiles, a few keyframes.
+   ========================================================================= */
+/* =========================================================================
+   Small pieces
+   ========================================================================= */
+/** Equal-column segmented control: the pill only ever moves on x. */
+function Segmented<T extends string>({ items, value, onChange, label, tabs = false }: {
+  items: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string; tabs?: boolean;
+}) {
+  const i = Math.max(0, items.findIndex((x) => x.id === value));
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const n = (i + (e.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
+    const next = items[n];
+    if (!next) return;
+    onChange(next.id);
+    const btn = e.currentTarget.querySelectorAll("button")[n];
+    btn?.focus();
+  };
+  return (
+    <div
+      role={tabs ? "tablist" : "group"}
+      aria-label={label}
+      onKeyDown={onKey}
+      className="cb-well relative inline-grid auto-cols-fr grid-flow-col rounded-full p-[3px]"
+    >
+      <span className="pointer-events-none absolute inset-y-[3px] left-[3px]" style={{ width: `calc((100% - 6px) / ${items.length})` }} aria-hidden="true">
+        <motion.span
+          className="block h-full rounded-full bg-[var(--cb-glass-3)] shadow-[0_2px_8px_rgba(20,40,56,.1)] [.cb[data-theme=dark]_&]:bg-white/15"
+          initial={false}
+          animate={{ x: `${i * 100}%` }}
+          transition={{ duration: 0.5, ease: EXPO }}
+        />
+      </span>
+      {items.map((it) => {
+        const on = it.id === value;
+        return (
+          <button
+            key={it.id}
+            type="button"
+            role={tabs ? "tab" : undefined}
+            aria-selected={tabs ? on : undefined}
+            aria-pressed={tabs ? undefined : on}
+            tabIndex={tabs && !on ? -1 : 0}
+            onClick={() => onChange(it.id)}
+            className={`relative z-[1] inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-semibold transition-colors h-8 px-3.5 text-[12.5px] ${on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
+          >
+            {it.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Tabs with a pill whose two edges travel on their own: it stretches toward
+    the new tab, never scales, and the label turns light exactly at its edge. */
+interface PillItem<T extends string> {
+  id: T;
+  label: string;
+  count?: number;
+}
+
+function PillTabs<T extends string>({ items, value, onSelect, label, variant }: {
+  items: PillItem<T>[]; value: T | null; onSelect: (v: T) => void; label: string; variant: "ink" | "glass";
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const l = useMotionValue(0);
+  const r = useMotionValue(0);
+  const t = useMotionValue(0);
+  const b = useMotionValue(0);
+  const op = useMotionValue(0);
+  const clip = useTransform([l, r, t, b], ([a, c, d, e]) => `inset(${d}px ${c}px ${e}px ${a}px round 999px)`);
+  const prev = useRef<[number, number] | null>(null);
+  const reduce = useReducedMotion();
+  const place = useCallback((animated: boolean) => {
+    const box = track.current;
+    if (!box) return;
+    const el = value ? box.querySelector<HTMLElement>(`[data-tab="${value}"]`) : null;
+    if (!el || !el.offsetWidth) { animate(op, 0, { duration: 0.2 }); prev.current = null; return; }
+    const W = box.scrollWidth, H = box.offsetHeight;
+    const L0 = el.offsetLeft, R0 = W - (el.offsetLeft + el.offsetWidth);
+    t.set(el.offsetTop); b.set(H - (el.offsetTop + el.offsetHeight));
+    const p = prev.current;
+    prev.current = [L0, R0];
+    if (!animated || reduce || !p) { l.set(L0); r.set(R0); animate(op, 1, { duration: p || !animated ? 0 : 0.25 }); return; }
+    animate(op, 1, { duration: 0.2 });
+    const right = L0 > p[0];
+    animate(l, L0, { duration: right ? 0.55 : 0.36, ease: right ? IN_OUT : [0.22, 1, 0.36, 1] });
+    animate(r, R0, { duration: right ? 0.36 : 0.55, ease: right ? [0.22, 1, 0.36, 1] : IN_OUT });
+  }, [value, reduce, l, r, t, b, op]);
+  useLayoutEffect(() => { place(true); }, [place]);
+  useEffect(() => {
+    const box = track.current;
+    if (!box) return;
+    const ro = new ResizeObserver(() => place(false));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [place]);
+  const ink = variant === "ink";
+  const labelRow = (copy: boolean) =>
+    items.map((it) => {
+      const on = it.id === value;
+      const inner = (
+        <>
+          {it.label}
+          {it.count ? (
+            <span className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-4 ${copy ? (ink ? "bg-white/20 [.cb[data-theme=dark]_&]:bg-black/15" : "cb-well") : "cb-well"}`}>{it.count}</span>
+          ) : null}
+        </>
+      );
+      const cls = `inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold ${ink ? "px-4 py-2.5 text-[13.5px]" : "px-[15px] py-2 text-[13.5px]"}`;
+      return copy ? (
+        <span key={it.id} className={cls}>{inner}</span>
+      ) : (
+        <button
+          key={it.id}
+          type="button"
+          data-tab={it.id}
+          aria-current={on ? "page" : undefined}
+          onClick={() => onSelect(it.id)}
+          className={`${cls} relative z-[1] transition-colors ${ink ? (on ? "" : "hover:bg-[var(--cb-well)]") : on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
+        >
+          {inner}
+        </button>
+      );
+    });
+  return (
+    <nav aria-label={label} className={`cb-noscroll min-w-0 max-w-full overflow-x-auto rounded-full ${ink ? "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim)]" : "bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim),var(--cb-shadow)] backdrop-blur-md"}`}>
+      <div ref={track} className="relative flex w-max gap-0.5 p-1">
+        {labelRow(false)}
+        <motion.span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 z-[2] flex gap-0.5 p-1 ${ink ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "bg-[var(--cb-glass-3)] [.cb[data-theme=dark]_&]:bg-white/15"}`}
+          style={{ clipPath: clip, opacity: op }}
+        >
+          {labelRow(true)}
+        </motion.span>
+      </div>
+    </nav>
+  );
+}
+
+/** Letters ride up out of a per-word mask. */
+function RiseTitle({ text }: { text: string }) {
+  const words = text.split(" ");
+  let n = 0;
+  return (
+    <h1 aria-label={text} className="whitespace-nowrap text-[28px] font-semibold leading-[1.04] tracking-[-0.025em] lg:text-[clamp(28px,2.4vw,38px)]">
+      {words.map((w, wi) => (
+        <span key={`${text}-${wi}`} aria-hidden="true">
+          <span className="inline-block overflow-hidden pb-[.08em] align-top -mb-[.08em]">
+            {[...w].map((c, ci) => {
+              const d = n++ * 0.02;
+              return (
+                <motion.span key={ci} className="inline-block" initial={{ y: "110%" }} animate={{ y: 0 }} transition={{ duration: 0.8, ease: EXPO, delay: d }}>
+                  {c}
+                </motion.span>
+              );
+            })}
+          </span>
+          {wi < words.length - 1 ? " " : null}
+        </span>
+      ))}
+    </h1>
+  );
+}
+
+/* ── Pengaturan: tampilan, dan nama usaha untuk Pemilik ── */
+/** The palettes on offer; each swatch shows its four tile colours. */
+const PALETTE_OPTS: { id: Palet; label: string; sw: string[] }[] = [
+  { id: "mono", label: "Mono", sw: ["#121212", "#ffffff", "#e2e2de", "#a6a6a1"] },
+  { id: "pastel", label: "Pastel", sw: ["#a9d2f1", "#a7e1ca", "#f1e08f", "#f6b4a3"] },
+  { id: "ocean", label: "Ocean", sw: ["#173f5f", "#9fcbef", "#9fdce0", "#8fc6d6"] },
+  { id: "sage", label: "Sage", sw: ["#234a3a", "#bfe0c4", "#ece2a8", "#e9c9a7"] },
+];
+const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+function SetCard({ i, title, children }: { i: number; title: string; children: ReactNode }) {
+  return (
+    <motion.section
+      aria-label={title}
+      className="cb-pane grid gap-[18px] p-4 sm:px-[22px] sm:py-5"
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, ease: CALM, delay: 0.05 + i * 0.07 }}
+    >
+      <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{title}</h2>
+      {children}
+    </motion.section>
+  );
+}
+
+function Row({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <b id={id} className="min-w-0 flex-1 basis-[220px] font-semibold">{title}</b>
+      {children}
+    </div>
+  );
+}
+
+function PalettePicker({ value, onChange }: { value: Palet; onChange: (p: Palet) => void }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKey = (i: number) => (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const n = (i + d + PALETTE_OPTS.length) % PALETTE_OPTS.length;
+    const opt = PALETTE_OPTS[n];
+    if (!opt) return;
+    onChange(opt.id);
+    refs.current[n]?.focus();
+  };
+  return (
+    <div role="radiogroup" aria-labelledby="cb-set-pal" className="grid grid-cols-[repeat(auto-fit,minmax(118px,1fr))] gap-2">
+      {PALETTE_OPTS.map((p, i) => {
+        const on = p.id === value;
+        return (
+          <button
+            key={p.id}
+            ref={(el) => { refs.current[i] = el; }}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            tabIndex={on ? 0 : -1}
+            onClick={() => onChange(p.id)}
+            onKeyDown={onKey(i)}
+            className={`relative flex items-center gap-2.5 rounded-[14px] p-2 pr-3.5 text-[13px] font-semibold transition-[background-color,box-shadow] duration-300 ${on ? "bg-[var(--cb-glass-3)] shadow-[inset_0_0_0_1.5px_var(--cb-text)]" : "bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line-2)] hover:bg-[var(--cb-glass-3)]"}`}
+          >
+            <span aria-hidden="true" className="grid h-8 w-8 flex-none grid-cols-2 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.08)]">
+              {p.sw.map((c) => <i key={c} style={{ background: c }} />)}
+            </span>
+            {p.label}
+            <AnimatePresence initial={false}>
+              {on && (
+                <motion.span
+                  aria-hidden="true"
+                  className="ml-auto grid h-[18px] w-[18px] place-items-center rounded-full bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                  initial={{ opacity: 0, scale: 0.7 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.7 }}
+                  transition={{ duration: 0.35, ease: CALM }}
+                >
+                  <Check size={11} strokeWidth={3} />
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function SettingsView({ theme, palette, onTheme, onPalette, toast }: {
+  theme: Tema; palette: Palet; toast: (t: string) => void;
+  onTheme: (t: Tema, el?: HTMLElement | null) => void; onPalette: (p: Palet) => void;
+}) {
+  const { ws, role, akun, demo, staf } = useKedai()!;
+  const router = useRouter(), aku = akun[role];
+  const [gantiSandi, setGantiSandi] = useState(false), [pergi, setPergi] = useState(false);
+  // Saat tersambung, muat penuh halaman ini supaya data usaha di memori ikut hilang.
+  const keluar = async () => { const r = await pintu.keluar(); if (r.ok) router.push(ALAMAT.masuk); else toast(r.message); };
+  return (
+    <div className="grid items-start gap-4 pb-2 lg:grid-cols-2">
+      <div className="grid gap-4">
+      <SetCard i={0} title="Akun">
+        {demo ? <Row title="Pakai untuk usahamu sendiri"><button type="button" className="cb-btn cb-btn-ink" onClick={() => router.push(ALAMAT.daftar)}><UserPlus size={16} aria-hidden="true" />Buat akun</button></Row> : <>
+          <FormProfil key={role + aku.email} akun={aku} toast={toast} />
+          <div className="border-t border-[var(--cb-line)] pt-4">
+            {gantiSandi ? <FormPassword key={role} akun={aku} toast={toast} onTutup={() => setGantiSandi(false)} /> : <Row title="Password"><button type="button" className="cb-btn" onClick={() => setGantiSandi(true)}><KeyRound size={16} aria-hidden="true" />Ganti password</button></Row>}
+          </div>
+        </>}
+        <div className="border-t border-[var(--cb-line)] pt-4">
+          <Row title={demo ? "Selesai mencoba" : "Keluar dari akun"}><button type="button" className="cb-btn" onClick={() => (demo ? setPergi(true) : void keluar())}><LogOut size={16} aria-hidden="true" />Keluar</button></Row>
+        </div>
+        <Konfirmasi buka={pergi} judul="Keluar sekarang?" aksi="Keluar" onBatal={() => setPergi(false)} onYa={() => { setPergi(false); void keluar(); }}>
+          Semua yang kamu ubah akan kembali ke awal. Untuk pindah peran saja, pakai menu akun di kanan atas.
+        </Konfirmasi>
+      </SetCard>
+      {role === "OWNER" && !demo ? <SetCard i={1} title="Staf"><DaftarStaf key={ws.id} staf={staf} toast={toast} /></SetCard> : null}
+      </div>
+      <div className="grid gap-4">
+        <SetCard i={1} title="Tampilan">
+          <Row title="Tema">
+            <Segmented<Tema>
+              items={[{ id: "light", label: "Terang" }, { id: "dark", label: "Gelap" }]}
+              value={theme}
+              label="Tema"
+              onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+            />
+          </Row>
+          <div className="grid gap-3 border-t border-[var(--cb-line)] pt-4"><b id="cb-set-pal" className="font-semibold">Warna</b><PalettePicker value={palette} onChange={onPalette} /></div>
+        </SetCard>
+        {role === "OWNER" ? <KartuUsaha key={ws.id + ws.name} ws={ws} demo={demo} toast={toast} /> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Di demo, usaha buatan sendiri bisa dihapus dan usaha bawaan bisa dikembalikan ke isi awalnya; di server keduanya POST /api/demo/reset. Akun sungguhan belum bisa menghapus usahanya. */
+function KartuUsaha({ ws, demo, toast }: { ws: Workspace; demo: boolean; toast: (t: string) => void }) {
+  const nama = ws.name, milik = ws.presetKey === "custom";
+  const [isi, setIsi] = useState(nama);
+  const [tanya, setTanya] = useState(false);
+  const { sibuk, galat, setGalat, kirim } = useKirim();
+  const simpan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (isi.trim().length < 3) return setGalat("Isi nama usahanya, minimal 3 huruf.");
+    if (await kirim(() => pintu.namaUsaha(isi.trim()))) toast("Nama usaha tersimpan");
+  };
+  const jalankan = async () => { const r = await (milik ? pintu.hapusUsaha(ws.id) : pintu.pulihkanDemo()); setTanya(false); toast(!r.ok ? r.message : milik ? `${nama} dihapus` : "Data kembali ke awal"); };
+  return (
+    <SetCard i={2} title="Usaha">
+      {milik ? <form onSubmit={simpan} noValidate className="flex flex-wrap items-end gap-3">
+        <label className="grid min-w-0 flex-1 basis-[200px] gap-1.5"><span className="text-[13px] font-medium">Nama usaha</span><input className="cb-input h-12!" value={isi} maxLength={60} aria-invalid={!!galat} onChange={(e) => { setIsi(e.target.value); setGalat(""); }} /></label>
+        <button type="submit" className="cb-btn cb-btn-ink h-12!" disabled={sibuk || isi.trim() === nama}>{sibuk ? "Menyimpan" : "Simpan"}</button>
+      </form> : null}
+      {galat ? <p role="alert" className="font-semibold text-[var(--cb-down)]">{galat}</p> : null}
+      {demo ? <div className={milik ? "border-t border-[var(--cb-line)] pt-4" : ""}>
+        <Row title={milik ? "Hapus usaha ini" : "Kembalikan ke data awal"}><button type="button" className={`cb-btn ${milik ? "text-[var(--cb-down)]!" : ""}`} onClick={() => setTanya(true)}>{milik ? <Trash2 size={16} aria-hidden="true" /> : <RotateCcw size={16} aria-hidden="true" />}{milik ? "Hapus usaha" : "Kembalikan"}</button></Row>
+      </div> : null}
+      <Konfirmasi buka={tanya} judul={milik ? `Hapus ${nama}?` : "Kembalikan ke data awal?"} aksi={milik ? "Hapus usaha" : "Kembalikan"} onBatal={() => setTanya(false)} onYa={jalankan}>
+        {milik ? "Menu, stok, penjualan, promo, dan percakapannya akan hilang." : "Semua usaha kembali ke isi awalnya, dan usaha buatanmu ikut dihapus."}
+      </Konfirmasi>
+    </SetCard>
+  );
+}
+
+type View = "dashboard" | "chat" | "approvals" | "promo" | "laporan" | "automations" | "data" | "audit" | "kabar" | "kasir" | "stok" | "tugas-staf" | "panduan" | "settings";
+/** Alamat dasar dashboard. Saat menggantikan yang lama, ubah ini dan pindahkan folder rutenya. */
+const DASAR = "/demo";
+const PAGES: Record<View, { id: View; label: string; icon: LucideIcon; alamat: string }> = {
+  dashboard: { id: "dashboard", label: "Ringkasan", icon: LayoutGrid, alamat: "ringkasan" },
+  chat: { id: "chat", label: "Chat HQ", icon: MessageSquare, alamat: "chat" },
+  kasir: { id: "kasir", label: "Kasir", icon: ShoppingBasket, alamat: "kasir" },
+  stok: { id: "stok", label: "Stok", icon: Package, alamat: "stok" },
+  "tugas-staf": { id: "tugas-staf", label: "Tugas", icon: ClipboardList, alamat: "tugas-staf" },
+  laporan: { id: "laporan", label: "Laporan", icon: ChartColumn, alamat: "laporan" },
+  kabar: { id: "kabar", label: "Kabar", icon: Bell, alamat: "kabar" },
+  approvals: { id: "approvals", label: "Persetujuan", icon: ShoppingCart, alamat: "persetujuan" },
+  promo: { id: "promo", label: "Promo", icon: Users, alamat: "promo" },
+  data: { id: "data", label: "Menu & Supplier", icon: Package, alamat: "menu" },
+  audit: { id: "audit", label: "Riwayat", icon: Clock, alamat: "riwayat" },
+  automations: { id: "automations", label: "Tugas", icon: Zap, alamat: "tugas" },
+  panduan: { id: "panduan", label: "Panduan", icon: CircleHelp, alamat: "panduan" },
+  settings: { id: "settings", label: "Pengaturan", icon: Settings, alamat: "pengaturan" },
+};
+/* Pekerjaan harian ada di Staf, keputusan dan uang ada di Pemilik. Kasir dan Stok juga boleh dibuka Pemilik, lewat menu Usaha. */
+const MENU_PERAN: Record<"OWNER" | "STAFF", View[]> = {
+  OWNER: ["dashboard", "chat", "approvals", "promo", "laporan", "automations", "data"],
+  STAFF: ["kasir", "stok", "tugas-staf", "chat"],
+};
+const TAMBAHAN: Record<"OWNER" | "STAFF", View[]> = { OWNER: ["stok", "kasir", "tugas-staf", "audit", "kabar", "panduan", "settings"], STAFF: ["panduan", "settings"] };
+/** Bagian di dalam menu Usaha, sama dengan PR 34. */
+const USAHA: View[] = ["data", "stok", "kasir", "audit"];
+function MoreSheet({ view, onGo, onClose, triggerRef, nama, isi }: { nama: (v: View) => string; isi: View[]; view: View; onGo: (v: View) => void; onClose: () => void; triggerRef: RefObject<HTMLButtonElement | null> }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => { onClose(); triggerRef.current?.focus(); }, [onClose, triggerRef]);
+  useEffect(() => {
+    (ref.current?.querySelector<HTMLElement>("[aria-current=page]") ?? ref.current?.querySelector<HTMLElement>("[data-sheet-item]"))?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      if (e.key !== "Tab" || !ref.current) return;
+      const els = [...ref.current.querySelectorAll<HTMLElement>("button")];
+      const first = els[0], last = els[els.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const wide = () => { if (mq.matches) onClose(); };
+    document.addEventListener("keydown", onKey);
+    mq.addEventListener("change", wide);
+    return () => { document.removeEventListener("keydown", onKey); mq.removeEventListener("change", wide); };
+  }, [close, onClose]);
+  return (
+    <>
+      <motion.button
+        type="button"
+        tabIndex={-1}
+        aria-label="Tutup halaman lain"
+        onClick={close}
+        className="fixed inset-0 z-[44] cursor-default bg-[rgba(10,16,20,.32)] backdrop-blur-[2px] lg:hidden"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+      />
+      <motion.div
+        ref={ref}
+        id="cb-more-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Halaman lain"
+        className="cb-float cb-scroll fixed inset-x-3 bottom-[calc(max(12px,env(safe-area-inset-bottom))+68px)] z-[45] mx-auto max-h-[calc(100dvh-110px)] max-w-[380px] overflow-y-auto rounded-[24px] p-2 text-[var(--cb-text)] lg:hidden"
+        initial={{ opacity: 0, y: 16, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 10, scale: 0.98, transition: { duration: 0.16 } }}
+        transition={{ duration: 0.35, ease: BACK }}
+        style={{ transformOrigin: "bottom center" }}
+      >
+        <div className="flex items-center justify-between px-2.5 pb-0.5 pt-1">
+          <p className="text-[15px] font-bold">Lainnya</p>
+          <button type="button" onClick={close} aria-label="Tutup" className="cb-muted grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)] hover:text-[var(--cb-text)]">
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <nav aria-label="Halaman lain">
+            <ul className="m-0 grid list-none gap-0.5 p-0">
+              {isi.map((id) => {
+                const p = PAGES[id];
+                const on = id === view;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      data-sheet-item=""
+                      aria-current={on ? "page" : undefined}
+                      onClick={() => { onGo(id); close(); }}
+                      className={`flex h-11 w-full items-center gap-3 rounded-[14px] pl-3 pr-3 text-left text-[14.5px] font-semibold transition-colors ${on ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "hover:bg-[var(--cb-well)]"}`}
+                    >
+                      <p.icon size={18} aria-hidden="true" className={on ? "" : "cb-muted"} />
+                      {nama(id)}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+        </nav>
+      </motion.div>
+    </>
+  );
+}
+
+/* =========================================================================
+   The shell
+   ========================================================================= */
+
+/** Rangka dashboard: navigasi, akun, panel, dan halaman menurut alamat. Dipasang di layout, jadi tidak terpasang ulang saat pindah halaman. */
+export function Kerangka() {
+  const router = useRouter(), alamat = usePathname().split("/").at(-1);
+  const reduce = useReducedMotion();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const [theme, setTheme] = useState<Tema>("light");
+  const [palette, setPalette] = useState<Palet>("mono");
+  const kedai = useKedai();
+  useAutomationScheduler();
+  const mengisiDemo = useCeritaDemo(kedai?.ws);
+  const [panel, setPanel] = useState<Panel>(null);
+  const tutupPanel = useCallback(() => setPanel(null), []);
+  const view = (Object.values(PAGES).find((p) => p.alamat === alamat)?.id ?? "dashboard") as View;
+  const [jam] = useState(() => (typeof window === "undefined" ? 0 : Date.now())); // not rendered on the server: the workspace is null there
+
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [moreSheet, setMoreSheet] = useState(false);
+  const sheetBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeSheet = useCallback(() => setMoreSheet(false), []);
+
+  const toast = useCallback((text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-2), { id, text }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
+  }, []);
+
+  const go = useCallback((v: View) => {
+    router.push(`${DASAR}/${PAGES[v].alamat}`, { scroll: false });
+
+    mainRef.current?.scrollTo({ top: 0 });
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023.98px)").matches) {
+      const top = rootRef.current?.getBoundingClientRect().top ?? 0;
+      if (top < 0) window.scrollBy({ top, behavior: reduce ? "auto" : "smooth" });
+    }
+  }, [reduce, router]);
+
+  const toggleTheme = (btn: HTMLElement | null) => setThemeTo(theme === "dark" ? "light" : "dark", btn);
+  const setThemeTo = (next: Tema, btn?: HTMLElement | null) => {
+    if (next === theme) return;
+    const flip = () => { if (rootRef.current) rootRef.current.dataset.theme = next; setTheme(next); };
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
+    if (!doc.startViewTransition || reduce || !btn) { flip(); return; }
+    const r = btn.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const end = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    doc.startViewTransition(flip).ready.then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`] },
+        { duration: 620, easing: "cubic-bezier(.65,0,.35,1)", pseudoElement: "::view-transition-new(root)" },
+      );
+    }).catch(() => { /* the wipe is decoration */ });
+  };
+
+  const role = kedai?.role ?? "OWNER", pertama = MENU_PERAN[role][0];
+  const boleh = MENU_PERAN[role].includes(view) || TAMBAHAN[role].includes(view);
+  // Alamat milik akun lain dialihkan ke halaman pertama akun ini.
+  useEffect(() => { if (kedai && !boleh) router.replace(`${DASAR}/${PAGES[pertama].alamat}`, { scroll: false }); }, [kedai, boleh, pertama, router]);
+
+  if (!kedai || mengisiDemo) return null;
+  const { ws, usaha } = kedai;
+  const storeName = ws.name;
+  const openOrders = ws.drafts.filter(d => ["PENDING", "STALE", "BLOCKED"].includes(d.status)).length;
+  const lihat: View = boleh ? view : pertama;
+  const tabValue: View = role === "OWNER" && USAHA.includes(lihat) ? "data" : role === "OWNER" && lihat === "tugas-staf" ? "automations" : lihat;
+  const subs = role === "OWNER" && tabValue === "data" ? USAHA.map((v) => PAGES[v]) : null;
+  const nama = (v: View) => (v === "chat" && role === "STAFF" ? "Asisten" : PAGES[v].label);
+  const tugasBuka = (ws.staffTasks ?? []).filter((t) => !t.selesaiAt).length;
+  const belumDibaca = role === "OWNER" ? kabarBaru(ws, jam) : 0;
+  const tabItems = MENU_PERAN[role].map(id => ({
+    ...PAGES[id],
+    label: id === "data" ? "Usaha" : nama(id),
+    count: id === "approvals" ? openOrders : id === "tugas-staf" ? tugasBuka || undefined : undefined,
+  }));
+  const isiLembar: View[] = [...MENU_PERAN[role], ...TAMBAHAN[role]].filter((v) => !(role === "OWNER" ? ["dashboard", "approvals", "chat", "kabar", "tugas-staf"] : ["kasir", "stok", "tugas-staf", "chat"]).includes(v));
+  const inSheet = isiLembar.includes(lihat);
+  const dockBtns: { id: string; label: string; icon: LucideIcon; onClick: (el: HTMLButtonElement) => void; current?: boolean; expanded?: boolean; count?: number; className?: string }[] = [
+    { id: "chat", label: nama("chat"), icon: MessageSquare, onClick: () => go("chat"), current: lihat === "chat" },
+    { id: "panduan", label: "Panduan", icon: CircleHelp, onClick: () => go("panduan"), current: lihat === "panduan", className: "max-lg:hidden" },
+    { id: "settings", label: "Pengaturan", icon: Settings, onClick: () => go("settings"), current: view === "settings", className: "max-lg:hidden" },
+
+    { id: "more", label: "Halaman lain", icon: MoreHorizontal, onClick: () => setMoreSheet((o) => !o), expanded: moreSheet, className: "lg:hidden" },
+    ...(role === "OWNER" ? [{ id: "kabar", label: "Kabar", icon: Bell, onClick: () => go("kabar"), current: lihat === "kabar", count: belumDibaca }] : [{ id: "tugas", label: "Tugas", icon: ClipboardList, onClick: () => go("tugas-staf"), current: lihat === "tugas-staf", count: tugasBuka, className: "lg:hidden" }]),
+    { id: "theme", label: theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap", icon: theme === "dark" ? Sun : Moon, onClick: (el) => toggleTheme(el) },
+  ];
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div
+        ref={rootRef}
+        data-theme={theme}
+        data-dashboard-theme={theme}
+        data-palette={palette}
+        className={`cb relative isolate w-full min-w-0 overflow-x-clip lg:h-[100dvh] lg:overflow-hidden min-h-[100dvh]`}
+      >
+        <style>{STYLE}</style>
+        <Gaya />
+        <div className="cb-mesh pointer-events-none fixed inset-0 -z-10 overflow-hidden lg:absolute" aria-hidden="true"><i /><i /><i /></div>
+
+        <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
+          {/* the dock: a dark pill at the left edge (lg+), a bar at the bottom below */}
+          <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
+            <motion.nav
+              aria-label="Alat dan pengaturan"
+              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2 [.cb[data-theme=dark]_&]:shadow-[inset_0_0_0_1px_var(--cb-line),0_20px_40px_-18px_rgba(0,0,0,.6)] [.cb[data-theme=dark]_&]:backdrop-blur-[18px]"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.7, ease: EXPO, delay: 0.1 }}
+            >
+              {role === "STAFF" ? (["kasir", "stok"] as const).map((v) => { const Ikon = PAGES[v].icon; return <button key={v} type="button" onClick={() => go(v)} aria-current={lihat === v ? "page" : undefined} aria-label={nama(v)} className="cb-dock-btn lg:hidden"><Ikon size={18} aria-hidden="true" /></button>; }) : <>
+              <button type="button" onClick={() => go("dashboard")} aria-current={view === "dashboard" ? "page" : undefined} aria-label="Ringkasan" className="cb-dock-btn lg:hidden"><SimbolKopilot className="h-[22px] w-[22px]" /></button>
+              <button type="button" onClick={() => go("approvals")} aria-current={view === "approvals" ? "page" : undefined} aria-label={`Persetujuan, ${openOrders} terbuka`} className="cb-dock-btn lg:hidden">
+                <ShoppingCart size={18} aria-hidden="true" />
+                <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{openOrders}</span>
+              </button>
+              </>}
+              <span className="mx-1 my-2.5 w-px bg-white/15 lg:hidden" aria-hidden="true" />
+              {dockBtns.map((b) => (
+                <div key={b.id} className="contents">
+                  <button
+                    type="button"
+                    ref={b.id === "more" ? sheetBtnRef : undefined}
+                    onClick={(e) => b.onClick(e.currentTarget)}
+                    aria-label={b.count ? `${b.label}, ${b.count} terbuka` : b.id === "more" && inSheet ? `${b.label}, menampilkan ${nama(view)}` : b.label}
+                    aria-current={b.current ? "page" : undefined}
+                    aria-expanded={b.id === "more" ? b.expanded : undefined}
+                    aria-haspopup={b.id === "more" ? "dialog" : undefined}
+                    aria-controls={b.id === "more" && b.expanded ? "cb-more-sheet" : undefined}
+                    data-on={b.id === "more" && inSheet ? "true" : undefined}
+                    className={`cb-dock-btn ${b.className ?? ""}`}
+                  >
+                    <motion.span key={b.id === "theme" ? theme : b.id} className="inline-flex" initial={b.id === "theme" ? { opacity: 0, scale: 0.8 } : false} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.45, ease: BACK }}>
+                      <b.icon size={18} aria-hidden="true" />
+                    </motion.span>
+                    {b.count ? <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">{b.count}</span> : null}
+                    <span className="cb-tipr">{b.id === "theme" ? "Tema" : b.label}</span>
+                  </button>
+                </div>
+              ))}
+
+            </motion.nav>
+          </div>
+
+          {/* top bar */}
+          <motion.header
+            className="relative z-30 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 px-4 pb-3 pt-4 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-5 lg:pb-5 lg:pl-[104px] lg:pr-7 lg:pt-[22px]"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.7, ease: EXPO }}
+          >
+            <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left" aria-label={`${storeName}: dashboard`}>
+              <IkonKopilot className="h-10 w-10 flex-none" />
+              <span className={`grid min-w-0 leading-[1.2] lg:max-[1400px]:hidden`}>
+                <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{storeName}</b>
+                <small className="cb-muted truncate text-xs">{ws.outletName} · {role === "OWNER" ? "Pemilik" : "Staf"}</small>
+              </span>
+            </button>
+            <div className="relative hidden min-w-0 justify-self-center lg:block">
+              <PillTabs<View> variant="ink" label="Navigasi utama" value={tabValue} onSelect={go} items={tabItems} />
+            </div>
+            <div className="flex items-center gap-2.5 justify-self-end">
+              {role === "OWNER" && <TanyaHQ ws={ws} onPanel={setPanel} onGo={go} />}
+              <GantiAkun role={role} ws={ws} usaha={usaha} pemilik={kedai.akun.OWNER.nama} staf={kedai.akun.STAFF.nama} demo={kedai.demo} toast={toast} onGanti={(r) => go(MENU_PERAN[r][0])} />
+            </div>
+          </motion.header>
+
+          <main ref={mainRef} className={`cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7 ${lihat === "chat" ? "lg:flex lg:flex-col lg:pb-4" : ""}`}>
+            {/* page head: the title, the glass row of sub-pages, live shoppers */}
+            <div className="mb-5 flex min-h-12 flex-wrap items-center gap-x-[clamp(20px,2.4vw,36px)] gap-y-3 max-md:mb-4">
+              <RiseTitle key={lihat + role} text={lihat === "chat" && role === "OWNER" ? "Headquarters" : nama(lihat)} />
+              {subs && (
+                <motion.div key={`sub-${tabValue}`} className="min-w-0 max-w-full max-md:order-3" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5, ease: EXPO }}>
+                  <PillTabs<View>
+                    variant="glass"
+                    label="Di bagian ini"
+                    value={lihat}
+                    onSelect={go}
+                    items={subs}
+                  />
+                </motion.div>
+              )}
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={lihat} className={lihat === "chat" ? "flex min-h-0 flex-col lg:flex-1" : undefined} exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}>
+                {(lihat === "dashboard" ? <RingkasanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
+                  : lihat === "kasir" ? <KasirView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} toast={toast} />
+                  : lihat === "stok" ? <StokView key={ws.id} ws={ws} toast={toast} />
+                  : lihat === "tugas-staf" && role === "STAFF" ? <TugasStafView key={ws.id} ws={ws} isOwner={false} toast={toast} />
+                  : lihat === "chat" ? <ChatView key={ws.id + role} ws={ws} isOwner={role === "OWNER"} onPanel={setPanel} onGo={go} />
+                  : lihat === "approvals" ? <PersetujuanView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} toast={toast} />
+                  : lihat === "promo" ? <PromoView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
+                  : lihat === "laporan" ? <LaporanView key={ws.id} ws={ws} toast={toast} onPanel={setPanel} />
+                  : lihat === "kabar" ? <KabarView key={ws.id} ws={ws} onPanel={setPanel} onGo={go} />
+                  : lihat === "data" ? <DataView key={ws.id} ws={ws} toast={toast} />
+                  : lihat === "audit" ? <RiwayatView key={ws.id} ws={ws} />
+                  : lihat === "panduan" ? <PanduanView key={ws.id + role} ws={ws} role={role} onGo={go} />
+                  : lihat === "automations" || lihat === "tugas-staf" ? <TugasHalaman key={ws.id + ws.createdAt + lihat} awal={lihat === "automations" ? "otomatis" : "staf"} ws={ws} onPanel={setPanel} onGo={go} toast={toast} /> : null)}
+                {lihat === "settings" && (
+                  <SettingsView
+                    theme={theme}
+                    palette={palette}
+                    onTheme={setThemeTo}
+                    onPalette={setPalette}
+                    toast={toast}
+                  />
+                )}
+
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
+
+        {role === "OWNER" && <PanelRingkasan panel={panel} ws={ws} onClose={tutupPanel} onPanel={setPanel} />}
+        <AnimatePresence>
+          {moreSheet && <MoreSheet nama={nama} isi={isiLembar} view={lihat} onGo={go} onClose={closeSheet} triggerRef={sheetBtnRef} />}
+        </AnimatePresence>
+
+        {/* toasts */}
+        <div className="pointer-events-none fixed inset-x-3 bottom-[92px] z-[90] grid justify-items-center gap-2 lg:bottom-[18px]" role="status" aria-live="polite">
+          <AnimatePresence>
+            {toasts.map((t) => (
+              <motion.div
+                key={t.id}
+                layout
+                className="pointer-events-auto flex max-w-[min(400px,calc(100vw-36px))] items-center gap-2.5 rounded-full bg-[var(--cb-pill)] py-2.5 pl-2.5 pr-4 text-[13.5px] font-semibold text-[var(--cb-on-pill)] shadow-[var(--cb-shadow-pop)]"
+                initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.2 } }}
+                transition={{ duration: 0.45, ease: BACK }}
+              >
+                <span className="grid h-[26px] w-[26px] flex-none place-items-center rounded-full bg-[var(--cb-mint)] text-[#14202a] shadow-[inset_0_0_0_1px_rgba(0,0,0,.08)]"><Check size={14} strokeWidth={2.4} aria-hidden="true" /></span>
+                {t.text}
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+      </div>
+    </MotionConfig>
+  );
+}

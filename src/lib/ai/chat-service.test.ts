@@ -55,7 +55,7 @@ function setup(options: { now?: () => Date; chatStore?: ChatStore & Pick<ReturnT
       }
       const override = state.tools[role];
       if (override) return mockToolModel(role, override[0], override[1], state.calls, undefined, undefined, override.slice(2) as [string, unknown][]);
-      const input = { offerId: "paket-wisuda", targetQty: 50, priceIdr: state.price };
+      const input = { offerId: "es-kopi-oat", targetQty: 50, priceIdr: state.price };
       if (role === "HQ") return mockToolModel(role, "delegate_finance", input, state.calls, state.gate);
       if (role === "FINANCE") return mockToolModel(role, "evaluate_margin", input, state.calls);
       if (role === "OPS") return mockToolModel(role, "check_stock", input, state.calls, state.opsGate);
@@ -88,7 +88,7 @@ const errorOf = async (response: Response) => (await response.json()) as { error
 const LEAK = /hppIdr|unitCostIdr|marginPct|priceIdr|supplier|totalIdr|policy/i;
 /** Active promotions keep their public selling price (AT-21); everything owner-private stays out. */
 const PROMO_LEAK = /hppIdr|unitCost|margin|cogs|profit|supplier|quote|totalIdr|policy|draft/i;
-const promoBody = { conversationId: null, message: "Siapkan promo 50 Paket Wisuda harga Rp18.000", target: { mode: "HQ", agents: [] }, planRef: null, clientMessageId: "msg-001" };
+const promoBody = { conversationId: null, message: "Siapkan promo 50 Es Kopi Oat harga Rp18.000", target: { mode: "HQ", agents: [] }, planRef: null, clientMessageId: "msg-001" };
 
 describe("POST /api/chat owner HQ promo stream", () => {
   it("streams pricing, waits for SELECT_PRICE, then completes with an Ops estimate and no PO approval; reload is actor-scoped", async () => {
@@ -162,7 +162,7 @@ describe("POST /api/chat owner HQ promo stream", () => {
     const replay = await events(await post(handlers, owner, promoBody));
     expect(replay).toEqual(first);
     expect(state.calls.length).toBe(calls);
-    const conflict = await post(handlers, owner, { ...promoBody, message: "Siapkan 60 Paket Wisuda" });
+    const conflict = await post(handlers, owner, { ...promoBody, message: "Siapkan 60 Es Kopi Oat" });
     expect(conflict.status).toBe(409);
     expect((await errorOf(conflict)).error.code).toBe("IDEMPOTENCY_CONFLICT");
     expect(state.calls.length).toBe(calls);
@@ -215,7 +215,7 @@ describe("POST /api/chat staff and request guards", () => {
     const artifactStore = createPromoArtifactStore();
     const scope = { workspaceId: owner.workspaceId, outletId: owner.outletId, actorRole: "OWNER" as const };
     generatePromoPoster(artifactStore, fixture, { ...scope, agentRole: "CREATIVE" }, {
-      offerId: "paket-wisuda", planId: "plan-staff", planVersion: 1, priceIdr: 22000, promoPeriod: { start: "2026-12-20", end: "2026-12-31" },
+      offerId: "es-kopi-oat", planId: "plan-staff", planVersion: 1, priceIdr: 22000, promoPeriod: { start: "2026-12-20", end: "2026-12-31" },
     });
     const ops = createStaffOperationalTools(artifactStore, fixture, { ...scope, agentRole: "OPS" });
     ops.assignStaffTask({ taskId: "task-oat-1", assigneeId: "staff-1", title: "Cek stok susu oat", itemId: "oat" });
@@ -235,7 +235,7 @@ describe("POST /api/chat staff and request guards", () => {
     const promos = await ask("get_active_promotions", {}, "staff-promo");
     expect(promos.stream.at(-1)).toMatchObject({ type: "run.finished", status: "COMPLETED" });
     expect(promos.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 promo aktif." }));
-    expect(promos.card).toMatchObject({ tool: "get_active_promotions", status: "ok", data: [{ offerId: "paket-wisuda", headline: "Promo Paket Wisuda", priceIdr: 22000, posterStatus: "ACTIVE" }] });
+    expect(promos.card).toMatchObject({ tool: "get_active_promotions", status: "ok", data: [{ offerId: "es-kopi-oat", headline: "Promo Es Kopi Oat", priceIdr: 22000, posterStatus: "ACTIVE" }] });
     const tasks = await ask("get_my_tasks", {}, "staff-tasks");
     expect(tasks.card).toMatchObject({ status: "ok", data: [{ id: "task-oat-1", status: "OPEN" }] });
     expect(tasks.stream).toContainEqual(expect.objectContaining({ type: "message.delta", textDelta: "Ada 1 tugas yang belum selesai." }));
@@ -380,7 +380,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const rateLimit = { limit: 1, windowMs: 3_600_000 };
     const before = setup({ artifactStore, rateLimit, chatStore: asyncChatStore() });
     before.state.price = 22000;
-    const body = { ...promoBody, message: "Siapkan promo 50 Paket Wisuda harga Rp22.000" };
+    const body = { ...promoBody, message: "Siapkan promo 50 Es Kopi Oat harga Rp22.000" };
     const response = await post(before.handlers, owner, body);
     const reader = response.body!.getReader();
     const { value } = await reader.read();
@@ -526,7 +526,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     chatStore.finishRun = finishRun;
     const { handlers, state } = setup({ chatStore });
     state.price = 22000;
-    const body = { ...promoBody, message: "Siapkan promo 50 Paket Wisuda Rp22.000", clientMessageId: "persist-fail" };
+    const body = { ...promoBody, message: "Siapkan promo 50 Es Kopi Oat Rp22.000", clientMessageId: "persist-fail" };
     const stream = await events(await post(handlers, owner, body));
     expect(finishRun).toHaveBeenCalledTimes(2);
     expect(stream.filter(event => event.type === "run.finished")).toEqual([expect.objectContaining({ status: "FAILED" })]);
@@ -561,7 +561,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     return { gate, release: () => release() };
   }
 
-  it.each(["60 Paket Wisuda Rp18.000", "50 Paket Wisuda Rp22.000", "50 Matcha Latte Rp18.000", "50 Paket Wisuda"])(
+  it.each(["60 Es Kopi Oat Rp18.000", "50 Es Kopi Oat Rp22.000", "50 Matcha Latte Rp18.000", "50 Es Kopi Oat"])(
     "asks for clarification before Finance when HQ guesses or changes the request: %s", async message => {
       const { handlers, state } = setup();
       const stream = await events(await post(handlers, owner, { ...promoBody, message }));
@@ -572,10 +572,10 @@ describe("POST /api/chat run lifecycle hardening", () => {
     },
   );
 
-  it.each(["Paket Wisuda Rp39.000 untuk 60 orang", "60 Paket Wisuda dijual 39.000 per porsi"])(
+  it.each(["Es Kopi Oat Rp39.000 untuk 60 orang", "60 Es Kopi Oat dijual 39.000 per porsi"])(
     "checks the stated quantity and unit price before delegating: %s", async message => {
       const { handlers, state } = setup();
-      const input = { offerId: "paket-wisuda", targetQty: 60, priceIdr: 39000 };
+      const input = { offerId: "es-kopi-oat", targetQty: 60, priceIdr: 39000 };
       for (const change of [{ targetQty: 50 }, { priceIdr: 22000 }]) {
         state.tools.HQ = ["delegate_finance", { ...input, ...change }];
         const stream = await events(await post(handlers, owner, { message, clientMessageId: change.targetQty ? 'wrong-qty' : 'wrong-price' }));
@@ -592,8 +592,8 @@ describe("POST /api/chat run lifecycle hardening", () => {
 
   it("asks for one menu when the owner names several, whatever the model passes on", async () => {
     const { handlers, state } = setup();
-    const other = fixture.workspace.offers.find(offer => offer.id !== "paket-wisuda")!.name;
-    const stream = await events(await post(handlers, owner, { ...promoBody, message: `Siapkan 50 Paket Wisuda dan 20 ${other} harga Rp22.000`, clientMessageId: "two-menus" }));
+    const other = fixture.workspace.offers.find(offer => offer.id !== "es-kopi-oat")!.name;
+    const stream = await events(await post(handlers, owner, { ...promoBody, message: `Siapkan 50 Es Kopi Oat dan 20 ${other} harga Rp22.000`, clientMessageId: "two-menus" }));
     expect(stream.at(-1)).toMatchObject({ type: "run.finished", status: "AWAITING_INPUT" });
     expect(stream.find(event => event.type === "message.delta")).toMatchObject({ textDelta: expect.stringContaining("satu menu") });
     expect(stream.some(event => event.type === "card.upsert" || event.type === "run.updated")).toBe(false);
@@ -605,7 +605,7 @@ describe("POST /api/chat run lifecycle hardening", () => {
     const { gate, release } = held();
     state.price = 22000;
     state.opsGate = gate;
-    const next = live(await post(handlers, owner, { ...promoBody, message: "Siapkan promo 50 Paket Wisuda Rp22.000", clientMessageId: "live-1" }));
+    const next = live(await post(handlers, owner, { ...promoBody, message: "Siapkan promo 50 Es Kopi Oat Rp22.000", clientMessageId: "live-1" }));
     const during = await next(event => event.type === "agent.started" && event.agent === "OPS");
     expect(during.map(event => event.type)).toEqual(["run.started", "agent.started", "tool.started", "tool.completed", "agent.started", "tool.started", "tool.completed", "agent.started"]);
     expect(during.filter(event => event.type === "tool.started")).toMatchObject([{ agent: "HQ", tool: "delegate_finance" }, { agent: "FINANCE", tool: "evaluate_margin" }]);
@@ -623,12 +623,12 @@ describe("POST /api/chat run lifecycle hardening", () => {
 
   it("says that a tool started before the tool gives its result", async () => {
     const { gate, release } = held();
-    const daily = Array.from({ length: 5 }, (_, index) => ({ date: `2026-12-0${index + 1}`, offerId: "paket-wisuda", qtySold: 3, revenueIdr: 60_000, cogsIdr: 37_500, source: "synthetic" as const }));
+    const daily = Array.from({ length: 5 }, (_, index) => ({ date: `2026-12-0${index + 1}`, offerId: "es-kopi-oat", qtySold: 3, revenueIdr: 60_000, cogsIdr: 37_500, source: "synthetic" as const }));
     const { handlers, state } = setup({
       fixture: { ...fixture, history: { workspaceId: fixture.workspace.id, rows: daily } },
       forecastRunner: async () => { await gate; throw new Error("runner down"); },
     });
-    state.tools.FINANCE = ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 7 }];
+    state.tools.FINANCE = ["get_demand_forecast", { offerId: "es-kopi-oat", horizon: 7 }];
     const next = live(await post(handlers, owner, { message: "Prakiraan minggu depan?", target: { mode: "PERSONAL", agents: ["FINANCE"] }, clientMessageId: "live-2" }));
     const during = await next(event => event.type === "tool.started");
     expect(during.map(event => event.type)).toEqual(["run.started", "agent.started", "tool.started"]);
@@ -711,12 +711,12 @@ describe("POST /api/chat answers every part of a question", () => {
 
   it("names each menu with its margin and writes a whole percentage once, the same way", async () => {
     const margin = (offerId: string, priceIdr: number) => ({ offerId, targetQty: 1, priceIdr });
-    expect(await textOf("FINANCE", ["evaluate_margin", margin("paket-wisuda", 22_000), ["evaluate_margin", margin("teh-uji", 9_000)]]))
-      .toBe("Margin Paket Wisuda 43,18% memenuhi batas 35%. HPP Teh Uji belum bisa dihitung. Data Gula Uji belum lengkap.");
+    expect(await textOf("FINANCE", ["evaluate_margin", margin("es-kopi-oat", 22_000), ["evaluate_margin", margin("teh-uji", 9_000)]]))
+      .toBe("Margin Es Kopi Oat 43,18% memenuhi batas 35%. HPP Teh Uji belum bisa dihitung. Data Gula Uji belum lengkap.");
   });
   it("gives the cost it found and says which menu it did not", async () => {
-    expect(await textOf("FINANCE", ["get_offer_cost", { offerId: "paket-wisuda" }, ["get_offer_cost", { offerId: "tidak-ada" }]]))
-      .toBe("HPP Paket Wisuda Rp12.500 per porsi. Menu yang ditanyakan belum ditemukan di daftar menu aktif.");
+    expect(await textOf("FINANCE", ["get_offer_cost", { offerId: "es-kopi-oat" }, ["get_offer_cost", { offerId: "tidak-ada" }]]))
+      .toBe("HPP Es Kopi Oat Rp12.500 per porsi. Menu yang ditanyakan belum ditemukan di daftar menu aktif.");
   });
   it("answers the stock and the supplier, and says when an item has none", async () => {
     expect(await textOf("OPS", ["get_inventory_status", { itemId: "oat" }, ["compare_supplier_quotes", { itemId: "oat", shortage: 10_000 }], ["compare_supplier_quotes", { itemId: "gula-uji", shortage: 10 }]]))
@@ -727,10 +727,10 @@ describe("POST /api/chat answers every part of a question", () => {
 describe("POST /api/chat owner specialist business tools", () => {
   it("OPS get_demand_forecast projects Senja sales history into ingredient needs", async () => {
     const rows = Array.from({ length: 14 }, (_, index) => new Date(Date.parse("2026-12-06") + index * 86_400_000).toISOString().slice(0, 10))
-      .map(date => ({ date, offerId: "paket-wisuda", qtySold: 30, revenueIdr: 660000, cogsIdr: 375000, source: "synthetic" as const }));
+      .map(date => ({ date, offerId: "es-kopi-oat", qtySold: 30, revenueIdr: 660000, cogsIdr: 375000, source: "synthetic" as const }));
     const { state, handlers } = setup({ fixture: { ...fixture, history: { workspaceId: owner.workspaceId, rows } } });
-    state.tools = { OPS: ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 3 }] };
-    const stream = await events(await post(handlers, owner, { message: "Prakiraan bahan paket wisuda", target: { mode: "PERSONAL", agents: ["OPS"] }, clientMessageId: "forecast-ops" }));
+    state.tools = { OPS: ["get_demand_forecast", { offerId: "es-kopi-oat", horizon: 3 }] };
+    const stream = await events(await post(handlers, owner, { message: "Prakiraan bahan es kopi oat", target: { mode: "PERSONAL", agents: ["OPS"] }, clientMessageId: "forecast-ops" }));
     const card = (stream.find(event => event.type === "card.upsert") as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload as {
       tool: string; status: string; data: { forecast: { unit: string; status: string }; ingredientNeed: { status: string; advisoryOnly: boolean; lines: { itemId: string; need: number }[] } };
     };
@@ -743,11 +743,11 @@ describe("POST /api/chat owner specialist business tools", () => {
   it("MULTI_MENTION drafts a PO without approval, renders a PNG poster and reports missing forecast history", async () => {
     const artifactStore = createPromoArtifactStore();
     const { state, handlers } = setup({ artifactStore, now: () => new Date("2026-12-22T03:00:00Z") });
-    const plan = { planId: "plan-multi", planVersion: 1, offerId: "paket-wisuda", priceIdr: 22000 };
+    const plan = { planId: "plan-multi", planVersion: 1, offerId: "es-kopi-oat", priceIdr: 22000 };
     state.tools = {
       OPS: ["prepare_po_draft", { ...plan, targetQty: 50 }],
       CREATIVE: ["generate_promo_poster", { ...plan, promoPeriod: { start: "2026-12-26", end: "2026-12-28" } }],
-      FINANCE: ["get_demand_forecast", { offerId: "paket-wisuda", horizon: 7 }],
+      FINANCE: ["get_demand_forecast", { offerId: "es-kopi-oat", horizon: 7 }],
     };
     const stream = await events(await post(handlers, owner, { message: "Siapkan PO, poster, dan prakiraan", target: { mode: "MULTI_MENTION", agents: ["OPS", "CREATIVE", "FINANCE"] }, clientMessageId: "multi-1" }));
     const cards = stream.filter(event => event.type === "card.upsert").map(event => (event as Extract<ChatEvent, { type: "card.upsert" }>).typedPayload);

@@ -32,7 +32,7 @@ describe("Data Usaha: ingredients", () => {
     const actor = await owner();
     const before = await say(actor, "Siapkan 10 cup Matcha Latte harga Rp25.000.");
     expect(before.plan).toBeNull();
-    expect(before.messages.at(-1)!.cards).toContainEqual(expect.objectContaining({ type: "clarify", href: "/dashboard/data" }));
+    expect(before.messages.at(-1)!.cards).toContainEqual(expect.objectContaining({ type: "clarify", href: "/dashboard/menu" }));
 
     const matcha = await item(actor, "Bubuk Matcha");
     expect(matcha.unitCostIdr).toBeNull();
@@ -65,7 +65,7 @@ describe("Data Usaha: ingredients", () => {
   it("a count with a stale stock version does not overwrite a sale made meanwhile", async () => {
     const actor = await owner();
     const oat = await item(actor, "Susu Oat");
-    const wisuda = await offer(actor, "Paket Wisuda");
+    const wisuda = await offer(actor, "Es Kopi Oat");
     await createSale(db, actor, { cart: [{ offerId: wisuda.id, qty: 1, sellingPriceIdr: 22_000 }], idempotencyKey: "s" }, NOW);
     const counted = adjustStock(db, actor, { items: [{ itemId: oat.itemId, counted: 5, unit: "L", version: oat.version }], reason: "Hitung stok", idempotencyKey: "c" }, NOW);
     await expect(counted).rejects.toMatchObject(code("VERSION_CONFLICT", 409));
@@ -105,35 +105,35 @@ describe("Data Usaha: menu", () => {
 
   it("a price or recipe edit makes a new version and leaves past sales alone", async () => {
     const actor = await owner();
-    const wisuda = await offer(actor, "Paket Wisuda");
+    const wisuda = await offer(actor, "Es Kopi Oat");
     await createSale(db, actor, { cart: [{ offerId: wisuda.id, qty: 1, sellingPriceIdr: 22_000 }], idempotencyKey: "s" }, NOW);
     const components = wisuda.components.map((c) => ({ itemId: c.itemId, qty: c.name === "Susu Oat" ? 250 : c.qty, unit: c.unit }));
-    const edited = await updateOffer(db, actor, { id: wisuda.id, version: wisuda.version, name: "Paket Wisuda Hemat", priceIdr: 20_000, components }, NOW);
-    expect(edited).toMatchObject({ name: "Paket Wisuda Hemat", priceIdr: 20_000, version: wisuda.version + 1 });
+    const edited = await updateOffer(db, actor, { id: wisuda.id, version: wisuda.version, name: "Es Kopi Oat Hemat", priceIdr: 20_000, components }, NOW);
+    expect(edited).toMatchObject({ name: "Es Kopi Oat Hemat", priceIdr: 20_000, version: wisuda.version + 1 });
     expect(edited.components).toHaveLength(3);
-    expect((await listSales(db, actor, 1)).items[0]).toMatchObject({ totalIdr: 22_000, lines: [{ name: "Paket Wisuda", priceIdr: 22_000 }] });
+    expect((await listSales(db, actor, 1)).items[0]).toMatchObject({ totalIdr: 22_000, lines: [{ name: "Es Kopi Oat", priceIdr: 22_000 }] });
     await expect(createSale(db, actor, { cart: [{ offerId: wisuda.id, qty: 1, sellingPriceIdr: 22_000 }], idempotencyKey: "s2" }, NOW)).rejects.toMatchObject(code("PRICE_CHANGED", 409));
     const log = (await listAudit(db, actor)).items.find((a) => a.action === "OFFER_UPDATED")!;
-    expect((log.payload as { changes: string[] }).changes).toEqual(["nama Paket Wisuda → Paket Wisuda Hemat", "harga Rp22.000 → Rp20.000", expect.stringContaining("Susu Oat 250 ml")]);
+    expect((log.payload as { changes: string[] }).changes).toEqual(["nama Es Kopi Oat → Es Kopi Oat Hemat", "harga Rp22.000 → Rp20.000", expect.stringContaining("Susu Oat 250 ml")]);
   });
 
   it("an inactive item leaves the till and the chat, and cannot start a plan", async () => {
     const actor = await owner();
-    const wisuda = await offer(actor, "Paket Wisuda");
+    const wisuda = await offer(actor, "Es Kopi Oat");
     await updateOffer(db, actor, { id: wisuda.id, version: 1, active: false }, NOW);
     expect((await listCatalog(db, actor)).items.some((o) => o.id === wisuda.id)).toBe(false);
-    expect((await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.")).plan).toBeNull();
+    expect((await say(actor, "Siapkan 50 Es Kopi Oat harga Rp22.000.")).plan).toBeNull();
     await expect(createPromoPlan(db, actor, { offerId: wisuda.id, targetQty: 50, priceIdr: 22_000, idempotencyKey: "p" }, NOW)).rejects.toMatchObject(code("OFFER_INACTIVE", 409));
   });
 
   it("deactivating a menu item makes its open draft STALE, and approving it creates no PO", async () => {
     const actor = await owner();
-    await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.");
+    await say(actor, "Siapkan 50 Es Kopi Oat harga Rp22.000.");
     const [draft] = await listDrafts(db, actor, {}, NOW);
     expect(draft.status).toBe("PENDING");
-    const wisuda = await offer(actor, "Paket Wisuda");
+    const wisuda = await offer(actor, "Es Kopi Oat");
     const off = await updateOffer(db, actor, { id: wisuda.id, version: wisuda.version, active: false }, NOW);
-    expect((await listDrafts(db, actor, {}, NOW))[0]).toMatchObject({ status: "STALE", staleDiff: ["Paket Wisuda sedang nonaktif"] });
+    expect((await listDrafts(db, actor, {}, NOW))[0]).toMatchObject({ status: "STALE", staleDiff: ["Es Kopi Oat sedang nonaktif"] });
 
     // Active again before anyone tried to approve: nothing the draft was computed from has changed.
     const on = await updateOffer(db, actor, { id: wisuda.id, version: off.version, active: true }, NOW);
@@ -147,7 +147,7 @@ describe("Data Usaha: menu", () => {
 
   it("saves the smallest recipe change the database can hold, and nothing when only the order differs", async () => {
     const actor = await owner();
-    const wisuda = await offer(actor, "Paket Wisuda");
+    const wisuda = await offer(actor, "Es Kopi Oat");
     const withOat = (qty: number) => wisuda.components.map((c) => ({ itemId: c.itemId, qty: c.name === "Susu Oat" ? qty : c.qty, unit: c.unit }));
     let version = wisuda.version;
     for (const qty of [300.001, 300.002, 1_250, 1_255]) {
@@ -171,7 +171,7 @@ describe("Data Usaha: menu", () => {
       await expect(make(components)).rejects.toMatchObject(code("INVALID_INPUT", 400));
     }
     await expect(make([{ itemId: oat.itemId, qty: 1, unit: "kg" }])).rejects.toMatchObject(code("INCOMPATIBLE_UNIT", 422));
-    await expect(createOffer(db, actor, { name: "paket wisuda", components: [{ itemId: oat.itemId, qty: 1 }] }, NOW)).rejects.toMatchObject(code("DUPLICATE_NAME", 409));
+    await expect(createOffer(db, actor, { name: "es kopi oat", components: [{ itemId: oat.itemId, qty: 1 }] }, NOW)).rejects.toMatchObject(code("DUPLICATE_NAME", 409));
     expect(await db.select().from(catalogOffers).where(eq(catalogOffers.name, "Coba"))).toHaveLength(0);
   });
 });
@@ -214,11 +214,11 @@ describe("Data Usaha: quotes, policy and drafts", () => {
       ["Stok Susu Oat", async (a) => { const i = await item(a, "Susu Oat"); return adjustStock(db, a, { items: [{ itemId: i.itemId, counted: 4_000, unit: "ml", version: i.version }], reason: "Hitung stok", idempotencyKey: "c" }, NOW); }],
       ["Penawaran FreshDairy", async (a) => { const q = await quote(a, "FreshDairy", "Susu Oat"); return updateQuote(db, a, { id: q.id, version: q.version, packPriceIdr: 25_000 }, NOW); }],
       ["Batas margin", async (a) => updatePolicy(db, a, { version: 1, marginMinPct: 40 }, NOW)],
-      ["Komposisi paket berubah", async (a) => { const o = await offer(a, "Paket Wisuda"); return updateOffer(db, a, { id: o.id, version: o.version, components: o.components.slice(0, 2) }, NOW); }],
+      ["Komposisi paket berubah", async (a) => { const o = await offer(a, "Es Kopi Oat"); return updateOffer(db, a, { id: o.id, version: o.version, components: o.components.slice(0, 2) }, NOW); }],
     ];
     for (const [diff, edit] of edits) {
       const actor = await owner();
-      await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.");
+      await say(actor, "Siapkan 50 Es Kopi Oat harga Rp22.000.");
       const [draft] = await listDrafts(db, actor, {}, NOW);
       expect(draft.status, diff).toBe("PENDING");
       await edit(actor);
@@ -233,7 +233,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
     const actor = await owner();
     expect(await getPolicy(db, actor)).toEqual({ version: 1, marginMinPct: 35, spendingLimitIdr: 300_000 });
     expect(await updatePolicy(db, actor, { version: 1, marginMinPct: 45.5, spendingLimitIdr: null }, NOW)).toEqual({ version: 2, marginMinPct: 45.5, spendingLimitIdr: null });
-    expect((await say(actor, "Siapkan 50 Paket Wisuda harga Rp22.000.")).plan).toBeNull(); // 43,18% margin
+    expect((await say(actor, "Siapkan 50 Es Kopi Oat harga Rp22.000.")).plan).toBeNull(); // 43,18% margin
     for (const bad of [{ marginMinPct: 100 }, { marginMinPct: -1 }, { marginMinPct: null }, { spendingLimitIdr: 0 }, { spendingLimitIdr: 1.5 }]) {
       await expect(updatePolicy(db, actor, { version: 2, ...bad }, NOW)).rejects.toMatchObject(code("INVALID_INPUT", 400));
     }
@@ -258,7 +258,7 @@ describe("Data Usaha: quotes, policy and drafts", () => {
     const actor = await owner();
     const other = await owner();
     const oat = await item(other, "Susu Oat");
-    const menu = await offer(other, "Paket Wisuda");
+    const menu = await offer(other, "Es Kopi Oat");
     const q = await quote(other, "FreshDairy", "Susu Oat");
     await expect(updateItem(db, actor, { id: oat.itemId, version: 1, unitCostIdr: 1 }, NOW)).rejects.toMatchObject({ status: 404 });
     await expect(updateOffer(db, actor, { id: menu.id, version: 1, priceIdr: 1 }, NOW)).rejects.toMatchObject({ status: 404 });

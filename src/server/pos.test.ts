@@ -39,7 +39,7 @@ async function scenario() {
   const offerId = (name: string) => offers.find((o) => o.name === name)!.id;
   const itemId = (name: string) => items.find((i) => i.name === name)!.id;
   const stockOf = async (name: string) => (await listInventory(db, owner)).items.find((i) => i.name === name)!.available;
-  const sell = (key: string, qty = 1, name = "Paket Wisuda") =>
+  const sell = (key: string, qty = 1, name = "Es Kopi Oat") =>
     createSale(db, staff, { cart: [{ offerId: offerId(name), qty }], idempotencyKey: key }, NOW);
   // Demo outlets start with synthetic history, so tests count what they add on top of it.
   const base = await rowsOf(owner.outletId);
@@ -116,7 +116,7 @@ describe("sell (AT-17)", () => {
     await createSale(
       db,
       s.staff,
-      { cart: [{ offerId: s.offerId("Paket Wisuda"), qty: 2 }, { offerId: s.offerId("Oat Latte Gula Aren"), qty: 3 }], idempotencyKey: "k" },
+      { cart: [{ offerId: s.offerId("Es Kopi Oat"), qty: 2 }, { offerId: s.offerId("Oat Latte Gula Aren"), qty: 3 }], idempotencyKey: "k" },
       NOW
     );
     expect(await s.stockOf("Susu Oat")).toBe(5_000 - 600 - 600);
@@ -127,7 +127,7 @@ describe("sell (AT-17)", () => {
   it("refuses to oversell across lines and leaves nothing behind", async () => {
     const s = await scenario();
     // Each line fits on its own (3.000 and 2.400 ml); together they need 5.400 of 5.000 ml.
-    const cart = [{ offerId: s.offerId("Paket Wisuda"), qty: 10 }, { offerId: s.offerId("Oat Latte Gula Aren"), qty: 12 }];
+    const cart = [{ offerId: s.offerId("Es Kopi Oat"), qty: 10 }, { offerId: s.offerId("Oat Latte Gula Aren"), qty: 12 }];
     const err = await expectApiError(createSale(db, s.staff, { cart, idempotencyKey: "k" }, NOW), 409, "INSUFFICIENT_STOCK");
     expect(err.extra.details).toEqual({
       items: [{ itemId: s.itemId("Susu Oat"), name: "Susu Oat", unit: "ml", needed: 5_400, available: 5_000 }],
@@ -153,9 +153,9 @@ describe("sell (AT-17)", () => {
 
   it("keeps the price on the server", async () => {
     const s = await scenario();
-    const cart = [{ offerId: s.offerId("Paket Wisuda"), qty: 1, sellingPriceIdr: 1_000 }];
+    const cart = [{ offerId: s.offerId("Es Kopi Oat"), qty: 1, sellingPriceIdr: 1_000 }];
     await expectApiError(createSale(db, s.staff, { cart, idempotencyKey: "k" }, NOW), 409, "PRICE_CHANGED");
-    const discounted = [{ offerId: s.offerId("Paket Wisuda"), qty: 1, discountIdr: 5_000 }];
+    const discounted = [{ offerId: s.offerId("Es Kopi Oat"), qty: 1, discountIdr: 5_000 }];
     await expectApiError(createSale(db, s.staff, { cart: discounted, idempotencyKey: "k" }, NOW), 422, "DISCOUNT_NOT_ALLOWED");
     expect((await s.added()).sales).toBe(0);
   });
@@ -163,7 +163,7 @@ describe("sell (AT-17)", () => {
   it("rejects menus with incomplete data and malformed carts", async () => {
     const s = await scenario();
     await expectApiError(s.sell("k", 1, "Matcha Latte"), 422, "MISSING_DATA");
-    const wisuda = s.offerId("Paket Wisuda");
+    const wisuda = s.offerId("Es Kopi Oat");
     for (const cart of [undefined, [], [{ offerId: wisuda, qty: 0 }], [{ offerId: wisuda, qty: 1.5 }], [{ offerId: wisuda, qty: -1 }], [{ offerId: "x", qty: 1 }], [null]]) {
       await expectApiError(createSale(db, s.staff, { cart, idempotencyKey: "k" }, NOW), 400, "INVALID_INPUT");
     }
@@ -173,11 +173,11 @@ describe("sell (AT-17)", () => {
   it("charges the approved promo price only for a plan that is ready", async () => {
     const s = await scenario();
     const make = async (targetQty: number) => {
-      const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty, priceIdr: 20_000 }, NOW);
+      const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty, priceIdr: 20_000 }, NOW);
       if (plan.status !== "CREATED") throw new Error(plan.status);
       return plan;
     };
-    const cart = [{ offerId: s.offerId("Paket Wisuda"), qty: 1 }, { offerId: s.offerId("Es Kopi Gula Aren"), qty: 1 }];
+    const cart = [{ offerId: s.offerId("Es Kopi Oat"), qty: 1 }, { offerId: s.offerId("Es Kopi Gula Aren"), qty: 1 }];
     const waiting = await make(50);
     await expectApiError(createSale(db, s.staff, { cart, promoRef: waiting.planId, idempotencyKey: "a" }, NOW), 409, "INVALID_STATE");
     const ready = await make(5);
@@ -187,7 +187,7 @@ describe("sell (AT-17)", () => {
 
     // The till offers exactly the plans it may charge, and shows STAFF no cost.
     const promos = (await listPromos(db, s.staff)).items;
-    expect(promos).toEqual([{ planId: ready.planId, version: ready.version, offerId: cart[0].offerId, offerName: "Paket Wisuda", priceIdr: 20_000, targetQty: 5, maxQty: expect.any(Number) }]);
+    expect(promos).toEqual([{ planId: ready.planId, version: ready.version, offerId: cart[0].offerId, offerName: "Es Kopi Oat", priceIdr: 20_000, targetQty: 5, maxQty: expect.any(Number) }]);
     expect(receipt.promoRef).toBe(ready.planId);
     expect((await listPromos(db, (await scenario()).staff)).items).toEqual([]);
   });
@@ -196,7 +196,7 @@ describe("sell (AT-17)", () => {
     const a = await scenario();
     const b = await scenario();
     const { receipt } = await a.sell("k");
-    await expectApiError(createSale(db, b.staff, { cart: [{ offerId: a.offerId("Paket Wisuda"), qty: 1 }], idempotencyKey: "k" }, NOW), 404, "NOT_FOUND");
+    await expectApiError(createSale(db, b.staff, { cart: [{ offerId: a.offerId("Es Kopi Oat"), qty: 1 }], idempotencyKey: "k" }, NOW), 404, "NOT_FOUND");
     await expectApiError(voidSale(db, b.owner, receipt.saleId, { reason: "coba", version: 1, idempotencyKey: "v" }, NOW), 404, "NOT_FOUND");
     const items = [{ itemId: a.itemId("Susu Oat"), qty: 1, unit: "ml" }];
     await expectApiError(receiveStock(db, b.owner, { items, reason: "coba", idempotencyKey: "r" }, NOW), 404, "NOT_FOUND");
@@ -206,7 +206,7 @@ describe("sell (AT-17)", () => {
 
   it("a sale after the draft was made turns the PO draft STALE", async () => {
     const s = await scenario();
-    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, NOW);
+    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 22_000 }, NOW);
     if (plan.status !== "CREATED") throw new Error(plan.status);
     await s.sell("k");
     await expectApiError(approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: "p", version: 1 }, NOW), 409, "STALE");
@@ -220,7 +220,7 @@ describe("void (AT-18)", () => {
     await db
       .update(offerComponents)
       .set({ qtyBaseUnit: "999" })
-      .where(and(eq(offerComponents.offerId, s.offerId("Paket Wisuda")), eq(offerComponents.inventoryItemId, s.itemId("Susu Oat"))));
+      .where(and(eq(offerComponents.offerId, s.offerId("Es Kopi Oat")), eq(offerComponents.inventoryItemId, s.itemId("Susu Oat"))));
     const done = await voidSale(db, s.owner, receipt.saleId, { reason: "Pesanan batal", version: 1, idempotencyKey: "v" }, NOW);
     expect(done.receipt).toMatchObject({ status: "VOIDED", version: 2, voidReason: "Pesanan batal", totalIdr: 44_000 });
     expect(await s.stockOf("Susu Oat")).toBe(5_000);
@@ -273,7 +273,7 @@ describe("receipts and adjustments (AT-18)", () => {
 
   it("a PO adds stock only when received, in parts, and never beyond the order", async () => {
     const s = await scenario();
-    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, NOW);
+    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 22_000 }, NOW);
     if (plan.status !== "CREATED") throw new Error(plan.status);
     const { po } = await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: "p", version: 1 }, NOW);
     expect(await s.stockOf("Susu Oat")).toBe(5_000);
@@ -291,7 +291,7 @@ describe("receipts and adjustments (AT-18)", () => {
     const s = await scenario();
     const other = await scenario();
     const order = async (targetQty: number, key: string, at: Date) => {
-      const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty, priceIdr: 22_000 }, at);
+      const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty, priceIdr: 22_000 }, at);
       if (plan.status !== "CREATED") throw new Error(plan.status);
       return (await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: key, version: plan.version }, at)).po;
     };
@@ -345,7 +345,7 @@ describe("menu, demo reset and HTTP", () => {
     const s = await scenario();
     const menu = Object.fromEntries((await listCatalog(db, s.staff)).items.map((m) => [m.name, [m.maxQty, m.unavailableReason]]));
     expect(menu).toEqual({
-      "Paket Wisuda": [16, null],
+      "Es Kopi Oat": [16, null],
       "Kopi Susu Senja": [66, null],
       "Es Americano": [180, null],
       "Vanilla Latte": [53, null],
@@ -386,11 +386,11 @@ describe("menu, demo reset and HTTP", () => {
 
   it("resetting a demo that has a received PO and a promo sale works", async () => {
     const s = await scenario();
-    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, NOW);
+    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 22_000 }, NOW);
     if (plan.status !== "CREATED") throw new Error(plan.status);
     const { po } = await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: "p", version: 1 }, NOW);
     await receiveStock(db, s.owner, { items: [{ itemId: s.itemId("Susu Oat"), qty: 1, unit: "L" }], reason: "Terima PO", poRef: po.id, idempotencyKey: "r" }, NOW);
-    await createSale(db, s.staff, { cart: [{ offerId: s.offerId("Paket Wisuda"), qty: 1 }], promoRef: plan.planId, idempotencyKey: "k" }, NOW);
+    await createSale(db, s.staff, { cart: [{ offerId: s.offerId("Es Kopi Oat"), qty: 1 }], promoRef: plan.planId, idempotencyKey: "k" }, NOW);
     const fresh = await resetDemo(db, s.owner);
     expect(await rowsOf(s.owner.outletId)).toEqual({ sales: 0, movements: 0, events: 0 });
     expect((await listInventory(db, fresh.actor)).items.find((i) => i.name === "Susu Oat")!.available).toBe(5_000);
@@ -406,11 +406,11 @@ describe("menu, demo reset and HTTP", () => {
         headers: { cookie: `aihq_session=${token}`, ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    const cart = [{ offerId: s.offerId("Paket Wisuda"), qty: 1 }];
+    const cart = [{ offerId: s.offerId("Es Kopi Oat"), qty: 1 }];
     const res = await h.saleCreate(call("/api/pos/sales", { cart }, { "idempotency-key": "h1" }));
     expect(res.status).toBe(201);
     const bodies = [await res.text()];
-    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Paket Wisuda"), targetQty: 50, priceIdr: 22_000 }, new Date());
+    const plan = await createPlan(db, s.owner, { offerId: s.offerId("Es Kopi Oat"), targetQty: 50, priceIdr: 22_000 }, new Date());
     if (plan.status !== "CREATED") throw new Error(plan.status);
     await approveDraft(db, s.owner, plan.draftIds[0], { idempotencyKey: "p", version: 1 });
     for (const r of [h.openOrders(call("/api/inventory/receipts")), h.salesList(call("/api/pos/sales")), h.catalogList(call("/api/catalog")), h.inventoryList(call("/api/inventory")), h.movementsList(call("/api/inventory/movements"))]) {

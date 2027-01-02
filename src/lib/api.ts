@@ -11,7 +11,7 @@ export class ApiFailure extends Error {
 }
 
 /** Calls an API route and unwraps the `{data}` / `{error}` envelope from docs/api. */
-export async function api<T>(path: string, init: { method?: "POST" | "PATCH"; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: "POST" | "PATCH" | "DELETE"; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const write = init.body !== undefined;
   let res: Response;
   try {

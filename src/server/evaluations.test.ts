@@ -23,17 +23,17 @@ const PRICE = 22_000;
 const HPP = 12_500;
 let key = 0;
 
-/** A ready plan for 10 Paket Wisuda (the demo stock covers it, so no draft is needed). */
+/** A ready plan for 10 Es Kopi Oat (the demo stock covers it, so no draft is needed). */
 async function scenario() {
   const owner = (await createDemoSession(db, "kedai-kopi-senja", NOW)).actor;
   const staff = (await switchDemoRole(db, owner, "STAFF")).actor;
   const offers = await db.select().from(catalogOffers).where(eq(catalogOffers.outletId, owner.outletId));
   const idOf = (name: string) => offers.find((o) => o.name === name)!.id;
-  const created = await createPlan(db, owner, { offerId: idOf("Paket Wisuda"), targetQty: 10, priceIdr: PRICE }, NOW);
+  const created = await createPlan(db, owner, { offerId: idOf("Es Kopi Oat"), targetQty: 10, priceIdr: PRICE }, NOW);
   if (created.status !== "CREATED") throw new Error("plan failed");
   const planId = created.planId;
   const sell = async (qty: number, promoRef: string | null = planId, extra: { offerId: string; qty: number }[] = []) =>
-    (await createSale(db, staff, { cart: [{ offerId: idOf("Paket Wisuda"), qty }, ...extra], promoRef, idempotencyKey: `s${++key}` }, NOW)).receipt;
+    (await createSale(db, staff, { cart: [{ offerId: idOf("Es Kopi Oat"), qty }, ...extra], promoRef, idempotencyKey: `s${++key}` }, NOW)).receipt;
   const undo = (saleId: string) => voidSale(db, owner, saleId, { reason: "Salah input", version: 1, idempotencyKey: `v${++key}` }, NOW);
   const plan = async () => (await listPlans(db, owner)).find((p) => p.id === planId)!;
   /** Saves what the page shows now, unless `posRef` says that it was opened earlier. */
@@ -157,9 +157,9 @@ describe("evaluation from till sales (AT-16)", () => {
     const s = await scenario();
     const ask = async (message: string) =>
       (await runHqChat(db, s.owner, { clientMessageId: `m${++key}`, message }, NOW)).messages.at(-1)!.cards!.find((c) => c.type === "evaluation");
-    expect(await ask("Evaluasi Paket Wisuda")).toMatchObject({ assumesEightyPercent: true, evaluation: { actualUnitsSold: 8 } });
+    expect(await ask("Evaluasi Es Kopi Oat")).toMatchObject({ assumesEightyPercent: true, evaluation: { actualUnitsSold: 8 } });
     await s.sell(3);
-    expect(await ask("Evaluasi Paket Wisuda")).toMatchObject({ assumesEightyPercent: false, fromPos: true, evaluation: { actualUnitsSold: 3 } });
-    expect(await ask("Evaluasi Paket Wisuda terjual 9")).toMatchObject({ fromPos: false, evaluation: { actualUnitsSold: 9 } });
+    expect(await ask("Evaluasi Es Kopi Oat")).toMatchObject({ assumesEightyPercent: false, fromPos: true, evaluation: { actualUnitsSold: 3 } });
+    expect(await ask("Evaluasi Es Kopi Oat terjual 9")).toMatchObject({ fromPos: false, evaluation: { actualUnitsSold: 9 } });
   });
 });

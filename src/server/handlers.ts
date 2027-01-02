@@ -15,6 +15,7 @@ import { login } from "./auth";
 import { createItem, createOffer, createQuote, getPolicy, listQuotes, readNewBusiness, updateItem, updateOffer, updatePolicy, updateQuote } from "./business-data";
 import { createDemoSession, createOwnBusiness, findOwnBusiness, purgeExpiredDemos, resetDemo, switchDemoPreset, switchDemoRole, type IssuedSession } from "./demo";
 import { dispatchEvents, queueCounts } from "./dispatcher";
+import { createEmailSender } from "./email";
 import { ApiError, unauthenticated } from "./errors";
 import { recordEvaluation } from "./evaluations";
 import { getForecast } from "./forecasts";
@@ -22,9 +23,12 @@ import { runHqChat } from "./hq-chat";
 import { assertSameOrigin, fail, idempotencyKeyOf, ok, readJson, requestId } from "./http";
 import { listInbox, markInboxSeen } from "./inbox";
 import { createSale, listCatalog, listPromos, listSales, voidSale } from "./pos";
+import { addRecipient, confirmRecipient, deliverScheduledReports, listRecipients, removeRecipient, sendLatestReport } from "./report-email";
+import { register } from "./register";
 import { listAutomations, listReports, runSchedules, startDemoSchedules, updateAutomation } from "./reports";
 import { clearSessionCookieHeader, resolveActor, sessionCookieHeader, type ActorScope } from "./session";
 import { adjustStock, listInventory, listMovements, listOpenOrders, receiveStock } from "./stock";
+import { acceptInvite, cancelInvite, inviteStaff, listStaff, readInvite, removeStaff } from "./staff";
 import { completeTask, createTask, listTasks } from "./tasks";
 
 type Ctx = { id: string };
@@ -80,7 +84,8 @@ export function createHandlers(
   /** Runs work after the response is sent. Tests leave it out and dispatch themselves. */
   afterResponse: (task: () => Promise<unknown>) => void = () => {},
   reportResolver = process.env.AI_REPORT_WORKER_ENABLED === "true" ? createModelResolver() : undefined,
-  stockResolver = process.env.AI_STOCK_WORKER_ENABLED === "true" ? createModelResolver() : undefined
+  stockResolver = process.env.AI_STOCK_WORKER_ENABLED === "true" ? createModelResolver() : undefined,
+  sendEmail = createEmailSender()
 ) {
   const reportLimiter = createQuotaLimiter();
   let financeBusy = false;
@@ -158,6 +163,20 @@ export function createHandlers(
       const outletId = typeof body.outletId === "string" ? body.outletId : undefined;
       return withSession(db, await login(db, request, { email: body.email, password: body.password, outletId }), rid);
     }),
+
+    authRegister: route({ write: true }, async ({ request, db, rid }) => withSession(db, await register(db, request, await readJson(request)), rid)),
+
+    inviteRead: route({ write: true }, async ({ request, db, rid }) => ok(await readInvite(db, await readJson(request)), rid)),
+
+    inviteAccept: route({ write: true }, async ({ request, db, rid }) => withSession(db, await acceptInvite(db, request, await readJson(request)), rid)),
+
+    staffList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listStaff(db, actor), rid)),
+
+    staffInvite: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await inviteStaff(db, actor, await readJson(request)), rid)),
+
+    staffInviteCancel: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await cancelInvite(db, actor, ctx!.id), rid)),
+
+    staffRemove: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await removeStaff(db, actor, ctx!.id), rid)),
 
     authLogout: route({ write: true }, async ({ rid }) => ok({ signedOut: true }, rid, { headers: { "set-cookie": clearSessionCookieHeader() } })),
 
@@ -328,6 +347,7 @@ export function createHandlers(
       const startJobsUntil = performance.now() + 40_000;
       const events = await dispatchEvents(db);
       const schedules = await runSchedules(db);
+      const emails = await deliverScheduledReports(db, sendEmail);
       const drain = (worker: ReturnType<typeof createStockWorker>, cooldownUntil?: () => number) => afterResponse(async () => {
         while (performance.now() < startJobsUntil) {
           const wait = (cooldownUntil?.() ?? 0) - Date.now();
@@ -349,7 +369,7 @@ export function createHandlers(
       if (reportWorker) drain(reportWorker, reportWorker.cooldownUntil);
       if (stockResolver) drain(createStockWorker(db, stockResolver));
       const demos = await purgeExpiredDemos(db); // last: the work of outlets in use does not wait for it
-      return ok({ ...events, ...schedules, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
+      return ok({ ...events, ...schedules, ...emails, ...demos, failedOutlets: events.failedOutlets + schedules.failedOutlets, queue: await queueCounts(db) }, rid);
     }),
 
     automationsList: authed({ write: false }, async ({ db, rid, actor }) => {
@@ -360,6 +380,16 @@ export function createHandlers(
     automationUpdate: authed({ write: true }, async ({ request, db, rid, actor, ctx }) =>
       ok(await updateAutomation(db, actor, ctx!.id, await readJson(request)), rid)
     ),
+
+    recipientsList: authed({ write: false }, async ({ db, rid, actor }) => ok(await listRecipients(db, actor, sendEmail), rid)),
+
+    recipientAdd: authed({ write: true }, async ({ request, db, rid, actor }) => ok(await addRecipient(db, actor, await readJson(request), sendEmail), rid)),
+
+    recipientConfirm: authed({ write: true }, async ({ request, db, rid, actor, ctx }) => ok(await confirmRecipient(db, actor, ctx!.id, await readJson(request)), rid)),
+
+    recipientSend: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await sendLatestReport(db, actor, ctx!.id, sendEmail), rid)),
+
+    recipientRemove: authed({ write: true }, async ({ db, rid, actor, ctx }) => ok(await removeRecipient(db, actor, ctx!.id), rid)),
 
     reportsList: authed({ write: false }, async ({ request, db, rid, actor }) =>
       ok(page(await listReports(db, actor, Number(new URL(request.url).searchParams.get("limit")))), rid)

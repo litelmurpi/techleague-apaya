@@ -9,8 +9,10 @@ import {
 } from "./schema";
 import type { Executor } from "./types";
 
-export const PRESET_KEYS = ["kedai-kopi-senja", "kedai-kopi-pagi", "toko-ritel-karya-lokal"] as const;
-export type PresetKey = (typeof PRESET_KEYS)[number];
+/** The example businesses a visitor can open. Both are coffee shops. */
+export const PRESET_KEYS = ["kedai-kopi-senja", "kedai-kopi-pagi"] as const;
+/** The retail shop stays as a fixture for the regression tests (AT-15R); no page or endpoint offers it. */
+export type PresetKey = (typeof PRESET_KEYS)[number] | "toko-ritel-karya-lokal";
 
 /** `workspaces.preset_key` of a business the visitor made. Not a preset: it starts empty. */
 export const OWN_BUSINESS = "custom";
@@ -50,7 +52,7 @@ type Preset = {
   offers: PresetOffer[];
 };
 
-// Synthetic fixtures from PRD §8. Paket Wisuda HPP = 300 ml x 24 + 3.800 + 1.500 = Rp12.500.
+// Synthetic fixtures from PRD §8. Es Kopi Oat HPP = 300 ml x 24 + 3.800 + 1.500 = Rp12.500.
 export const PRESETS: Record<PresetKey, Preset> = {
   "kedai-kopi-senja": {
     workspaceName: "Kedai Kopi Senja (Demo)",
@@ -80,8 +82,8 @@ export const PRESETS: Record<PresetKey, Preset> = {
     ],
     offers: [
       {
-        name: "Paket Wisuda",
-        isBundle: true,
+        name: "Es Kopi Oat",
+        isBundle: false,
         price: 22_000,
         components: [
           { item: "Susu Oat", qty: "300" },
